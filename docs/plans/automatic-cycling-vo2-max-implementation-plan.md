@@ -13,8 +13,11 @@ ride or confirms a result. The feature must work even if the rider never opens r
 After the initial Health permissions, every ordinary Bicino ride is considered automatically.
 Keep the existing recording and save experience identical with the feature enabled, disabled,
 offline or missing data. No modal, coaching cue, progress meter or notification about qualifying.
-Use the existing iPhone [workout views](../../ios-app/BikeComputer/BikeComputer/Views/WorkoutViews.swift)
-for the latest estimate, its date and trend. Keep the screen useful without an estimate.
+Add a persistent **Cycling Fitness** destination in iPhone Settings with the latest estimate,
+date, trend and optional setup. It must be reachable while idle, after Done, after relaunch
+and following Watch-only sync. The [workout dashboard](../../ios-app/BikeComputer/BikeComputer/Views/WorkoutViews.swift)
+may link there, but [its entry point](../../ios-app/BikeComputer/BikeComputer/ContentView.swift)
+disappears while idle. Opening either screen must never trigger or gate processing.
 
 | Ordinary ride | Expected outcome |
 | --- | --- |
@@ -58,9 +61,17 @@ BLE and workout permissions independent of this feature. No new firmware or Watc
   and external UUID separately. Record the coverage gap. Never borrow a nearby workout's
   samples, estimate watts from speed or treat a missing value as zero.
 - [Continue on iPhone](../iphone-owned-workouts.md) can leave two overlapping workouts.
-  Group `org.bicino.continuesWatchWorkout.v1` with its Watch session. Initially admit at
-  most the independently qualified Watch portion, excluding overlap. Skip unresolved
-  boundaries. Never count the continuation as a second observation. Test both sync orders.
+  Only the phone writes `org.bicino.continuesWatchWorkout.v1`. Before using any Watch
+  evidence, drain all workout pages and consult a read-only coordinator snapshot of the
+  active continuation and [handoff ledger](../../ios-app/BikeComputer/WorkoutShared/WorkoutRecordingOwnership.swift).
+  Preserve known links for the analysis horizon. A missing phone workout alone proves nothing.
+  Hold while handoff or recovery is pending. For a resolved continuation, clip Watch data
+  at the earliest of Watch end, handoff and phone start. Use that cutoff as the evidence
+  end and result date. Exclude the phone portion from this method. A discarded phone part
+  can still leave a valid pre-handoff Watch portion. Discarded Watch data is never eligible.
+  If ownership or cutoff cannot be established, including incomplete ledger coverage, skip.
+  Recheck before publication and export. Test both arrival orders, split query pages,
+  delayed recovery, discard of either part and ledger expiry.
 - [WorkoutSessionCoordinator](../../ios-app/BikeComputer/BikeComputer/Managers/WorkoutSessionCoordinator.swift)
   may signal that data could be ready. Never require a mirror terminal message or delay
   save acknowledgement. Keep analysis state outside the transient
@@ -68,11 +79,14 @@ BLE and workout permissions independent of this feature. No new firmware or Watc
 
 ## 3. Minimal permissions and automatic inputs
 
-Offer the analysis read set with the existing optional Health setup, explaining the benefit
-once. For existing installs offer it in [Settings](../../ios-app/BikeComputer/BikeComputer/Views/SettingsView.swift)
-without interrupting the next start or save. Reuse existing grants. Ensure a first-time rider
-can still record with only today's required permissions. Never initiate permission requests
-from background work. Keep the separate Cardio Fitness write switch off by default.
+Offer a one-time request for analysis access on the iPhone Cycling Fitness screen in
+[Settings](../../ios-app/BikeComputer/BikeComputer/Views/SettingsView.swift). Surface this option
+in iPhone onboarding and as a dismissible entry in the idle app for existing Watch riders.
+Explain the benefit and request workout, heart rate, cycling power and required personal inputs
+together in the foreground. Reuse prior grants. Watch recording and Strava permissions alone
+do not cover these reads. Keep this request outside the phone recorder's start authorization,
+mirror recovery, Strava upload and background jobs. Skipping it must leave recording unchanged.
+Keep the separate Cardio Fitness write switch off by default.
 
 | Input | Source and rule |
 | --- | --- |
@@ -96,29 +110,45 @@ personal data to get around missing access.
 1. Introduce an iPhone `CyclingFitnessCoordinator` actor and an injectable HealthKit reader.
    On enablement record the analysis start time. Observe saved cycling workouts with
    `HKObserverQuery` and drain changes with `HKAnchoredObjectQuery`. Request background
-   delivery where supported. On launch, foreground, unlock and recovery also catch up.
-   Schedule work durably and call observer completion promptly. Delivery can be delayed.
+   delivery for workouts only. Avoid waking on unrelated ambient heart rate readings.
+   Register observers during launch in
+   [AppDelegate](../../ios-app/BikeComputer/BikeComputer/BikeComputerApp.swift) even on a
+   background wake. While locked, registration can be inert until consent is readable.
+   On locked storage or `HKError.errorDatabaseInaccessible`, leave anchors unchanged, complete
+   the callback promptly and resume on `protectedDataDidBecomeAvailableNotification`
+   or the next foreground. Otherwise commit discovered work before completing the callback.
+   Keep estimation outside that callback. Catch up on launch, foreground, unlock and
+   recovery even if background registration fails or delivery is delayed. Stop delivery
+   when disabled and ignore callbacks until the current consent generation is verified.
 2. Commit each page's additions, deletions and anchor together. Key work by HealthKit UUID,
    retain the canonical session identity for deduplication, and serialize decisions per
    logical ride. Reset invalid anchors by rescanning from activation within the evidence
    horizon. Ignore imports, pre-activation rides, discarded attempts and live snapshots.
 3. Query associated samples with `HKQuery.predicateForObjects(from:)` for the verified
-   workout. Observe late quantity changes and recheck recent incomplete rides with bounded
+   workout. Observe late quantity changes while active and recheck incomplete rides with bounded
    backoff and a foreground sweep. Re-read affected windows on changes to inputs or
    continuation links. A missing stream immediately after sync can still arrive.
 4. In a single transaction persist the evidence revision, decision and any eligible export
    intent. Distinguish pending sync, unsupported, insufficient evidence, accepted and
    invalidated. Expire pending work at a measured sync horizon. Duplicate events must
    reproduce the same decision without adding evidence. Sort by workout time, never arrival.
-5. A late earlier ride can improve the next decision. Re-evaluate an unresolved latest ride
-   when its inputs arrive. Never publish a retroactive series, move the latest date backward
-   on late arrival or issue a second result for an already published ride. On confirmed
-   deletion or invalidation remove affected evidence, withdraw dependent local results,
+5. Hold a candidate while earlier relevant rides are still syncing, bounded by the sync
+   horizon. Whenever evidence changes anywhere in its rolling window, reconsider the
+   latest eligible unpublished ride, including a previous “insufficient evidence” decision.
+   Test two offline rides arriving newest first, with the older ride's power arriving last.
+   If the pair qualifies in chronological replay, publish the second ride without a third.
+   Freeze accepted decisions. Never backdate a series or publish behind the latest accepted
+   ride. A late contribution to an accepted window can inform future updates.
+6. On confirmed deletion or invalidation remove evidence, withdraw dependent local results,
    cancel unsent exports and suppress replay. Leave existing Health samples under user control.
 
 ### Keep data local
 
-Use a protected, backup-excluded, device-local store. Keep query anchors, minimal derived
+Use one device-local, backup-excluded store with `.completeFileProtection` for analysis
+and export enablement, activation times, consent generations, evidence and receipts.
+Never restore switches separately from preferences or cloud sync. If state is lost on
+restore or reinstall, start disabled with no historical replay. Test lock during a commit,
+unlock, restore and a missing store. Keep query anchors, minimal derived
 window summaries and quality flags for the rolling horizon, accepted values with contributing
 ride IDs and model version, and export receipts. Derive inputs in memory. Avoid persisting raw
 series, birth dates, routes or redundant profile records. Specify retention and pruning for
@@ -160,17 +190,19 @@ dates and, only when accepted, an estimate and uncertainty in mL/kg/min.
 
 Start research with a transparent baseline. Fit a robust relationship between steady
 watts/kg and heart rate across distinct effort levels from recent rides. Compare features
-such as power at a common supported heart rate and slope within the observed range, plus
-age only if it improves held-out performance. Learn the mapping to measured cycling VO₂ max
+such as the rider's median observed heart rate, corresponding power and within-rider slope
+over a well-supported range. Avoid a universal heart-rate target. Treat a narrow range as
+insufficient. Include age only if it improves prediction in development validation. Learn the mapping to measured cycling VO₂ max
 on the development cohort. Compare against simpler profile-only and single-ride baselines.
 Do not treat oxygen cost at a given workload, a short power peak, or a controlled test
 equation applied to arbitrary segments as VO₂ max.
 
-For each newly eligible ride ending at time T, select only compatible evidence available
+Let T be the qualifying ride end, clipped at handoff for continuations (section 2).
+For each newly eligible ride, select only compatible evidence available
 from rides ending by T within the rolling horizon. Require a usable contribution from this
 ride, adequate independent rides and effort spread, agreement between days, supported
 input ranges and a sufficiently narrow validated prediction interval. Abstain on unstable
-fits, extrapolation or conflicting evidence. Use the ride end as the update time.
+fits, extrapolation or conflicting evidence. Use T as the update time.
 Publish at most one result per logical ride. Apply a validated minimum update interval to
 avoid a stream of correlated estimates. Reprocessing, aging evidence and a model upgrade
 alone never generate a new point. Show a change in trend only above measured repeatability noise.
@@ -201,7 +233,11 @@ Apple Health behavior in the release record.
    commutes, hills, stop-start traffic, long steady rides and intervals. Follow normal riding
    patterns without prescribing segments. Include rides that yield no usable windows.
    Record potential confounders such as heat, fatigue, altitude and medication effects in
-   the study. Don't infer them from sensors that cannot observe them.
+   the study. Don't infer them from sensors that cannot observe them. Specifically evaluate
+   systematic error in riders with [heart-rate-limiting conditions or medications](https://support.apple.com/en-gb/108790).
+   Stable readings can still be biased. Explain possible overestimation on the Fitness screen
+   and before sharing. If this group fails safety or accuracy limits and the method cannot
+   distinguish it without extra rider input, hold that method from display and export.
 2. Predefine the reference protocol, valid maximal effort criteria, mass measurement, timing
    relative to the riding period and repeat visits. Pair the estimate available at each
    cutoff with a close-in-time cycling CPET. Exclude the reference session from input.
@@ -218,8 +254,9 @@ Apple Health behavior in the release record.
    hardware and ride conditions with rider-level confidence intervals.
 5. Report both the fraction of **all** Bicino riders and rides reached and the fraction
    among supported sensor setups. Include time and rides to first estimate, update frequency,
-   stale histories and rejection reasons. A precise method that almost never updates fails
-   the coverage criterion. Require the prespecified bounds to pass. Narrow unsupported claims
+   stale histories and rejection reasons. Gate estimator coverage on the prespecified
+   supported-sensor cohort, including unsuccessful rides. Report all-rider reach separately
+   to prioritize wider support and scope launch claims. Require the prespecified bounds to pass. Narrow unsupported claims
    or revise and test on a fresh holdout after failure. Archive the version, aggregate report,
    limitations and go/no-go decision without identifiable records.
 
@@ -232,14 +269,16 @@ only when enabled. Keep local results available with sharing off or denied. The 
 the sole writer. Never edit Apple Watch samples or change the rider's source priorities.
 
 - Write one discrete `HKQuantitySample` per accepted new update with the frozen value in
-  mL/kg/min and both dates at the qualifying ride's end. Use `HKMetadataKeyVO2MaxTestType`
-  matching the validated method. Use `predictionSubMaxExercise` only for a genuine
-  submaximal exercise prediction. Resolve metadata suitability before enabling export.
+  mL/kg/min and both dates at T from section 5. Use `HKMetadataKeyVO2MaxTestType`
+  matching the validated method. Require evidence that the specific protocol fits
+  [`predictionSubMaxExercise`](https://developer.apple.com/documentation/healthkit/hkvo2maxtesttype/predictionsubmaxexercise)
+  before using that value. If no type describes the method, keep export disabled.
   Include method version and opaque result identity, never raw inputs.
 - Persist an activation time and consent generation. Only rides starting after activation
   with authorization still in force at acceptance and submission may export. Never backfill
   on opt-in, reauthorization, reinstall, model change or late delivery of an older ride.
-  Turning off cancels unsent work and invalidates its generation. An in-flight save can finish.
+  Turning off or observing revoked access cancels unsent work and invalidates its generation.
+  Require fresh opt-in after revocation. An in-flight save can finish.
   Existing entries remain in Health. Keep use of earlier evidence for new estimates clear.
 - Persist a unique result and pending intent atomically. Freeze payload, date,
   [sync identifier](https://developer.apple.com/documentation/healthkit/hkmetadatakeysyncidentifier)
@@ -247,12 +286,13 @@ the sole writer. Never edit Apple Watch samples or change the rider's source pri
   Recheck consent, result validity and sharing status just before saving. Persist in-flight
   state before the call. Record success durably. Never increment the version to force a retry.
 - Retry only unsubmitted work or a failure known to preclude commit with the same identity
-  and payload. After an interrupted or uncertain write reconcile only with positive evidence
-  of the exact saved sample. Otherwise mark it uncertain and suppress automatic resubmission.
-  Never infer a failed save from an empty query or recreate a rider-deleted sample. Leave
-  subsequent qualifying rides independent. Provide passive status in Settings.
+  and payload. Treat interrupted in-flight writes without a durable success receipt as
+  uncertain. Never query VO₂ max for reconciliation, request VO₂ max read access or resend
+  an uncertain write. Preserve the receipt or uncertainty marker across restarts. Never
+  recreate a rider-deleted sample. Keep future updates independent and show status in Settings.
 - On a real iPhone verify date, units, value, Bicino attribution in **Health → Heart →
-  Cardio Fitness**, metadata, same-version replay and coexistence with Apple Watch readings.
+  Cardio Fitness**, metadata and coexistence with Apple Watch readings. Confine same-version
+  replay and any metadata read-back to a separately authorized test harness.
   Exercise denial, revocation, lock, process death before and after commit, toggle races,
   deletion and reinstall. A successful API callback alone cannot prove chart behavior.
   See [Health data sources](https://support.apple.com/en-us/108779).
@@ -264,17 +304,25 @@ Each change should leave ordinary workouts usable with analysis entirely disable
 1. **Characterize ordinary recordings.** Add development-only inspection and synthetic
    fixtures. Produce a supported-path matrix from stage A, including Watch-only sync,
    mirrored rides, phone ownership and continuation. Measure the no-power population.
-2. **Build the reader and local pipeline.** Implement optional permissions, identity,
-   anchored catch-up, protected storage, invalidation and deletion. Use a fake clock and
-   store to exercise delayed quantities, duplicate delivery, lost anchors, restarts,
-   locked storage, input freshness, birthdays, unit conversion and consent changes.
+2. **Build the reader and local pipeline.** Enable [HealthKit Background Delivery](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.healthkit.background-delivery)
+   in both iPhone entitlement files (`BikeComputer.entitlements` and `BikeComputerSocial.entitlements`)
+   and their provisioning profiles. Check signed builds and extend the
+   [release asset tests](../../ios-app/scripts/tests/test_workout_release_assets.py).
+   Cover read and write purpose strings for the feature in `Info.plist`, `Info-Development.plist`,
+   `Info.plist.template` and `InfoPlist.xcstrings` as each permission ships.
+   On physical devices verify a delayed Watch save with the phone app suspended and on
+   a system background launch. Also verify catch-up with background delivery unavailable.
+   Implement optional permissions, identity, anchored catch-up, protected storage,
+   invalidation and deletion. Use a fake clock and store to exercise delayed quantities,
+   duplicate delivery, lost anchors, restarts, locked storage, input freshness, birthdays,
+   unit conversion and consent changes.
    Extend recorder, mirror and coordinator tests. Assert unchanged start and save behavior.
 3. **Develop and validate the estimator.** Implement the pure module, replay suite and
    research evaluation. Register sources and checks in [Swift sources](../../tools/development/swift-sources.json)
    and [check selection](../../tools/development/checks.json) where applicable. Keep the
    pilot in Development builds and verify Production cannot publish unvalidated estimates.
    Complete stages B–D and attach the aggregate decision to the feature issue.
-4. **Show validated results.** Add the existing-screen states, history, explanations,
+4. **Show validated results.** Add the persistent Fitness screen, history, explanations,
    privacy updates and accessibility tests. Verify on phone and Watch that start, pause,
    save, discard, recovery and offline sync take the same rider actions as before, including
    when all optional access is declined. Measure the time from save to visible update.
