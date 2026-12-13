@@ -364,6 +364,7 @@ private struct DeviceScreenInstanceEditorView: View {
     @EnvironmentObject private var bleManager: BLEManager
     @ObservedObject var controller: DeviceScreenConfigurationController
     private let initialInstance: DeviceScreenInstance
+    @State private var waitingForMusicRemoval = false
 
     init(
         controller: DeviceScreenConfigurationController,
@@ -437,6 +438,9 @@ private struct DeviceScreenInstanceEditorView: View {
                 )
             }
 
+            if instance.type == .music && bleManager.linkStatus?.bond == .retiring {
+                MusicRetirementSection()
+            }
             if instance.type == .music {
                 Section {
                     Text("Shows what is playing on this iPhone, with play, pause and skip buttons.")
@@ -453,14 +457,34 @@ private struct DeviceScreenInstanceEditorView: View {
                 }
                 .disabled(!canDuplicate)
                 Button("Delete Screen", role: .destructive) {
+                    if removesLastMusic && bleManager.linkStatus?.bond != BicinoLinkStatusV1.Bond.none {
+                        waitingForMusicRemoval = true
+                        bleManager.changeMusicBond(.retire)
+                        return
+                    }
                     controller.remove(instanceID: instance.id)
                     dismiss()
                 }
-                .disabled(!canDelete)
+                .disabled(!canDelete || (removesLastMusic && (bleManager.linkStatus == nil ||
+                    bleManager.linkStatus?.bond == .retiring || bleManager.watchLeadsRide)))
+            }
+        }
+        .onAppear { if removesLastMusic { bleManager.refreshLinkStatus() } }
+        .onChange(of: bleManager.linkStatus) { status in
+            guard waitingForMusicRemoval, let status else { return }
+            if status.bond == .none && removesLastMusic && canDelete {
+                controller.remove(instanceID: instance.id)
+                dismiss()
+            } else if status.bond != .retiring {
+                waitingForMusicRemoval = false
             }
         }
         .navigationTitle(instance.name)
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var removesLastMusic: Bool {
+        instance.type == .music && controller.draft?.instances.filter { $0.type == .music }.count == 1
     }
 
     private var isOnlyEnabledScreen: Bool {
@@ -702,5 +726,27 @@ private struct DeviceScreenMapProfileEditor: View {
             get: { profile.labelDensity > 0 },
             set: { profile.labelDensity = $0 ? max(profile.labelDensity, 2) : 0 }
         )
+    }
+}
+
+/// Retirement is stored on the board. Reopening Settings resumes at the
+/// board's current step even when forgetting it terminated the connection.
+struct MusicRetirementSection: View {
+    @EnvironmentObject private var bleManager: BLEManager
+    @Environment(\.scenePhase) private var scenePhase
+    var body: some View {
+        Section("Music") {
+            Text("In Settings > Bluetooth, forget only this Bicino. If unsure which device it is, cancel.")
+            Button("Finish removing Music", role: .destructive) {
+                bleManager.changeMusicBond(.erase)
+            }
+            .disabled(bleManager.linkStatus?.encrypted != false || bleManager.watchLeadsRide)
+            Button("Cancel") { bleManager.changeMusicBond(.cancel) }
+                .disabled(bleManager.watchLeadsRide)
+            Button("Refresh") { bleManager.refreshLinkStatus() }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { bleManager.refreshLinkStatus() }
+        }
     }
 }

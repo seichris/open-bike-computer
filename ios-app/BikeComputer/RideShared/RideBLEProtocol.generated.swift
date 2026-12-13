@@ -15,7 +15,7 @@ nonisolated enum RideBLEGeneratedProtocolV1 {
     static let capabilityRequestMagic = "CAPS"
     static let capabilityResponseMagic = "CAP2"
     static let capabilitySchemaVersion: UInt8 = 1
-    static let currentClientVersion: UInt8 = 40
+    static let currentClientVersion: UInt8 = 42
     static let extendedFeatureTLVType: UInt8 = 3
     static let boardDisplayTLVType: UInt8 = 4
     static let boardDisplayVersion: UInt8 = 1
@@ -114,6 +114,10 @@ nonisolated enum RideBLEGeneratedProtocolV1 {
     static let extendedMapNavigationStreetNameMinimumClientVersion: UInt8 = 39
     static let extendedMapNavigationGuidanceSizeFeature: UInt32 = 1 << 11
     static let extendedMapNavigationGuidanceSizeMinimumClientVersion: UInt8 = 40
+    static let extendedExplicitLeaseFeature: UInt32 = 1 << 12
+    static let extendedExplicitLeaseMinimumClientVersion: UInt8 = 41
+    static let extendedMusicLifecycleFeature: UInt32 = 1 << 13
+    static let extendedMusicLifecycleMinimumClientVersion: UInt8 = 42
     static let screenConfigurationSchemaVersion: UInt8 = 1
     static let screenConfigurationCapabilityTLVType: UInt8 = 2
     static let maximumScreenConfigurationInstances = 16
