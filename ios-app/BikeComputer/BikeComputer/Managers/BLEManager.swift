@@ -1553,6 +1553,16 @@ class BLEManager: NSObject, ObservableObject {
                 return false
             }
         }
+
+        var diagnosticPhase: String {
+            switch self {
+            case .staging: return "staging"
+            case .requestingProof: return "requesting_proof"
+            case .committing: return "committing"
+            case .promoting: return "promoting"
+            case .revoking: return "revoking"
+            }
+        }
     }
     private var pendingWatchControllerOperation:
         PendingWatchControllerOperation? {
@@ -4401,7 +4411,16 @@ class BLEManager: NSObject, ObservableObject {
             // A successful ATT callback cannot tell us whether a commit
             // persisted. The next authenticated CAP2 requests WCTRL_STATUS.
             if let peripheral = self.connectedPeripheral {
-                self.failAuthentication(message, peripheral: peripheral)
+                self.retireLinkForRecovery(
+                    peripheral: peripheral,
+                    failureReason: .applicationTimeout,
+                    diagnosticEvent: "watch_enrollment_timeout",
+                    diagnosticFields: [
+                        "reason": "watch_enrollment_timeout",
+                        "phase": phase.diagnosticPhase,
+                    ],
+                    logMessage: "BLE Watch enrollment \(phase.diagnosticPhase) timed out; reconnecting"
+                )
             }
         }
     }
@@ -8744,10 +8763,26 @@ class BLEManager: NSObject, ObservableObject {
                   let peripheral,
                   self.connectedPeripheral?.identifier == peripheral.identifier,
                   !self.isNavigationReady else { return }
-            self.failAuthentication(
-                String(localized: "Pairing timed out. Bring the Bicino closer and try again."),
-                peripheral: peripheral
-            )
+            if self.pendingPairingSession?.matches(
+                peripheralIdentifier: peripheral.identifier
+            ) == true {
+                self.failAuthentication(
+                    String(localized: "Pairing timed out. Bring the Bicino closer and try again."),
+                    peripheral: peripheral
+                )
+            } else {
+                let handshakePhase = self.rideTransportStateMachine.phase.rawValue
+                self.retireLinkForRecovery(
+                    peripheral: peripheral,
+                    failureReason: .connectionFailed,
+                    diagnosticEvent: "trusted_handshake_timeout",
+                    diagnosticFields: [
+                        "reason": "trusted_handshake_timeout",
+                        "phase": handshakePhase,
+                    ],
+                    logMessage: "BLE trusted handshake timed out"
+                )
+            }
         }
     }
 
@@ -9633,33 +9668,38 @@ class BLEManager: NSObject, ObservableObject {
         flushReadyRideWritesIfPossible()
     }
 
-    private func failAuthentication(_ message: String, peripheral: CBPeripheral) {
+    private func retireLinkForRecovery(
+        peripheral: CBPeripheral,
+        failureReason: RideBLETransportFailureReasonV1,
+        diagnosticEvent: String,
+        diagnosticFields: [String: String],
+        logMessage: String,
+        suppressReconnect: Bool = false,
+        beforeCancel: (() -> Void)? = nil
+    ) {
         if pendingConnectionAfterDisconnect != nil {
-            // This link is already being replaced; a late reply or write
-            // failure from it must not mark or suppress the next connection.
-            log("Ignoring auth failure on a link being replaced: \(message)")
+            // This link is already being replaced; a late reply, timeout, or
+            // write failure from it must not mark or suppress the next connection.
+            log("Ignoring link retirement on a link being replaced: \(logMessage)")
             return
         }
         guard connectedPeripheral?.identifier == peripheral.identifier,
               rideTransportStateMachine.phase != .recovering else { return }
-        pairingError = message
-        pairingStatusMessage = nil
-        pairingPrompt = nil
-        isPairingConfirmationSubmitting = false
+        beforeCancel?()
         authInfoFallbackTimer?.invalidate()
         authInfoFallbackTimer = nil
-        log("BLE auth failed: \(message)")
+        log(logMessage)
         _ = reduceRideTransport(.failed(
             generation: rideTransportStateMachine.generation,
-            reason: .authenticationFailed
+            reason: failureReason
         ))
         diagnosticsRecorder?.record(
             level: .warning,
             category: .ble,
-            event: "authentication_failed",
-            fields: ["reason": "authentication_failed"]
+            event: diagnosticEvent,
+            fields: diagnosticFields
         )
-        suppressNextReconnect = pendingPairingSession != nil
+        suppressNextReconnect = suppressReconnect
         // AUTH is also a post-login control channel. Fence both writers before
         // callbacks can enqueue more work on the retiring ATT transaction.
         isNavigationReady = false
@@ -9667,8 +9707,9 @@ class BLEManager: NSObject, ObservableObject {
         leaseTimer?.invalidate()
         leaseTimer = nil
         authTimeoutTimer?.invalidate()
+        authTimeoutTimer = nil
         authRetryTimer?.invalidate()
-        if pendingWatchControllerOperation != nil { failWatchControllerOperation(message) }
+        authRetryTimer = nil
         queuedAuthMessages.removeAll()
         navigationFlushRetryTimer?.invalidate()
         navigationFlushRetryTimer = nil
@@ -9676,6 +9717,25 @@ class BLEManager: NSObject, ObservableObject {
         cancelPendingRideApplicationDeliveries(notifyFailure: true)
         armRideRecoveryCancellationDeadline()
         centralManager.cancelPeripheralConnection(peripheral)
+    }
+
+    private func failAuthentication(_ message: String, peripheral: CBPeripheral) {
+        retireLinkForRecovery(
+            peripheral: peripheral,
+            failureReason: .authenticationFailed,
+            diagnosticEvent: "authentication_failed",
+            diagnosticFields: ["reason": "authentication_failed"],
+            logMessage: "BLE auth failed: \(message)",
+            suppressReconnect: pendingPairingSession != nil
+        ) {
+            self.pairingError = message
+            self.pairingStatusMessage = nil
+            self.pairingPrompt = nil
+            self.isPairingConfirmationSubmitting = false
+            if self.pendingWatchControllerOperation != nil {
+                self.failWatchControllerOperation(message)
+            }
+        }
     }
 
     private func handleRenameResponse(_ message: String) {
@@ -10827,6 +10887,7 @@ class BLEManager: NSObject, ObservableObject {
     }
     var watchMutationPendingForTesting: Bool { pendingWatchControllerOperation != nil }
     var autoReconnectEnabledForTesting: Bool { autoReconnect }
+    func fireWatchControllerDeadlineForTesting() { watchControllerDeadline?.fire() }
     func fireAuthenticationTimeoutForTesting() { authTimeoutTimer?.fire() }
     func requestNameForTesting() { enqueueAuthMessage("GET_NAME") }
     func finishAuthenticationForTesting(_ peripheral: CBPeripheral) { completeAuthentication(for: peripheral) }

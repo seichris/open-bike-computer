@@ -303,6 +303,204 @@ extension NavigationProtocolTests {
                    "missing boundary warns the rider")
             manager.clearConnectionStateForTesting()
         }
+        func recordedDiagnosticEvents(
+            under root: URL,
+            recorder: RideDiagnosticsRecorder
+        ) -> [RideDiagnosticEvent] {
+            recorder.flush()
+            let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)!.allObjects as! [URL]
+            return files.filter { $0.pathExtension == "jsonl" }.flatMap { file in
+                (try! Data(contentsOf: file)).split(separator: 0x0a).compactMap {
+                    try? JSONDecoder().decode(RideDiagnosticEvent.self, from: Data($0))
+                }
+            }
+        }
+        // Non-pairing Watch enrollment deadline timeouts retire the link and
+        // fence writers without leaking into pairingError or authentication_failed.
+        for phase in ["staging", "committing", "revoking"] {
+            let (manager, _, central, trusted, _) = fixture()
+            let key = manager.watchControllerIDsKeyForTesting
+            let saved = UserDefaults.standard.object(forKey: key)
+            defer { UserDefaults.standard.set(saved, forKey: key) }
+            central.state = .poweredOn
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let recorder = RideDiagnosticsRecorder(rootURL: root)
+            manager.diagnosticsRecorder = recorder
+            let auth = manager.installAdapterLinkForTesting(trusted)
+            let device = KnownBikeComputerDevice(
+                deviceID: manager.connectedDeviceID!,
+                peripheralIdentifier: trusted.identifier,
+                name: "Bicino",
+                lastConnectedAt: Date(),
+                isLegacy: false)
+            switch phase {
+            case "staging":
+                _ = manager.beginWatchMutationForTesting(commit: false)
+            case "committing":
+                _ = manager.beginWatchMutationForTesting(commit: true)
+            default:
+                auth.value = Data(("WCTRL_STATUS|" + String(repeating: "01", count: 16)).utf8)
+                manager.peripheral(trusted, didUpdateValueFor: auth, error: nil)
+                manager.revokeWatchController(for: device)
+            }
+            manager.peripheral(trusted, didWriteValueFor: auth, error: nil)
+            assert(manager.watchMutationPendingForTesting,
+                   "firmware-facing Watch phase waits for firmware reply before timeout")
+            manager.fireWatchControllerDeadlineForTesting()
+            assert(!manager.watchMutationPendingForTesting,
+                   "Watch enrollment deadline clears pending Watch mutation")
+            assertEqual(manager.watchControllerOperationError,
+                        "Keep the unlocked Apple Watch nearby, open its Bicino app, and try again.",
+                        "Watch enrollment timeout reports Watch-specific guidance")
+            assert(manager.pairingError == nil,
+                   "Watch enrollment timeout must not leak into pairingError")
+            assert(!manager.isNavigationReady && manager.rideTransportPhase == .recovering,
+                   "Watch enrollment timeout retires the physical link generation")
+            assertEqual(manager.rideTransportFailureReason, .applicationTimeout,
+                        "Watch enrollment timeout records applicationTimeout failure reason")
+            assertEqual(central.cancellations, [trusted.identifier],
+                        "Watch enrollment timeout cancels the retiring link once")
+            let writesBefore = trusted.writes.count
+            manager.requestNameForTesting()
+            assert(!manager.sendRouteGeometry(Data(repeating: 1, count: 8)),
+                   "retired Watch timeout link closes ride writer")
+            assertEqual(trusted.writes.count, writesBefore,
+                        "retired Watch timeout link fences AUTH writes")
+            let events = recordedDiagnosticEvents(under: root, recorder: recorder)
+            let timeoutEvent = events.last { $0.event == "watch_enrollment_timeout" }
+            assert(timeoutEvent?.level == .warning && timeoutEvent?.category == .ble,
+                   "Watch enrollment timeout records a warning BLE diagnostic")
+            assertEqual(timeoutEvent?.fields["reason"], "watch_enrollment_timeout",
+                        "Watch enrollment timeout carries watch_enrollment_timeout reason")
+            assertEqual(timeoutEvent?.fields["phase"], phase,
+                        "Watch enrollment timeout identifies the timed-out Watch phase")
+            assert(!events.contains { $0.event == "authentication_failed" || $0.event == "trusted_handshake_timeout" },
+                   "Watch enrollment timeout is not classified as authentication_failed or trusted_handshake_timeout")
+            trusted.state = .disconnected
+            manager.centralManager(central, didDisconnectPeripheral: trusted, error: nil)
+            assert(manager.pairingError == nil,
+                   "disconnect after Watch enrollment timeout keeps pairingError clear")
+            assert(central.isScanning && manager.currentScanPurpose == .trustedReconnect(trusted.identifier),
+                   "Watch enrollment timeout preserves trusted reconnect policy")
+            manager.clearConnectionStateForTesting()
+        }
+        // A trusted-session handshake timeout retires the link and resumes
+        // trusted reconnect without leaking pairingError or authentication_failed.
+        do {
+            let (manager, _, central, trusted, _) = fixture()
+            central.state = .poweredOn
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let recorder = RideDiagnosticsRecorder(rootURL: root)
+            manager.diagnosticsRecorder = recorder
+            _ = manager.installAdapterLinkForTesting(trusted, ready: false)
+            manager.fireAuthenticationTimeoutForTesting()
+            manager.finishAuthenticationForTesting(trusted)
+            assert(manager.pairingError == nil && manager.watchControllerOperationError == nil,
+                   "trusted handshake timeout must not leak into pairing or Watch UI errors")
+            assert(!manager.isNavigationReady && manager.rideTransportPhase == .recovering,
+                   "trusted handshake timeout retires the physical link generation")
+            assertEqual(manager.rideTransportFailureReason, .connectionFailed,
+                        "trusted handshake timeout records connectionFailed failure reason")
+            assertEqual(central.cancellations, [trusted.identifier],
+                        "trusted handshake timeout cancels the stalled link once")
+            let writesBefore = trusted.writes.count
+            manager.requestNameForTesting()
+            assert(!manager.sendRouteGeometry(Data(repeating: 1, count: 8)),
+                   "retired trusted handshake link closes ride writer")
+            assertEqual(trusted.writes.count, writesBefore,
+                        "retired trusted handshake link fences AUTH writes")
+            let events = recordedDiagnosticEvents(under: root, recorder: recorder)
+            let timeoutEvent = events.last { $0.event == "trusted_handshake_timeout" }
+            assert(timeoutEvent?.level == .warning && timeoutEvent?.category == .ble,
+                   "trusted handshake timeout records a warning BLE diagnostic")
+            assertEqual(timeoutEvent?.fields["reason"], "trusted_handshake_timeout",
+                        "trusted handshake timeout carries trusted_handshake_timeout reason")
+            assertEqual(timeoutEvent?.fields["phase"], "authenticating",
+                        "trusted handshake timeout records the authenticating phase")
+            assert(!events.contains { $0.event == "authentication_failed" || $0.event == "watch_enrollment_timeout" },
+                   "trusted handshake timeout is not classified as authentication_failed or watch_enrollment_timeout")
+            trusted.state = .disconnected
+            manager.centralManager(central, didDisconnectPeripheral: trusted, error: nil)
+            assert(manager.pairingError == nil,
+                   "disconnect after trusted handshake timeout keeps pairingError clear")
+            assert(central.isScanning && manager.currentScanPurpose == .trustedReconnect(trusted.identifier),
+                   "trusted handshake timeout preserves trusted reconnect policy")
+            manager.clearConnectionStateForTesting()
+        }
+        // A genuine pairing timeout retains user-visible pairingError,
+        // authentication_failed diagnostics, writer fencing, and reconnect suppression.
+        do {
+            let (manager, _, central, _, extra) = fixture(.disconnected)
+            extra.state = .disconnected
+            central.state = .poweredOn
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let recorder = RideDiagnosticsRecorder(rootURL: root)
+            manager.diagnosticsRecorder = recorder
+            let candidate = DiscoveredBikeComputerDevice(
+                peripheralIdentifier: extra.identifier,
+                advertisedName: "Bicino",
+                shortIdentifier: "1234",
+                identitySuffix: nil,
+                isClaimed: false,
+                rssi: -50,
+                lastSeenAt: Date()
+            )
+            manager.pair(with: candidate, name: "New Bicino")
+            extra.state = .connected
+            manager.centralManager(central, didConnect: extra)
+            let navigation = CBCharacteristic(
+                DeviceBLEProtocol.navigationCharacteristicUUIDString,
+                properties: [.write, .notify])
+            let auth = CBCharacteristic(
+                DeviceBLEProtocol.authCharacteristicUUIDString,
+                properties: [.write, .notify])
+            let service = CBService(
+                DeviceBLEProtocol.serviceUUIDString,
+                characteristics: [navigation, auth])
+            extra.services = [service]
+            manager.peripheral(extra, didDiscoverServices: nil)
+            manager.peripheral(extra, didDiscoverCharacteristicsFor: service, error: nil)
+            manager.peripheral(extra, didUpdateNotificationStateFor: auth, error: nil)
+            manager.fireAuthenticationTimeoutForTesting()
+            manager.finishAuthenticationForTesting(extra)
+            assertEqual(manager.pairingError,
+                        "Pairing timed out. Bring the Bicino closer and try again.",
+                        "genuine pairing timeout surfaces the pairing error to the user")
+            assert(manager.pairingStatusMessage == nil && manager.watchControllerOperationError == nil,
+                   "genuine pairing timeout clears pairing status without touching Watch error")
+            assert(!manager.isNavigationReady && manager.rideTransportPhase == .recovering,
+                   "genuine pairing timeout retires the physical link generation")
+            assertEqual(manager.rideTransportFailureReason, .authenticationFailed,
+                        "genuine pairing timeout records authenticationFailed failure reason")
+            assertEqual(central.cancellations, [extra.identifier],
+                        "genuine pairing timeout cancels the pairing link once")
+            let writesBefore = extra.writes.count
+            manager.requestNameForTesting()
+            assert(!manager.sendRouteGeometry(Data(repeating: 1, count: 8)),
+                   "retired pairing link closes ride writer")
+            assertEqual(extra.writes.count, writesBefore,
+                        "retired pairing link fences AUTH writes")
+            let events = recordedDiagnosticEvents(under: root, recorder: recorder)
+            let authFailed = events.last { $0.event == "authentication_failed" }
+            assert(authFailed?.level == .warning && authFailed?.category == .ble,
+                   "genuine pairing timeout records a warning authentication_failed diagnostic")
+            assertEqual(authFailed?.fields["reason"], "authentication_failed",
+                        "genuine pairing timeout preserves authentication_failed reason")
+            assert(!events.contains { $0.event == "trusted_handshake_timeout" || $0.event == "watch_enrollment_timeout" },
+                   "genuine pairing timeout does not emit non-pairing timeout diagnostics")
+            extra.state = .disconnected
+            manager.centralManager(central, didDisconnectPeripheral: extra, error: nil)
+            assertEqual(manager.pairingError,
+                        "Pairing timed out. Bring the Bicino closer and try again.",
+                        "disconnect after genuine pairing timeout preserves the timeout message")
+            assert(!central.isScanning,
+                   "genuine pairing timeout suppresses automatic reconnect")
+            manager.cancelPairing()
+            manager.clearConnectionStateForTesting()
+        }
         do {
             let (manager, _, central, trusted, _) = fixture()
             central.state = .poweredOn
