@@ -3937,6 +3937,7 @@ extension NavigationProtocolTests {
     }
 
     static func testBLEManagerRequiresNavigationReadinessForWrites() {
+        let clear = WatchRidePacketEncoderV1.navigationIdlePacket
         do {
             let owner = BLEManager()
             owner.isConnected = true
@@ -3951,15 +3952,21 @@ extension NavigationProtocolTests {
             let caps = Data("CAPS".utf8) + Data([DeviceBLEProtocol.deviceCapabilitiesVersion])
             assertEqual(wire, [caps], "Capabilities go first at sign-in")
             owner.setPhoneNavigationActive(true)
-            _ = owner.sendNavigationData("2|120|Turn left")
+            assert(!owner.sendNavigationData("2|120|Turn left"),
+                   "A turn cannot be encoded before the device reports its language")
+            // A clear is valid for every firmware and uses the same priority lane.
+            assert(owner.sendNavigationData(clear), "A pending clear queues before CAP2")
             assert(wire == [caps] && commands.isEmpty, "No ride or claim before a capability answer")
             _ = owner.requestDeviceCapabilities()
             assert(wire == [caps, caps], "Held priority ride cannot starve capability recovery")
             owner.finishOwnerNegotiationForTesting()
             assert(commands.first?.hasPrefix("LINK_STATUS|") == true &&
                    commands.last == "LEASE_CLAIM" && wire == [caps, caps], "Claim waits for fresh capabilities")
+            owner.configureDeviceLanguageForTesting()
             owner.injectLeaseResponseForTesting("LEASE_OK")
-            assertEqual(wire.last, Data("2|120|Turn left".utf8), "Grant releases pending ride")
+            assertEqual(wire, [caps, caps, Data(clear.utf8)], "Grant releases only the pending clear")
+            assert(owner.sendNavigationData("2|120|Turn left"), "A negotiated turn uses the granted lease")
+            assertEqual(wire.last, Data("2|120|Turn left".utf8), "The current turn reaches the writer")
             owner.clearConnectionStateForTesting()
             owner.isConnected = true
             owner.isNavigationReady = true
@@ -3970,6 +3977,8 @@ extension NavigationProtocolTests {
             commands.removeAll()
             owner.installOwnerSessionForTesting(yielded: true) { commands.append($0) }
             owner.finishOwnerNegotiationForTesting()
+            owner.configureDeviceLanguageForTesting()
+            assert(owner.navigationTurnsAllowed, "The restored yield test has a valid language")
             let before = wire
             _ = owner.sendNavigationData("2|120|Turn left")
             _ = owner.sendGPSPosition(lat: 25, lon: 55)
@@ -4019,6 +4028,9 @@ extension NavigationProtocolTests {
                 UInt8((shippingFlags >> 8) & 0xFF),
                 UInt8((shippingFlags >> 16) & 0xFF),
                 UInt8((shippingFlags >> 24) & 0xFF),
+                // Shipping firmware advertises the language bit without explicit leases.
+                3, 4, 0, 0x40, 0, 0,
+                7, 5, 1, 0x7F, 0, 0, 2,
             ])
             assert(shipping.handleDeviceCapabilitiesNotification(shippingCAP2),
                    "Shipping CAP2 with scoped Watch and ride automation is accepted")
@@ -4063,6 +4075,8 @@ extension NavigationProtocolTests {
             shipping.setPhoneRecording(true)
             assert(shipping.sendNavigationData("2|120|Turn left"),
                    "Navigation writes succeed on shipping firmware")
+            assertEqual(wire.last, Data("2|120|Turn left".utf8),
+                        "Shipping firmware gets a negotiated turn without a lease command")
             shipping.setPhoneNavigationActive(false)
             shipping.setPhoneRecording(false)
             assertEqual(shipping.rideTransportPhase, .ready,
@@ -4231,6 +4245,7 @@ extension NavigationProtocolTests {
             ))
             phone1.authenticateOwnerSessionForTesting { cmds1.append($0) }
             phone1.finishOwnerNegotiationForTesting(explicit: true)
+            phone1.configureDeviceLanguageForTesting()
             let startupNonce = statusNonce(from: cmds1)
             // Watch is running autonomously; phone tries to start navigation and gets lease_reserved.
             phone1.setPhoneNavigationActive(true)
@@ -4297,6 +4312,7 @@ extension NavigationProtocolTests {
             assert(!relaunched.watchLeadsRide && !defaults.bool(forKey: legacyKey),
                    "Fresh reconnect clears stale legacy ble.watchLead.v1.<id> and starts un-yielded")
             relaunched.finishOwnerNegotiationForTesting(explicit: true)
+            relaunched.configureDeviceLanguageForTesting()
             let freshReconnectNonce = statusNonce(from: cmds2)
             assert(freshReconnectNonce != secondBusyNonce)
             relaunched.injectLeaseResponseForTesting("LINK_STATUS|\(freshReconnectNonce)|1|stored|0|0")
@@ -4501,10 +4517,12 @@ extension NavigationProtocolTests {
             legacy.continueOnPhone()
             assert(!legacy.watchLeadsRide && legacyCmds.isEmpty,
                    "Pre-Watch continueOnPhone clears yield locally without sending LEASE_CLAIM")
-            assert(legacy.sendNavigationData("2|50|Arrive"),
-                   "Pre-Watch firmware writes navigation immediately after continueOnPhone")
-            assertEqual(legacyWire.last, Data("2|50|Arrive".utf8),
-                        "Pre-Watch navigation packet flushes after continueOnPhone")
+            let legacyBefore = legacyWire.count
+            assert(!legacy.sendNavigationData("2|50|Arrive"),
+                   "Handback does not add support for two-part turns to older firmware")
+            assertEqual(legacyWire.count, legacyBefore, "An unsupported turn stays off the wire")
+            assert(legacy.sendNavigationData(clear), "A legacy clear writes immediately after handback")
+            assertEqual(legacyWire.last, Data(clear.utf8), "The navigation clear reaches the legacy writer")
             legacy.clearConnectionStateForTesting()
 
             // 4. Scoped-Watch non-explicit firmware (!explicit, supportsScopedWatchController):
@@ -4537,10 +4555,12 @@ extension NavigationProtocolTests {
             scopedLegacy.injectLeaseResponseForTesting("LEASE_OK")
             assert(!scopedLegacy.watchLeadsRide,
                    "Scoped-Watch non-explicit LEASE_OK clears yield")
-            assert(scopedLegacy.sendNavigationData("2|40|Finish"),
-                   "Scoped-Watch non-explicit firmware writes navigation after handback")
-            assertEqual(scopedWire.last, Data("2|40|Finish".utf8),
-                        "Scoped-Watch non-explicit navigation packet flushes after handback")
+            let scopedLegacyBefore = scopedWire.count
+            assert(!scopedLegacy.sendNavigationData("2|40|Finish"),
+                   "Handback does not add support for two-part turns to older firmware")
+            assertEqual(scopedWire.count, scopedLegacyBefore, "An unsupported turn stays off the wire")
+            assert(scopedLegacy.sendNavigationData(clear), "A legacy clear writes immediately after handback")
+            assertEqual(scopedWire.last, Data(clear.utf8), "The navigation clear reaches the legacy writer")
             scopedLegacy.setPhoneNavigationActive(true)
             scopedLegacy.setPhoneNavigationActive(false)
             assert(!scopedCmds.contains("LEASE_RELEASE"),
@@ -4564,7 +4584,10 @@ extension NavigationProtocolTests {
         assertEqual(sentPackets.count, 0, "not-ready BLEManager should not write through endpoint")
 
         manager.isNavigationReady = true
-        assert(manager.sendNavigationData("2|120|Turn left"), "BLEManager should write after navigation characteristic readiness")
+        assert(!manager.sendNavigationData("2|120|Turn left"), "no turns before the capability exchange")
+        // Isolate the queue from settings traffic sent on a full negotiation.
+        manager.configureDeviceLanguageForTesting()
+        assert(manager.sendNavigationData("2|120|Turn left"), "BLEManager writes after readiness and negotiation")
         assertEqual(sentPackets, ["2|120|Turn left"], "BLEManager writes encoded navigation packet")
 
         let stalledManager = BLEManager()
@@ -4584,6 +4607,7 @@ extension NavigationProtocolTests {
         ))
         stalledManager.isConnected = true
         stalledManager.isNavigationReady = true
+        stalledManager.configureDeviceLanguageForTesting()
         assert(stalledManager.sendNavigationData("2|120|Turn left"),
                "first stalled maneuver snapshot is queued")
         assert(stalledManager.sendNavigationData("3|80|Turn right"),
@@ -8952,6 +8976,196 @@ extension NavigationProtocolTests {
         assert(!manager.supportsClockScreen, "renegotiation without the Clock stops local time updates")
     }
 
+    static func testBLEManagerNegotiatesDeviceLanguage() {
+        // The app's languages as device languages.
+        assertEqual(RideBLEDeviceLanguageV1(localization: "en-GB"), .en, "regional English is English")
+        assertEqual(RideBLEDeviceLanguageV1(localization: "de"), .de, "German")
+        assertEqual(RideBLEDeviceLanguageV1(localization: "es-419"), .es, "Latin American Spanish is Spanish")
+        assertEqual(RideBLEDeviceLanguageV1(localization: "fr-CA"), .fr, "Canadian French is French")
+        assertEqual(RideBLEDeviceLanguageV1(localization: "it"), .it, "Italian")
+        assertEqual(RideBLEDeviceLanguageV1(localization: "zh-Hans"), .zhHans, "Simplified Chinese")
+        assertEqual(RideBLEDeviceLanguageV1(localization: "zh-Hant"), .zhHant, "Traditional Chinese")
+        assertEqual(RideBLEDeviceLanguageV1(localization: "zh_TW"), .zhHant, "Taiwan writes Traditional Chinese")
+        assertEqual(RideBLEDeviceLanguageV1(localization: "zh-HK"), .zhHant, "Hong Kong writes Traditional Chinese")
+        assertEqual(RideBLEDeviceLanguageV1(localization: "zh"), .zhHans, "plain Chinese is Simplified")
+        assert(RideBLEDeviceLanguageV1(localization: "pt-BR") == nil, "a language the device does not know is nil")
+        assertEqual(RideBLEDeviceLanguageV1.app(preferredLocalizations: ["pt", "fr"]), .fr,
+                    "the first known app localization wins")
+        assertEqual(RideBLEDeviceLanguageV1.app(preferredLocalizations: ["ja"]), .en,
+                    "an app language the device does not know is English")
+        assertEqual(RideBLEDeviceLanguageV1.allCases.map(\.code), ["en", "de", "es", "fr", "it", "zh-Hans", "zh-Hant"],
+                    "language numbers follow the contract")
+
+        // CAP2 record 7: version, available languages (u16le), active language, letter set.
+        let record = DeviceLanguageRecordV1(payload: Data([1, 0x09, 0x00, 3, 2]))
+        assertEqual(record?.availableLanguages, 0x09, "English and French are in the image")
+        assertEqual(record?.activeLanguage, .fr, "French is active")
+        assertEqual(record?.letterSet, .centralEuropean, "the fonts hold the Central European letters")
+        assertEqual(record?.applying(.de).activeLanguage, .en, "a language the image lacks is drawn in English")
+        assertEqual(record?.applying(.fr).activeLanguage, .fr, "an available language is drawn")
+        assertEqual(DeviceLanguageRecordV1(payload: Data([1, 0x41, 0x00, 6, 9]))?.letterSet, .centralEuropean,
+                    "a newer letter set holds at least the largest known one")
+        assertEqual(DeviceLanguageRecordV1(payload: Data([1, 0x01, 0x80, 15, 0]))?.activeLanguage, nil,
+                    "an unknown active language is kept as unknown")
+        assert(DeviceLanguageRecordV1(payload: Data([2, 0x01, 0x00, 0, 0])) == nil, "another record version is rejected")
+        assert(DeviceLanguageRecordV1(payload: Data([1, 0x01, 0x00, 0])) == nil, "a short record is rejected")
+        assert(DeviceLanguageRecordV1(payload: Data([1, 0x02, 0x00, 1, 0])) == nil, "English is always available")
+        assert(DeviceLanguageRecordV1(payload: Data([1, 0x01, 0x00, 3, 0])) == nil,
+               "the active language is one of the available ones")
+
+        func prompt(_ id: String? = "A", navigating: Bool = true, ready: Bool = true,
+                    received: Bool = true, supported: Bool = false) -> NavigationFirmwarePrompt? {
+            NavigationFirmwarePrompt(deviceID: id, navigating: navigating, ready: ready,
+                                     receivedCapabilities: received, supportsDeviceLanguage: supported)
+        }
+        assert(prompt(nil) == nil && prompt("") == nil)
+        assert(prompt(navigating: false) == nil && prompt(ready: false) == nil)
+        assert(prompt(received: false) == nil && prompt(supported: true) == nil)
+        let update = prompt()!
+        assert(update == prompt("A") && update != prompt("B"))
+        assert(update.isConnected(to: "A", ready: true))
+        assert(!update.isConnected(to: "A", ready: false))
+        assert(!update.isConnected(to: nil, ready: true))
+        assert(!update.isConnected(to: "B", ready: true))
+
+        assert(!DeviceLanguageNavigationGateV1.requiresFirmwareUpdate(hasReceivedCapabilities: false,
+                                                                     supportsDeviceLanguage: false),
+               "no update is asked for before the capabilities arrive")
+        assert(!DeviceLanguageNavigationGateV1.allowsTurns(hasReceivedCapabilities: false,
+                                                          supportsDeviceLanguage: false),
+               "no turn goes out before the capabilities arrive")
+        assert(!DeviceLanguageNavigationGateV1.allowsTurns(hasReceivedCapabilities: true,
+                                                          supportsDeviceLanguage: false),
+               "no turn goes out to firmware without the device language")
+        assert(DeviceLanguageNavigationGateV1.allowsTurns(hasReceivedCapabilities: true,
+                                                         supportsDeviceLanguage: true),
+               "turns go out to firmware with the device language")
+        assert(DeviceLanguageNavigationGateV1.requiresFirmwareUpdate(hasReceivedCapabilities: true,
+                                                                    supportsDeviceLanguage: false),
+               "firmware without the device language needs an update before it navigates")
+        assert(!DeviceLanguageNavigationGateV1.requiresFirmwareUpdate(hasReceivedCapabilities: true,
+                                                                     supportsDeviceLanguage: true),
+               "firmware with the device language navigates")
+
+        let manager = BLEManager()
+        manager.isConnected = true
+        manager.isNavigationReady = true
+        manager.supportsDeviceSettings = true
+        var appLanguage = RideBLEDeviceLanguageV1.de
+        manager.appLanguageProvider = { appLanguage }
+        var sentPackets: [Data] = []
+        manager.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+            maximumWriteLength: NavigationPacketBuilder.protocolMaxBytes,
+            canSend: { true },
+            write: { sentPackets.append($0) }
+        ))
+        func languagePackets() -> [Data] {
+            sentPackets.filter {
+                $0.count == 9 &&
+                String(data: $0.prefix(4), encoding: .utf8) == DeviceBLEProtocol.settingsFallbackPrefix &&
+                $0[4] == RideBLEGeneratedProtocolV1.deviceLanguageSettingID
+            }
+        }
+        func navigationPackets() -> [String] {
+            sentPackets.compactMap { String(data: $0, encoding: .utf8) }.filter { $0.hasPrefix("2|") }
+        }
+        let header = Data(DeviceBLEProtocol.deviceCapabilitiesV2Prefix.utf8) + Data([1, 0, 0, 0, 0])
+        let extendedWord = Data([RideBLEGeneratedProtocolV1.extendedFeatureTLVType, 4, 0x00, 0x40, 0x00, 0x00])
+        // English, German and Italian in the image, English active, Western European letters.
+        let languageRecord = Data([RideBLEGeneratedProtocolV1.deviceLanguageTLVType, 5, 1, 0x13, 0x00, 0, 1])
+
+        // Authentication makes the link ready before CAP2 arrives. Released
+        // firmware would draw a two-part turn as one string and keep it.
+        assert(!manager.navigationTurnsAllowed, "turns wait for the capabilities")
+        assert(!manager.navigationRequiresFirmwareUpdate, "no update is asked for before the capabilities")
+        assert(!manager.sendNavigationData("2|120|Turn left onto Main Street"),
+               "no turn goes out before the capabilities arrive")
+        assert(manager.sendNavigationData(WatchRidePacketEncoderV1.navigationIdlePacket),
+               "the navigation clear goes out before the capabilities")
+        assert(navigationPackets().isEmpty, "nothing but the clear was written before CAP2")
+
+        assert(manager.handleDeviceCapabilitiesNotification(header), "capabilities without the language are accepted")
+        assert(!manager.supportsDeviceLanguage, "the language needs extended bit 14")
+        assertEqual(manager.offlineMapLabelProfile, OfflineMapJobRequest.labelProfile(for: nil),
+                    "an older board leaves the phone's map languages alone")
+        assert(manager.navigationRequiresFirmwareUpdate, "older firmware is asked to update before it navigates")
+        assert(!manager.sendNavigationData("2|120|Turn left onto Main Street"),
+               "no turn reaches firmware without the device language")
+        assert(manager.sendNavigationData(WatchRidePacketEncoderV1.navigationIdlePacket),
+               "the navigation clear still reaches it")
+        assert(navigationPackets().isEmpty && languagePackets().isEmpty,
+               "older firmware receives neither turns nor the language setting")
+
+        assert(manager.handleDeviceCapabilitiesNotification(header + extendedWord + languageRecord),
+               "capabilities with the language record are accepted")
+        assert(manager.supportsDeviceLanguage && !manager.navigationRequiresFirmwareUpdate,
+               "firmware with the device language navigates")
+        assertEqual(manager.deviceLetterSet, .westernEuropean, "the letter set comes from record 7")
+        assertEqual(languagePackets().count, 1, "capability negotiation sends the language once")
+        assertEqual(readInt32LE(languagePackets()[0], offset: 5), 1, "the app's German is language 1")
+        assertEqual(manager.deviceLanguageRecord?.activeLanguage, .de, "German is in the image, so the device draws it")
+        assert(manager.handleDeviceCapabilitiesNotification(header + extendedWord + languageRecord),
+               "duplicate capability responses are consumed")
+        assertEqual(languagePackets().count, 1, "an unchanged language is not resent")
+
+        appLanguage = .fr
+        NotificationCenter.default.post(name: NSLocale.currentLocaleDidChangeNotification, object: nil)
+        assertEqual(languagePackets().count, 2, "an app language change reaches the connected device")
+        assertEqual(readInt32LE(languagePackets()[1], offset: 5), 0, "unavailable French falls back to English")
+        assertEqual(manager.deviceLanguageRecord?.activeLanguage, .en, "the image has no French, so English is drawn")
+        manager.deviceLanguageOverride = .it
+        assertEqual(languagePackets().count, 3, "the rider's own choice reaches the device")
+        assertEqual(readInt32LE(languagePackets()[2], offset: 5), 4, "Italian is language 4")
+        assertEqual(manager.deviceLanguagePickerSelection, .it, "the picker shows the supported override")
+        assertEqual(manager.offlineMapLabelProfile, OfflineMapJobRequest.labelProfile(for: .it),
+                    "new maps prioritize the override")
+        manager.deviceLanguageOverride = nil
+        assertEqual(readInt32LE(languagePackets().last!, offset: 5), 0, "without a choice the app's language returns")
+        assert(manager.deviceLanguagePickerSelection == nil, "an unsupported app language still follows the app")
+
+        // A new firmware image may offer fewer languages than the image
+        // where the preference was saved. Follow-app must remain selectable.
+        appLanguage = .de
+        manager.deviceLanguageOverride = .fr
+        assertEqual(manager.deviceLanguageOverride, .fr, "the saved choice is retained")
+        assertEqual(manager.deviceLanguagePickerSelection, .en, "the picker shows the actual override fallback")
+        assertEqual(manager.offlineMapLabelProfile, OfflineMapJobRequest.labelProfile(for: .en),
+                    "new map labels use the same fallback as the device")
+        assertEqual(manager.deviceLanguageRecord?.activeLanguage, .en, "the bike uses English for unsupported French")
+        manager.deviceLanguageOverride = nil
+        assert(manager.deviceLanguagePickerSelection == nil, "clearing a stale override selects follow-app")
+        assertEqual(manager.offlineMapLabelProfile, OfflineMapJobRequest.labelProfile(for: .de),
+                    "resetting the choice restores the app language for maps")
+        assertEqual(readInt32LE(languagePackets().last!, offset: 5), 1, "clearing a stale override restores German")
+        appLanguage = .fr
+        NotificationCenter.default.post(name: NSLocale.currentLocaleDidChangeNotification, object: nil)
+
+        assert(manager.sendNavigationData("2|120|Turn left onto Kurfürstendamm"), "turns reach current firmware")
+        assertEqual(navigationPackets().last, "2|120|Turn left\u{1F}Kurfürstendamm",
+                    "the action and the street are two parts in the device's letters")
+
+        let previous = BLEManager()
+        previous.isConnected = true
+        let earlierFeatures = Data([3, 4, 0x00, 0x30, 0x00, 0x00])
+        assert(previous.handleDeviceCapabilitiesNotification(header + earlierFeatures),
+               "leases and Music without a language record are valid")
+        assert(previous.hasReceivedDeviceCapabilities && !previous.supportsDeviceLanguage,
+               "earlier features must not enable localized turns")
+        assert(previous.navigationRequiresFirmwareUpdate && !previous.navigationTurnsAllowed,
+               "a lease does not authorize a two-part turn")
+
+        let inconsistent = BLEManager()
+        inconsistent.isConnected = true
+        assert(inconsistent.handleDeviceCapabilitiesNotification(header + extendedWord),
+               "a language bit without its record is consumed")
+        assert(!inconsistent.hasReceivedDeviceCapabilities, "and rejected")
+        let recordOnly = BLEManager()
+        recordOnly.isConnected = true
+        assert(recordOnly.handleDeviceCapabilitiesNotification(header + languageRecord),
+               "a language record without its bit is consumed")
+        assert(!recordOnly.hasReceivedDeviceCapabilities, "and rejected")
+    }
+
     static func testBLEManagerSendsAutomaticDisplayOffAfterCapabilityNegotiation() {
         let defaults = UserDefaults.standard
         let key = "deviceSettings.automaticDisplayOffEnabled"
@@ -10031,6 +10245,58 @@ extension NavigationProtocolTests {
         assertEqual(fields.count, 3, "resent packet uses firmware fields")
         assertEqual(String(fields[0]), "\(NavigationIconID.left)", "resent packet keeps current icon")
         assertEqual(String(fields[2]), "Turn left onto Test Road", "resent packet keeps current instruction")
+    }
+
+    /// Authentication makes the link ready before CAP2 arrives. The engine
+    /// holds the current turn until the device language commits, then sends
+    /// it; firmware without it never gets one.
+    static func testNavigationEngineSendsTurnsOnlyAfterDeviceLanguage() {
+        let header = Data(DeviceBLEProtocol.deviceCapabilitiesV2Prefix.utf8) + Data([1, 0, 0, 0, 0])
+        let extendedWord = Data([RideBLEGeneratedProtocolV1.extendedFeatureTLVType, 4, 0x00, 0x40, 0x00, 0x00])
+        let languageRecord = Data([RideBLEGeneratedProtocolV1.deviceLanguageTLVType, 5, 1, 0x01, 0x00, 0, 0])
+        let coordinates = [
+            CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737),
+            CLLocationCoordinate2D(latitude: 31.2314, longitude: 121.4737)
+        ]
+        for current in [true, false] {
+            let manager = BLEManager()
+            manager.isConnected = true
+            manager.isNavigationReady = true
+            var writes: [Data] = []
+            manager.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+                maximumWriteLength: NavigationPacketBuilder.protocolMaxBytes,
+                canSend: { true },
+                write: { writes.append($0) }
+            ))
+            func turns() -> [String] {
+                writes.compactMap { String(data: $0, encoding: .utf8) }
+                    .filter { $0.hasPrefix("\(NavigationIconID.left)|") }
+            }
+            let engine = NavigationEngine()
+            engine.setBLEManager(manager)
+            engine.startNavigation(
+                with: TestRoute(instructions: "Turn left onto Test Road", coordinates: coordinates),
+                initialLocation: CLLocation(latitude: coordinates[0].latitude, longitude: coordinates[0].longitude)
+            )
+            _ = waitForMainLoop(timeout: 0.3) { false }
+            assert(engine.isNavigating, "navigation runs on the phone")
+            assert(turns().isEmpty, "no turn reaches the Bicino before its capabilities")
+
+            assert(manager.handleDeviceCapabilitiesNotification(
+                current ? header + extendedWord + languageRecord : header
+            ), "the capabilities are accepted")
+            if current {
+                assert(waitForMainLoop(timeout: 1) { !turns().isEmpty },
+                       "the device language sends the held turn")
+                assert(turns().last?.hasSuffix("|Turn left\u{1F}Test Road") == true,
+                       "the held turn goes out in two parts")
+            } else {
+                _ = waitForMainLoop(timeout: 0.3) { false }
+                assert(turns().isEmpty, "firmware without the device language never gets a turn")
+                assert(manager.navigationRequiresFirmwareUpdate, "and is asked to update")
+            }
+            engine.stopNavigation()
+        }
     }
 
     static func testNavigationEngineDefersReconnectGPSUntilReadinessCommits() {

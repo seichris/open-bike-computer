@@ -44,7 +44,6 @@
 #include "mapDesignReplay.hpp"
 #include "mapRoadRaster.hpp"
 #include "../../ui_scheduler/ui_scheduler.hpp"
-#include "../../i18n/i18n.hpp"
 
 #ifndef FIRMWARE_DIAGNOSTICS
 #define FIRMWARE_DIAGNOSTICS 1
@@ -5162,50 +5161,6 @@ bool Maps::readVectorMap(ViewPort &viewPort, MemCache &memCache,
                        suppressBuildings);
 }
 
-void Maps::showNoMap(lv_obj_t *canvas, bool sdPresent) {
-  if (canvas == nullptr)
-    return;
-
-  lv_canvas_fill_bg(canvas, lv_color_hex(0x101820), LV_OPA_COVER);
-
-  lv_draw_buf_t *draw_buf = lv_canvas_get_draw_buf(canvas);
-  const int16_t w = draw_buf ? draw_buf->header.w : Maps::mapScrWidth;
-  const int16_t h =
-      draw_buf ? draw_buf->header.h
-               : Maps::mapScrFull;
-
-  lv_layer_t layer;
-  lv_canvas_init_layer(canvas, &layer);
-
-  lv_draw_label_dsc_t title_dsc;
-  lv_draw_label_dsc_init(&title_dsc);
-  title_dsc.color = lv_color_hex(TFT_WHITE);
-  title_dsc.opa = LV_OPA_COVER;
-  title_dsc.font = &lv_font_montserrat_24;
-  title_dsc.align = LV_TEXT_ALIGN_CENTER;
-  title_dsc.text = i18n::tr(sdPresent ? i18n::Text::MapNoMapForArea
-                                       : i18n::Text::MapNoSdCard);
-  lv_area_t title_area = {0, (int16_t)(h / 2 - 46), (int16_t)(w - 1),
-                          (int16_t)(h / 2 - 16)};
-  lv_draw_label(&layer, &title_dsc, &title_area);
-
-  lv_draw_label_dsc_t hint_dsc;
-  lv_draw_label_dsc_init(&hint_dsc);
-  hint_dsc.color = lv_color_hex(0xB8C7D9);
-  hint_dsc.opa = LV_OPA_COVER;
-  hint_dsc.font = &lv_font_montserrat_16;
-  hint_dsc.align = LV_TEXT_ALIGN_CENTER;
-  // Storage is chosen once per boot, so a newly inserted card needs a restart.
-  // Keep that hint on one line: a second line sits under the rider marker.
-  hint_dsc.text = i18n::tr(sdPresent ? i18n::Text::MapDownloadHint
-                                     : i18n::Text::MapInsertSdHint);
-  lv_area_t hint_area = {16, (int16_t)(h / 2 - 6), (int16_t)(w - 17),
-                         (int16_t)(h / 2 + 58)};
-  lv_draw_label(&layer, &hint_dsc, &hint_area);
-
-  lv_canvas_finish_layer(canvas, &layer);
-}
-
 /**
  * @brief Get vector map Position from GPS position and check if is moved
  *
@@ -7059,11 +7014,11 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   lv_canvas_set_buffer(canvasMapTemp, bufMapTemp, result.renderWidth,
                        result.renderHeight, LV_COLOR_FORMAT_RGB565);
   lv_obj_add_flag(canvasMapTemp, LV_OBJ_FLAG_HIDDEN);
-  // Raw worker rendering cannot touch LVGL. Re-apply the user-facing no-map
-  // state on the UI owner after the complete frame is bound, instead of
-  // silently replacing it with a blank background.
+  // Keep text out of the movable raster. The UI overlay draws the current
+  // language above the live route even when no new frame is published.
   if (!result.mapFound)
-    showNoMap(canvasMap, storage.getSdLoaded());
+    lv_canvas_fill_bg(canvasMap, lv_color_hex(map_availability::kBackground),
+                      LV_OPA_COVER);
   lv_img_set_angle(canvasMap, 0);
   lv_image_set_scale(canvasMap, LV_SCALE_NONE);
   lv_obj_clear_flag(canvasMap, LV_OBJ_FLAG_HIDDEN);
@@ -8942,6 +8897,7 @@ void Maps::deleteMapScrSprites() {
   recoveryPending_ = false;
   lastFramePresentationSignature = 0;
   lastForegroundPresentationSignature = 0;
+  mapMessage = {};
   if (positionOverlay)
     lv_obj_delete(positionOverlay);
   positionOverlay = nullptr;
@@ -10696,6 +10652,9 @@ bool Maps::positionMarkerArea(lv_area_t &area) const {
 #endif
 
 void Maps::updatePositionOverlay() {
+  const bool missingMap = publishedMapFrame && !publishedMapFound;
+  mapMessage.update(positionOverlay, missingMap,
+                    missingMap && storage.getSdLoaded());
   updateSocialOverlay();
   const uint32_t displayStartMs = MAPIO_TIME_MS();
   // Drag/pinch preview code owns the marker transform together with the base

@@ -877,6 +877,20 @@ private struct DeviceValueRow: View {
 }
 
 /// Hardware settings for the connected Bicino, at the bottom of Bicino & Bike Sensors.
+private extension RideBLEDeviceLanguageV1 {
+    var nativeName: String {
+        switch self {
+        case .en: "English"
+        case .de: "Deutsch"
+        case .es: "Español"
+        case .fr: "Français"
+        case .it: "Italiano"
+        case .zhHans: "简体中文"
+        case .zhHant: "繁體中文"
+        }
+    }
+}
+
 private struct BicinoHardwareSettingsSections: View {
     @EnvironmentObject private var bleManager: BLEManager
 
@@ -888,6 +902,26 @@ private struct BicinoHardwareSettingsSections: View {
     }
 
     var body: some View {
+        if bleManager.supportsDeviceLanguage, let record = bleManager.deviceLanguageRecord,
+           let deviceID = bleManager.connectedDeviceID, bleManager.isConnected {
+            Section {
+                Picker("Bicino language", selection: Binding<RideBLEDeviceLanguageV1?>(
+                    get: { bleManager.deviceLanguagePickerSelection },
+                    set: { selection in
+                        guard deviceID == bleManager.connectedDeviceID else { return }
+                        bleManager.deviceLanguageOverride = selection
+                    }
+                )) {
+                    Text("Same as app").tag(nil as RideBLEDeviceLanguageV1?)
+                    ForEach(RideBLEDeviceLanguageV1.allCases.filter(record.holds), id: \.self) { language in
+                        Text(verbatim: language.nativeName).tag(Optional(language))
+                    }
+                }
+                .accessibilityIdentifier("bicino-language")
+            }
+            .disabled(!bleManager.supportsDeviceSettings)
+        }
+
         if bleManager.supportsDisplayBrightness {
             Section(
                 header: Text("Device Brightness"),

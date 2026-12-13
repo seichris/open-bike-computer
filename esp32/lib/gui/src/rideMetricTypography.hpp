@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../i18n/format.hpp"
+
 #include "rideMetricFontSelection.hpp"
 #include <lvgl.h>
 #include <array>
@@ -136,6 +138,11 @@ inline const lv_font_t *fontForText(const char *text, int32_t width,
         std::array<const lv_font_t *, 3>{value38.get(), value24.get(),
             value18.get()}, text, width, height, peer);
   case Role::Zone: {
+    if (i18n::chinese()) {
+      static const TabularFont zone16(lv_font_montserrat_16);
+      return firstFitting(std::array<const lv_font_t *, 1>{zone16.get()},
+                          text, width, height, peer);
+    }
     static const TabularFont zone14(lv_font_montserrat_14);
     static const TabularFont zone12(lv_font_montserrat_12);
     static const TabularFont zone10(lv_font_montserrat_10);

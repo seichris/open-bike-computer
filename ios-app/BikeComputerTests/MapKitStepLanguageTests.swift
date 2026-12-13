@@ -417,7 +417,7 @@ enum MapKitStepLanguageTests {
     static func testEnglishNamesCannotSupplyDirections() {
         let samples: [(String, NavigationTurnV1)] = [
             ("Continue on Left Bank Road", .init(kind: .straight, street: "Left Bank Road")),
-            ("Keep right to stay on Rotary Drive", .init(kind: .keepRight, street: "Rotary Drive")),
+            ("Keep right to stay on Rotary Drive", .init(kind: .keepRight, street: "Rotary Drive", staysOnStreet: true)),
             ("Continue on Destination Drive", .init(kind: .straight, street: "Destination Drive")),
             ("Continue toward Roundabout Terrace", .init(kind: .straight, toward: "Roundabout Terrace")),
             ("Turn right onto U-Turn Road", .init(kind: .right, street: "U-Turn Road")),
@@ -551,7 +551,7 @@ enum MapKitStepLanguageTests {
         assertEqual(output.map(\.resolvedTurn), [
             NavigationTurnV1(kind: .depart, street: "Saxon Gate West"),
             NavigationTurnV1(kind: .straight, street: "Left Bank Road"),
-            NavigationTurnV1(kind: .keepRight, street: "Rotary Drive"),
+            NavigationTurnV1(kind: .keepRight, street: "Rotary Drive", staysOnStreet: true),
             NavigationTurnV1(kind: .straight, street: "Destination Drive"),
             NavigationTurnV1(kind: .left, street: "Main St"),
             NavigationTurnV1(kind: .straight, street: "Ferry Road"),

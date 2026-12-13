@@ -283,6 +283,29 @@ enum Tests {
             expect(f.peer.writes.filter { $0.characteristic.uuid.uuidString == routeID }.count == 2,
                    "reconnect forces a fresh route submission")
         }
+        await run("no maneuver reaches the Bicino before its capabilities") {
+            // Released firmware would draw a two-part packet as one string;
+            // only CAP2 says whether the firmware reads two parts.
+            let f = Fixture(); defer { f.close() }
+            let navigationID = WatchDirectBLEProtocolV1.navigationUUID
+            func maneuvers() -> [Data] {
+                f.peer.writes.filter { $0.characteristic.uuid.uuidString == navigationID }.map(\.data)
+            }
+            f.link.testWriterFailure(); f.link.testDrop(f.peer); await settle()
+            f.clock.advance(by: .seconds(1)); await settle()
+            f.link.testFinishReconnect(f.peer, capabilities: false)
+            let before = maneuvers().count
+            f.link.updateNavigation(location: location, snapshot: snapshot(66))
+            f.link.testDrainATT(on: f.peer)
+            expect(!f.link.state.isReady, "authenticated and leased, but CAP2 has not arrived")
+            expect(maneuvers().count == before, "no maneuver is written before CAP2")
+            f.link.testCapabilities(on: f.peer)
+            f.link.testDrainATT(on: f.peer)
+            expect(maneuvers().last == Data("new-66".utf8),
+                   "CAP2 sends the current maneuver, encoded for the device's capabilities")
+            expect(!maneuvers().contains { String(decoding: $0, as: UTF8.self).hasPrefix("before-capabilities-") },
+                   "no maneuver encoded without capabilities reaches the wire")
+        }
         await run("maneuver distance advances across small GPS increments") {
             let f = Fixture(); defer { f.close() }
             var current = snapshot(77)

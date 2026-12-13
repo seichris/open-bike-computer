@@ -69,7 +69,8 @@ final class SocialBLERelay: SocialRelayLink {
         let riders = social.visibleRiders.filter { $0.id != me }.map { rider in
             SocialRelayRider(id: rider.id, latitude: rider.latitude, longitude: rider.longitude,
                              ageSeconds: rider.age(at: Date()), accuracy: rider.horizontalAccuracy,
-                             course: rider.course, initials: rider.profile.initials,
+                             course: rider.course, initials: DeviceText.drawable(
+                                rider.profile.initials, letterSet: ble?.deviceLetterSet ?? .ascii),
                              pixels: portrait(for: rider.profile))
         }
         let own = social.live.latestLocation.map { (latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude) }

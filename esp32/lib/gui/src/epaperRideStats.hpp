@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../i18n/format.hpp"
+
 #include "ride_stats_widget.hpp"
 
 namespace epaper_ride_stats {
@@ -69,8 +71,8 @@ inline ride_stats_widget::Presentation make(Widget widget, const Model &model) {
     result.unit = "km";
     if (metric.available) {
       const uint64_t tenths = (uint64_t(metric.value) + 50) / 100;
-      std::snprintf(result.value.data(), result.value.size(), "%lu.%lu",
-                    static_cast<unsigned long>(tenths / 10),
+      std::snprintf(result.value.data(), result.value.size(), "%lu%c%lu",
+                    static_cast<unsigned long>(tenths / 10), i18n::decimalPoint(),
                     static_cast<unsigned long>(tenths % 10));
     }
   }

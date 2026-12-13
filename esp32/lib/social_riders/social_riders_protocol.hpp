@@ -10,6 +10,20 @@
 namespace social_riders {
 constexpr size_t CAPACITY = 8, IMAGE_BYTES = 40 * 40 * 2;
 constexpr uint32_t EXPIRE_MS = 60000, STALE_MS = 15000;
+// The four wire bytes contain printable ASCII or whole Latin UTF-8
+// letters followed by zero padding. Reject a split letter before LVGL.
+inline bool validInitials(const uint8_t *p) {
+  for (size_t i = 0; i < 4; ++i) {
+    const uint8_t first = p[i];
+    if (first == 0) return std::all_of(p + i, p + 4, [](uint8_t b) { return b == 0; });
+    if (first >= 32 && first <= 126) continue;
+    if (++i >= 4 || (p[i] & 0xc0) != 0x80) return false;
+    if (first >= 0xc3 && first <= 0xc5) continue;  // U+00C0..017F
+    if (first == 0xc8 && p[i] >= 0x98 && p[i] <= 0x9b) continue;
+    return false;
+  }
+  return true;
+}
 struct RiderMetadata {
   bool present = false, imageReady = false;
   uint32_t sequence = 0, received = 0;
@@ -157,7 +171,7 @@ public:
             r.accuracy==u16(p+25) && r.course==u16(p+27) &&
             !memcmp(r.initials,p+29,4) && !memcmp(r.hash.data(),p+33,32) ? 0 : 1;
       }
-      for (int i=0;i<4;++i) if (p[29+i] && (p[29+i] < 32 || p[29+i] > 126)) return 2;
+      if (!validInitials(p + 29)) return 2;
       r.present=true; r.sequence=seq; r.latitude=lat; r.longitude=lon;
       r.received=now; r.age=u16(p+23); r.accuracy=u16(p+25); r.course=u16(p+27);
       memcpy(r.initials,p+29,4); r.initials[4]=0; memcpy(r.hash.data(),p+33,32);

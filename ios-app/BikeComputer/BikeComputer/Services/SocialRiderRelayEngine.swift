@@ -136,7 +136,16 @@ final class SocialRiderRelayEngine {
         state.le(UInt16(min(59, max(0, rider.ageSeconds.rounded(.up)))))
         state.le(UInt16(min(100, max(0, rider.accuracy.rounded(.up)))))
         state.le(UInt16(rider.course.map { Int($0.rounded()) % 360 } ?? 65535))
-        let initials = Array(rider.initials.utf8.filter { $0 >= 32 && $0 <= 126 }.prefix(4))
+        var initials: [UInt8] = []
+        for scalar in rider.initials.unicodeScalars {
+            switch scalar.value {
+            case 32...126, 0xc0...0x17f, 0x218...0x21b: break
+            default: continue
+            }
+            let bytes = String(scalar).utf8
+            guard initials.count + bytes.count <= 4 else { break }
+            initials.append(contentsOf: bytes)
+        }
         state.append(contentsOf: initials)
         state.append(contentsOf: repeatElement(UInt8(0), count: 4-initials.count))
         state.append(hash)

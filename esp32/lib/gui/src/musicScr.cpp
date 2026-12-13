@@ -20,7 +20,7 @@ constexpr uint32_t accent = monochrome ? 0x000000 : 0x30D158;
 enum class Icon : uintptr_t { Play, Pause, Previous, Next, Note };
 
 lv_obj_t *source, *sourceIcon, *title, *subtitle, *bar, *elapsed, *duration;
-lv_obj_t *previous, *toggle, *next, *pair, *toggleIcon;
+lv_obj_t *previous, *toggle, *next, *pair, *pairText, *toggleIcon;
 ActionHandler handler;
 
 void clicked(lv_event_t *event) {
@@ -266,7 +266,7 @@ void build(lv_obj_t *page) {
   next = iconButton(page, small, column, row, false, Icon::Next, Action::Next);
   pair = button(page, size * 44 / 100, size * 14 / 100, 0, row, true,
                 Action::Pair);
-  auto *pairText = lv_label_create(pair);
+  pairText = lv_label_create(pair);
   lv_label_set_text(pairText, i18n::tr(i18n::Text::MusicPairButton));
   lv_obj_set_style_text_font(pairText, &lv_font_montserrat_24, 0);
   lv_obj_set_style_text_color(pairText, lv_color_hex(background), 0);
@@ -301,6 +301,7 @@ void show(lv_obj_t *page, const Model &model, ActionHandler onAction) {
   setHidden(previous, !model.showTransport);
   setHidden(toggle, !model.showTransport);
   setHidden(next, !model.showTransport);
+  if (model.showPairAction) setText(pairText, i18n::tr(i18n::Text::MusicPairButton));
   setHidden(pair, !model.showPairAction);
   if (model.showTransport) {
     setIcon(toggleIcon, model.playing ? Icon::Pause : Icon::Play);

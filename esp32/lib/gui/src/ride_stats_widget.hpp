@@ -2,7 +2,7 @@
 
 #include "../../ble_navigation/screen_configuration_protocol.hpp"
 #include "rideTelemetryPresenter.hpp"
-#include "../../i18n/i18n.hpp"
+#include "../../i18n/format.hpp"
 
 #include <array>
 #include <cstddef>
@@ -131,6 +131,7 @@ inline Presentation make(Widget widget,
         std::snprintf(presentation.value.data(), presentation.value.size(),
                       "%.5g-%.5g", zone.boundaries[static_cast<std::size_t>(index) - 1],
                       zone.boundaries[static_cast<std::size_t>(index)]);
+      i18n::localizeNumber(presentation.value.data());
     }
     return presentation;
   }

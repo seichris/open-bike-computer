@@ -4,6 +4,15 @@
 
 namespace ble_notification_dispatch_policy {
 
+// A long map or device status can span several turns of the host queue.
+// A capability response and a ride acknowledgement can arrive between
+// those turns. Only the chunk producers have a cursor they can resume.
+constexpr std::size_t kControlReplyReserve = 2;
+
+constexpr bool canQueueChunk(std::size_t freeSlots) {
+  return freeSlots > kControlReplyReserve;
+}
+
 // Notifications share MSYS with incoming ATT requests and their responses.
 // Leave room for a 512-byte prepared write (up to three retained fragments at
 // the phone's 185-byte MTU), its current RX/response, and ACL/control headroom.

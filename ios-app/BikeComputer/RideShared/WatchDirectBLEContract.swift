@@ -296,6 +296,17 @@ final class WatchAuthenticatedBLESessionV1 {
 
 struct WatchDeviceCapabilitiesV1: Equatable {
     let featureFlags: UInt32
+    /// The extended feature word (CAP2 record 3).
+    var extendedFeatureFlags: UInt32 = 0
+    /// The letters the device's fonts hold (CAP2 record 7); ASCII for a
+    /// device that does not say.
+    var letterSet: RideBLEDeviceLetterSetV1 = .ascii
+    var activeLanguage: RideBLEDeviceLanguageV1 = .en
+
+    /// Two-part turn instructions in the device's language (extended bit 14).
+    var supportsDeviceLanguage: Bool {
+        extendedFeatureFlags & RideBLEGeneratedProtocolV1.extendedDeviceLanguageV1Feature != 0
+    }
 
     var supportsScopedController: Bool {
         featureFlags & WatchDirectBLEProtocolV1.scopedControllerFeature != 0
@@ -336,19 +347,37 @@ struct WatchDeviceCapabilitiesV1: Equatable {
             (UInt32(data[6]) << 8) |
             (UInt32(data[7]) << 16) |
             (UInt32(data[8]) << 24)
+        let bytes = [UInt8](data)
         var offset = 9
         var seen = Set<UInt8>()
-        while offset < data.count {
-            guard offset + 2 <= data.count else { return nil }
-            let type = data[offset]
-            let length = Int(data[offset + 1])
+        var extended: UInt32 = 0
+        var languageRecord: DeviceLanguageRecordV1?
+        while offset < bytes.count {
+            guard offset + 2 <= bytes.count else { return nil }
+            let type = bytes[offset]
+            let length = Int(bytes[offset + 1])
             offset += 2
             guard seen.insert(type).inserted,
-                  offset + length <= data.count else { return nil }
+                  offset + length <= bytes.count else { return nil }
             if type == 1, length != 3 { return nil }
+            if type == RideBLEGeneratedProtocolV1.extendedFeatureTLVType {
+                guard length == 4 else { return nil }
+                extended = (0..<4).reduce(UInt32(0)) {
+                    $0 | UInt32(bytes[offset + $1]) << ($1 * 8)
+                }
+            } else if type == RideBLEGeneratedProtocolV1.deviceLanguageTLVType {
+                let payload = Data(bytes[offset..<(offset + length)])
+                guard let record = DeviceLanguageRecordV1(payload: payload) else { return nil }
+                languageRecord = record
+            }
             offset += length
         }
-        return Self(featureFlags: flags)
+        let advertisesLanguage = extended &
+            RideBLEGeneratedProtocolV1.extendedDeviceLanguageV1Feature != 0
+        guard advertisesLanguage == (languageRecord != nil) else { return nil }
+        return Self(featureFlags: flags, extendedFeatureFlags: extended,
+                    letterSet: languageRecord?.letterSet ?? .ascii,
+                    activeLanguage: languageRecord?.activeLanguage ?? .en)
     }
 }
 
@@ -1135,164 +1164,32 @@ struct WatchBLEOutboundQueueV1: Equatable {
     }
 }
 
-/// Cyrillic in the letters English texts use for it ("Тверская улица" as
-/// "Tverskaya ulitsa"). The system's transliteration is the scholarly one
-/// ("Tverskaâ ulica", "Puškinʺ"), which reads wrongly once its marks are gone.
-/// One table serves every language: a letter Russian does not have gets its
-/// usual value, a letter the table does not hold is left for the system, and
-/// a Ukrainian "и" or "г" comes out as the Russian letter does.
-nonisolated enum CyrillicSpelling {
-    private static let letters: [Unicode.Scalar: String] = [
-        "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo", "ж": "zh", "з": "z",
-        "и": "i", "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r",
-        "с": "s", "т": "t", "у": "u", "ф": "f", "х": "kh", "ц": "ts", "ч": "ch", "ш": "sh",
-        "щ": "shch", "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
-        // Ukrainian and Belarusian
-        "є": "ye", "і": "i", "ї": "yi", "ґ": "g", "ў": "u",
-        // Serbian and Macedonian
-        "ђ": "dj", "ј": "j", "љ": "lj", "њ": "nj", "ћ": "c", "џ": "dz", "ѓ": "gj", "ќ": "kj", "ѕ": "dz",
-    ]
-    private static let vowels: Set<Unicode.Scalar> = [
-        "а", "е", "ё", "и", "о", "у", "ы", "э", "ю", "я", "є", "і", "ї",
-    ]
-
-    static func spelled(_ text: String) -> String {
-        // Composed first: "й" and "ё" may arrive as a letter and a mark.
-        let scalars = Array(text.precomposedStringWithCanonicalMapping.unicodeScalars)
-        guard scalars.contains(where: { letters[lowercase($0)] != nil }) else { return text }
-
-        var result = String.UnicodeScalarView()
-        var index = 0
-        while index < scalars.count {
-            let scalar = scalars[index]
-            let letter = lowercase(scalar)
-            guard var latin = letters[letter] else {
-                result.append(scalar)
-                index += 1
-                continue
-            }
-            let previous = index > 0 ? lowercase(scalars[index - 1]) : nil
-            let next = index + 1 < scalars.count ? lowercase(scalars[index + 1]) : nil
-            var taken = 1
-            switch letter {
-            case "ъ":
-                // Bulgarian writes a vowel with it ("Търново"). In Russian it
-                // stands before a vowel or, in old spelling, ends the word.
-                if let next, letters[next] != nil, !vowels.contains(next) { latin = "a" }
-            case "ь":
-                if next == "о" { latin = "y" }
-            case "е":
-                if previous == "ъ" || previous == "ь" { latin = "ye" }
-            case "и", "ы":
-                // "Невский", "Красный": the ending is written with one "y".
-                let afterNext = index + 2 < scalars.count ? scalars[index + 2] : nil
-                if next == "й", !(afterNext?.properties.isAlphabetic ?? false) {
-                    latin = "y"
-                    taken = 2
-                }
-            default:
-                break
-            }
-            if scalar.properties.isUppercase, let first = latin.first {
-                let after = index + taken < scalars.count ? scalars[index + taken] : nil
-                let before = index > 0 ? scalars[index - 1] : nil
-                // "ШОССЕ" is "SHOSSE" and "Шоссе" is "Shosse": the next letter
-                // decides, and the one before when the word ends here.
-                let allCapitals: Bool
-                if let after, after.properties.isAlphabetic {
-                    allCapitals = after.properties.isUppercase
-                } else {
-                    allCapitals = before?.properties.isUppercase ?? false
-                }
-                latin = latin.count == 1 || allCapitals
-                    ? latin.uppercased()
-                    : first.uppercased() + latin.dropFirst()
-            }
-            result.append(contentsOf: latin.unicodeScalars)
-            index += taken
-        }
-        return String(result)
-    }
-
-    private static func lowercase(_ scalar: Unicode.Scalar) -> Unicode.Scalar {
-        let mapped = scalar.properties.lowercaseMapping.unicodeScalars
-        return mapped.count == 1 ? mapped[mapped.startIndex] : scalar
-    }
-}
-
-/// Text the Bicino can draw. Its fonts hold ASCII, the degree sign and the
-/// bullet, so every other character is spelled in ASCII first ("Straße" as
-/// "Strasse", "Тверская улица" as "Tverskaya ulitsa") and left out when it
-/// has no spelling. The phone's own screens keep the text as it is.
-nonisolated enum DeviceText {
-    private static let spelling = StringTransform("Any-Latin; Latin-ASCII")
-    private static let degreeSign: Unicode.Scalar = "\u{B0}"
-    private static let bullet: Unicode.Scalar = "\u{2022}"
-
-    /// Only for the legacy maneuver packet. Native app text and speech
-    /// never pass through this font conversion.
-    static func legacyInstruction(_ text: String, byteLimit: Int = 63) -> String? {
-        guard byteLimit > 0 else { return nil }
-        let limit = min(byteLimit, 63)
-        var result = ""
-        for character in drawable(text) {
-            guard result.utf8.count + character.utf8.count <= limit else { break }
-            result.append(character)
-        }
-        result = result.trimmingCharacters(in: .whitespaces)
-        return result.isEmpty ? String("Continue".prefix(limit)) : result
-    }
-
-    static func drawable(_ text: String) -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.utf8.allSatisfy({ $0 < 0x80 }) else { return trimmed }
-        let cyrillic = CyrillicSpelling.spelled(trimmed)
-        let spelled = cyrillic.applyingTransform(spelling, reverse: false) ?? cyrillic
-        var drawn = String.UnicodeScalarView()
-        for scalar in spelled.unicodeScalars
-        where scalar.isASCII || scalar == degreeSign || scalar == bullet {
-            drawn.append(scalar)
-        }
-        // A character that was left out, or spelled with a space of its own,
-        // must not leave two spaces behind.
-        return String(drawn).split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
-    }
-}
-
 enum WatchRidePacketEncoderV1 {
     /// Exact maneuver packet firmware accepts as the navigation-clear member.
     static let navigationIdlePacket = "1|0|Navigation idle"
 
-    /// The firmware's limits: a 96-byte packet with at most 63 bytes of
-    /// instruction.
-    static let maximumPacketBytes = 96
-    static let maximumInstructionBytes = 63
-
-    /// The maneuver packet in at most `maximumBytes` (what the Watch's write
-    /// length leaves for it). With the step's data the instruction is
-    /// written to fit, so the street gives way before the maneuver, the exit
-    /// or a walk notice; a fixed text is cut.
+    /// Reserve space for the protected write before fitting the turn.
     static func maneuver(
         _ snapshot: NavigationSnapshotV1?,
-        maximumBytes: Int = maximumPacketBytes
+        capabilities: WatchDeviceCapabilitiesV1? = nil,
+        maximumBytes: Int = DeviceInstructionPacketV1.maximumPacketBytes
     ) -> Data {
-        guard let snapshot else {
+        guard let snapshot, let capabilities, capabilities.supportsDeviceLanguage else {
             return Data(navigationIdlePacket.utf8)
         }
         let distance = min(
             max(Int(snapshot.distanceToManeuverMeters.rounded()), 0),
             Int(UInt16.max)
         )
-        let prefix = "\(snapshot.maneuver.deviceIconID)|\(distance)|"
-        let budget = max(min(maximumInstructionBytes, min(maximumBytes, maximumPacketBytes) - prefix.utf8.count), 1)
-        let raw = snapshot.turn.map {
-            NavigationInstructionWriterV1.deviceSentence(
-                for: $0, maximumBytes: budget, spelling: DeviceText.drawable
-            )
-        } ?? snapshot.instruction
-        let instruction = DeviceText.legacyInstruction(raw, byteLimit: budget)
-            ?? String("Continue".prefix(budget))
-        return Data((prefix + instruction).utf8)
+        let offRoute = snapshot.mode == .offline && snapshot.offRouteDistanceMeters != nil
+        let instruction = offRoute ? NavigationInstructionWriterV1.offRoute(in: .english) : snapshot.instruction
+        return DeviceInstructionPacketV1.data(
+            packet: "\(snapshot.maneuver.deviceIconID)|\(distance)|\(instruction)",
+            letterSet: capabilities.letterSet,
+            maximumBytes: maximumBytes,
+            turn: offRoute ? nil : snapshot.turn,
+            language: capabilities.activeLanguage
+        ) ?? Data(navigationIdlePacket.utf8)
     }
 
     static func gps(

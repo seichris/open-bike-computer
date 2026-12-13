@@ -219,9 +219,12 @@ enum DeviceDestinationCatalogBuilder {
     static let favoriteLimit = 3
     static let labelMaxBytes = 64
 
+    /// Names are spelled to `letterSet`, the letters the device's fonts hold
+    /// (CAP2 record 7); ASCII for a device that does not say.
     static func build(
         favorites: [SavedDestination],
-        generation: UInt32
+        generation: UInt32,
+        letterSet: RideBLEDeviceLetterSetV1 = .ascii
     ) -> DeviceDestinationCatalogBuild {
         var selected: [(
             kind: DeviceDestinationKind,
@@ -231,7 +234,7 @@ enum DeviceDestinationCatalogBuilder {
         var seenIdentities = Set<String>()
 
         for (index, destination) in favorites.enumerated() where selected.count < favoriteLimit {
-            var label = utf8Prefix(destination.name, maxBytes: labelMaxBytes)
+            var label = utf8Prefix(destination.name, maxBytes: labelMaxBytes, letterSet: letterSet)
             if label.isEmpty, hasVisibleText(destination.name) {
                 // A name the fonts cannot spell, such as an emoji alone, keeps its place
                 // on the Bicino under its position among the phone's favorites.
@@ -260,7 +263,11 @@ enum DeviceDestinationCatalogBuilder {
             let longitude = destination.longitude.map { String($0) } ?? "-"
             return "\(kind.rawValue)|\(destination.id.uuidString)|\(latitude)|\(longitude)|\(destination.name)"
         }
-        let fingerprint = fingerprintParts.joined(separator: "\u{1F}")
+        var fingerprint = fingerprintParts.joined(separator: "\u{1F}")
+        if letterSet != .ascii {
+            // The same favorites are spelled differently for other letters.
+            fingerprint += "\u{1F}letters=\(letterSet.rawValue)"
+        }
 
         return DeviceDestinationCatalogBuild(
             payload: DeviceDestinationCatalogPayload(
@@ -273,7 +280,11 @@ enum DeviceDestinationCatalogBuilder {
         )
     }
 
-    static func utf8Prefix(_ value: String, maxBytes: Int) -> String {
+    static func utf8Prefix(
+        _ value: String,
+        maxBytes: Int,
+        letterSet: RideBLEDeviceLetterSetV1 = .ascii
+    ) -> String {
         guard maxBytes > 0 else { return "" }
         var sanitized = ""
         for scalar in value.unicodeScalars {
@@ -284,7 +295,7 @@ enum DeviceDestinationCatalogBuilder {
                 CharacterSet.controlCharacters.contains(scalar) ? " " : scalar
             )
         }
-        var result = DeviceText.drawable(sanitized)
+        var result = DeviceText.drawable(sanitized, letterSet: letterSet)
         while result.utf8.count > maxBytes && !result.isEmpty {
             result.removeLast()
         }
@@ -1027,38 +1038,19 @@ enum DeviceGPSHeadingWirePolicy {
     }
 }
 
+/// The iPhone's maneuver packet on 2A6E: "IconID|Distance|" and the action
+/// and street of the turn as two parts (`DeviceInstructionPacketV1`).
 enum NavigationPacketBuilder {
-    static let protocolMaxBytes = 96
-    static let instructionMaxBytes = 63
+    static let protocolMaxBytes = DeviceInstructionPacketV1.maximumPacketBytes
 
-    /// The packet in at most `maxLength` bytes (the negotiated write length
-    /// or the protocol's 96). With the step's `turn`, the instruction is
-    /// written to fit: the street gives way before the maneuver, the exit or
-    /// a walk notice. Without one (off route, a fixed text) it is cut.
-    static func data(from packet: String, maxLength: Int, turn: NavigationTurnV1? = nil) -> Data? {
-        guard maxLength > 0 else { return nil }
-
-        let parts = packet.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
-        guard parts.count == 3 else { return nil }
-
-        let prefix = "\(parts[0])|\(parts[1])|"
-        guard let prefixData = prefix.data(using: .utf8), prefixData.count < maxLength else {
-            return nil
-        }
-
-        let maxInstructionBytes = min(instructionMaxBytes, maxLength - prefixData.count)
-        guard maxInstructionBytes > 0 else { return nil }
-
-        // Spelled for the Bicino's fonts before the cut, so the 63 bytes hold
-        // as much of the instruction as they can.
-        let raw = turn.map {
-            NavigationInstructionWriterV1.deviceSentence(
-                for: $0, maximumBytes: maxInstructionBytes, spelling: DeviceText.drawable
-            )
-        } ?? String(parts[2])
-        guard let instruction = DeviceText.legacyInstruction(raw, byteLimit: maxInstructionBytes)
-        else { return nil }
-        return "\(prefix)\(instruction)".data(using: .utf8)
+    static func data(
+        from packet: String,
+        maxLength: Int,
+        turn: NavigationTurnV1? = nil,
+        letterSet: RideBLEDeviceLetterSetV1 = .ascii,
+        language: RideBLEDeviceLanguageV1 = .en
+    ) -> Data? {
+        DeviceInstructionPacketV1.data(packet: packet, letterSet: letterSet, maximumBytes: maxLength, turn: turn, language: language)
     }
 }
 
@@ -1067,6 +1059,7 @@ struct NavigationManeuverSnapshot: Equatable {
 
     let iconID: Int
     let distance: Int
+    /// The sentence the iPhone shows.
     let instruction: String
     /// The step as data, so the packet's instruction can be fitted to the
     /// write length; nil for a fixed text such as off route.
@@ -1103,7 +1096,8 @@ struct NavigationSendTracker {
             return true
         }
 
-        if snapshot.instruction != lastSentSnapshot.instruction {
+        if snapshot.instruction != lastSentSnapshot.instruction ||
+            snapshot.turn != lastSentSnapshot.turn {
             return true
         }
 

@@ -12,6 +12,7 @@ enum RideSharedTests {
         try testRideBLETransportStateMachine()
         try testRideBLEATTWatchdogPolicy()
         try testWatchDirectBLEContract()
+        testWatchDeviceLanguage()
         try testGPSDispatchAndGoldenPacket()
         testMotionDispatchAge()
         try testFavoriteSyncPolicyAndCoordinateNormalization()
@@ -21,6 +22,73 @@ enum RideSharedTests {
         try testStravaAthleteRoutePages()
         try testStravaRouteContractAndReloadBookmarks()
         print("RideSharedTests passed")
+    }
+
+    /// The Watch reads CAP2 records 3 and 7 and sends the same two-part
+    /// maneuver packet as the iPhone.
+    private static func testWatchDeviceLanguage() {
+        let suite = "test.bicino.language." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = DeviceLanguagePreferences(defaults: defaults)
+        settings["a"] = .de
+        settings["b"] = .zhHant
+        expect(DeviceLanguagePreferences(defaults: defaults)["a"] == .de, "language survives reconnect")
+        settings["a"] = nil
+        expect(settings["a"] == nil && settings["b"] == .zhHant, "forgetting one bike keeps the other choice")
+        let header = Data("CAP2".utf8) + Data([1, 0, 0, 0, 0])
+        let extendedWord = Data([3, 4, 0x00, 0x40, 0x00, 0x00])
+        let record = Data([7, 5, 1, 0x01, 0x00, 0, 2])
+        // Versions 41 and 42 use bits 12 and 13 for leases and Music.
+        let earlierFeatures = Data([3, 4, 0x00, 0x30, 0x00, 0x00])
+        let previous = WatchDeviceCapabilitiesV1.decode(header + earlierFeatures)
+        expect(previous?.supportsDeviceLanguage == false, "leases and Music alone do not authorize two-part turns")
+        expect(WatchDeviceCapabilitiesV1.decode(header + earlierFeatures + record) == nil,
+               "a language record requires its own feature bit")
+        let combined = Data([3, 4, 0x00, 0x70, 0x00, 0x00])
+        expect(WatchDeviceCapabilitiesV1.decode(header + combined + record)?.supportsDeviceLanguage == true,
+               "the language feature coexists with leases and Music")
+        let current = WatchDeviceCapabilitiesV1.decode(header + extendedWord + record)
+        expect(current?.supportsDeviceLanguage == true, "the Watch reads extended bit 14")
+        expect(current?.letterSet == .centralEuropean, "the Watch reads the letter set from record 7")
+        let older = WatchDeviceCapabilitiesV1.decode(header)
+        expect(older?.supportsDeviceLanguage == false && older?.letterSet == .ascii,
+               "firmware without record 7 has ASCII fonts")
+        expect(WatchDeviceCapabilitiesV1.decode(header + extendedWord) == nil,
+               "the language bit without its record is rejected")
+        expect(WatchDeviceCapabilitiesV1.decode(header + record) == nil,
+               "the language record without its bit is rejected")
+        expect(WatchDeviceCapabilitiesV1.decode(header + extendedWord + Data([7, 5, 1, 0x02, 0x00, 1, 2])) == nil,
+               "a record without English is rejected")
+        expect(WatchDeviceCapabilitiesV1.decode(header + Data([3, 3, 0, 0, 0])) == nil,
+               "a short extended word is rejected")
+
+        func snapshot(_ instruction: String) -> NavigationSnapshotV1 {
+            NavigationSnapshotV1(
+                navigationGeneration: 1, routeID: UUID(), revision: 1, contentHash: nil,
+                currentStepIndex: 0, maneuver: .left, instruction: instruction,
+                distanceToManeuverMeters: 120, routeRemainingDistanceMeters: 500,
+                expectedArrival: nil, offRouteDistanceMeters: nil, mode: .offline,
+                routeWindow: Data()
+            )
+        }
+        func text(_ data: Data) -> String { String(data: data, encoding: .utf8) ?? "" }
+        let turn = snapshot("Turn left onto Łódzka Straße.")
+        expect(text(WatchRidePacketEncoderV1.maneuver(turn, capabilities: current)) ==
+                "2|120|Turn left\u{1F}Łódzka Straße.",
+               "current firmware gets the action and the street in its letters")
+        expect(text(WatchRidePacketEncoderV1.maneuver(turn, capabilities: older)) ==
+                WatchRidePacketEncoderV1.navigationIdlePacket,
+               "older firmware gets no turns, only the clear")
+        expect(text(WatchRidePacketEncoderV1.maneuver(turn)) == WatchRidePacketEncoderV1.navigationIdlePacket,
+               "no turns before the capabilities arrive")
+        let long = snapshot("Turn left onto " + String(repeating: "Ä", count: 100))
+        let tight = WatchRidePacketEncoderV1.maneuver(long, capabilities: current, maximumBytes: 80)
+        expect(tight.count <= 80 && String(data: tight, encoding: .utf8) != nil,
+               "a packet fits the Watch's write and keeps whole letters")
+        expect(text(WatchRidePacketEncoderV1.maneuver(nil, capabilities: current)) ==
+                WatchRidePacketEncoderV1.navigationIdlePacket,
+               "the clear is the same exact packet")
     }
 
     private static func testGPSDispatchAndGoldenPacket() throws {
