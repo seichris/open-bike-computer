@@ -44,6 +44,7 @@ struct CommandResult {
   bool matched = false;
   Event event = Event::None;
   std::string response;
+  bool receiptQueued = false;
 };
 
 // Read-only immutable physical identity, using the exact ownership derivation.
@@ -242,6 +243,7 @@ private:
                                  bool claimOwnerLease,
                                  uint32_t nowMs);
   bool clearOwnerStorage(bool preserveSession, bool preserveRevocationReceipt);
+  void lockOwnerState();
   bool persistRevocationReceipt(const OwnerId &ownerId,
                                 const std::array<uint8_t, 16> &nonce,
                                 const std::array<uint8_t, 32> &proof);

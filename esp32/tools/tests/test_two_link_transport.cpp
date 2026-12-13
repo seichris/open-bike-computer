@@ -1560,6 +1560,89 @@ static void bondRegressions() {
            store.decodedV2().peer == kPeer1);
     assert(store.hasKeys(kPeer1) && !store.backend.hasPeerSec(kPeer2));
   }
+
+  // MU-R5: Post-boot ownership invalidation disables Active/Legacy admission
+  // without deleting stored keys, rejects live and future restores/pairing,
+  // and keeps racing finish() from wiping stored keys.
+  {
+    SharedPeerStore activeStore;
+    activeStore.backend.addFullBond(kPeer1);
+    assert(activeStore.save(Record::active(owner, kPeer1)));
+    Admission active;
+    assert(active.configure(activeStore, true, owner, false));
+    assert(active.state() == State::Active);
+
+    Registry registry;
+    const auto linkKey = registry.admit(1, 0, kPeer1, true);
+    registry.setSession(linkKey, Role::Owner, 30, 1);
+    auto ownerLink = registry.find(linkKey);
+
+    // Healthy control: valid ownership restores Active bond.
+    active.enterEncEvent({ownerLink.handle, 0, true, true, true, true, true});
+    assert(active.observe(activeStore, ownerLink, true, kPeer1, 10, true) ==
+           Proof::Restored);
+    active.exitEncEvent();
+
+    // Invalid ownership shuts off restore and future pairing, preserving keys.
+    active.enterEncEvent({ownerLink.handle, 0, true, true, true, true, true});
+    assert(active.observe(activeStore, ownerLink, true, kPeer1, 11, false) ==
+           Proof::Reject);
+    active.exitEncEvent();
+    assert(!active.enabled() && active.state() == State::None);
+    assert(activeStore.hasKeys(kPeer1));
+    assert(activeStore.decodedV2().state == State::Active &&
+           activeStore.decodedV2().peer == kPeer1);
+    assert(!active.canPair(ownerLink));
+    assert(!active.begin(ownerLink, false, 12));
+    assert(!active.allowRepeatPairing(ownerLink, 12));
+    assert(active.change(activeStore, Action::Retire, false) == Result::Denied);
+    active.enterEncEvent({ownerLink.handle, 0, true, true, true, true, true});
+    assert(active.observe(activeStore, ownerLink, true, kPeer1, 13, true) ==
+           Proof::Reject);
+    active.exitEncEvent();
+    assert(activeStore.hasKeys(kPeer1));
+
+    // Legacy bond disabled on ownership invalidation preserves stored keys.
+    SharedPeerStore legacyStore;
+    legacyStore.backend.addFullBond(kPeer1);
+    Admission legacy;
+    assert(legacy.configure(legacyStore, true, owner, false));
+    assert(legacy.state() == State::Legacy);
+    legacy.enterEncEvent({ownerLink.handle, 0, true, true, true, true, true});
+    assert(legacy.observe(legacyStore, ownerLink, true, kPeer1, 20, false) ==
+           Proof::Reject);
+    legacy.exitEncEvent();
+    assert(!legacy.enabled() && legacy.state() == State::None);
+    assert(legacyStore.hasKeys(kPeer1));
+    assert(!legacy.promoteLegacy(legacyStore, ownerLink, owner, false));
+
+    // Racing finish() after disable() does not complete or wipe stored keys.
+    SharedPeerStore raceStore;
+    raceStore.backend.addFullBond(kPeer1);
+    assert(raceStore.save(Record::active(owner, kPeer1)));
+    Admission racing;
+    assert(racing.configure(raceStore, true, owner, false));
+    assert(racing.begin(ownerLink, false, 30));
+    racing.enterEncEvent({ownerLink.handle, 0, false, false, true, true, true});
+    assert(racing.observe(raceStore, ownerLink, true, kPeer2, 31, true) ==
+           Proof::AwaitKeys);
+    racing.exitEncEvent();
+    assert(racing.writeOurSec(kPeer2, true, 5, [&] {
+             raceStore.backend.addOurSec(kPeer2);
+             return 0;
+           }) == 0);
+    assert(racing.writePeerSec(kPeer2, true, 5, [&] {
+             raceStore.backend.addPeerSec(kPeer2);
+             return 0;
+           }) == 0);
+    racing.disable();
+    auto finishLink = ownerLink;
+    const auto finished = racing.finish(
+        raceStore, finishLink, {true, true, true, kPeer2}, owner, 32);
+    assert(!finished.current && !finished.accepted);
+    assert(!racing.enabled() && racing.state() == State::None);
+    assert(raceStore.hasKeys(kPeer1) && raceStore.hasKeys(kPeer2));
+  }
 }
 
 int main() {

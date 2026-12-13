@@ -1579,6 +1579,376 @@ int main() {
                .response == "ERROR|pairing_persistence_failed");
     preferences_test::failPutKey.clear();
     assert(rollbackOk.validOwnerState(outOwner) && outOwner == OwnerId{});
+
+    // MU-R5 regression: post-boot failed UNPAIR (after committed revocation
+    // tombstone, including Preferences.begin() or protectAuthenticatedPayload
+    // failure) and mid-removal physical clearOwner() must fail closed
+    // immediately: invalidate sessions/leases, keep receipt-first behavior,
+    // shut off live media and future restores/pairing, and preserve stored
+    // NimBLE keys on uncertain storage failure, while uncommitted persistence
+    // failures remain retryable and healthy controls remain unaffected.
+    const auto signInOwner = [&](DeviceOwnership &dev, const AppPairing &app,
+                                 const OwnerKey &key, uint32_t nowMs,
+                                 OwnerKey &outWriteKey) {
+      const std::string idHex = dev.deviceIdHex();
+      const std::string appOwnerHex =
+          hexEncode(app.ownerId.data(), app.ownerId.size());
+      const std::string nonce = "11223344556677889900aabbccddeeff";
+      const auto srv =
+          dev.handle("OWNER|" + appOwnerHex + "|" + nonce, nowMs);
+      const auto srvParts = split(srv.response);
+      assert(srvParts.size() == 5 && srvParts[0] == "SERVER2");
+      const std::string msg = "client2|" + idHex + "|" + appOwnerHex + "|" +
+                              nonce + "|" + srvParts[3];
+      assert(dev.handle("PROOF|" + appOwnerHex + "|" + nonce + "|" +
+                            srvParts[3] + "|" + proof(key, msg),
+                        nowMs + 1)
+                 .event == Event::Authenticated);
+      assert(dev.isSessionAuthenticated());
+      assert(dev.rideLeaseGeneration(nowMs + 2) != 0);
+      outWriteKey = sessionKey(key, "session2-write",
+                               idHex + "|" + nonce + "|" + srvParts[3]);
+    };
+
+    static std::string capturedReceipt;
+    static LinkKey capturedReceiptLink{};
+    static bool failBeginInReceiptSink = false;
+    const auto resetReceiptCapture = [&]() {
+      capturedReceipt.clear();
+      capturedReceiptLink = {};
+      failBeginInReceiptSink = false;
+    };
+    const DeviceOwnership::ReceiptSink testReceiptSink =
+        [](LinkKey key, const std::string &receipt) {
+          capturedReceiptLink = key;
+          capturedReceipt = receipt;
+          if (failBeginInReceiptSink) preferences_test::failBegin = true;
+        };
+
+    // Healthy control: active bond works on signed-in and media-only links,
+    // and clean UNPAIR queues receipt first, clears owner, and forgets keys.
+    {
+      preferences_test::stores = validClaimedStore;
+      preferences_test::failBegin = false;
+      preferences_test::failPutKey.clear();
+      preferences_test::failRemoveKey.clear();
+      resetReceiptCapture();
+      DeviceOwnership healthy;
+      healthy.setReceiptSink(testReceiptSink);
+      assert(healthy.begin());
+      assert(healthy.validOwnerState(outOwner) && outOwner == bondApp.ownerId);
+      auto s = makeActiveStore(bondApp.ownerId);
+      music_bond::Admission admission;
+      assert(admission.configure(s, true, outOwner, false));
+      assert(admission.state() == music_bond::State::Active);
+      auto link = makeLink();
+      admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
+      assert(admission.observe(s, link, true, kBondedPeer, 10, true) ==
+             music_bond::Proof::Restored);
+      admission.exitEncEvent();
+
+      OwnerKey writeKey{};
+      signInOwner(healthy, bondApp, pairMat.ownerKey, 7200, writeKey);
+      std::string unpairCmd;
+      assert(healthy.unwrapAuthenticatedPayload(
+          AuthenticatedChannel::Auth,
+          writeFrame(writeKey, AuthenticatedChannel::Auth, 1, "UNPAIR"),
+          unpairCmd));
+      const auto res = healthy.handle(unpairCmd, 7205);
+      assert(res.event == Event::Unpaired && res.receiptQueued);
+      assert(capturedReceiptLink == DeviceOwnership::testLink);
+      assert(capturedReceipt == res.response &&
+             capturedReceipt.compare(0, 2, "R2") == 0);
+      assert(!healthy.isClaimed() && !healthy.isSessionAuthenticated());
+      assert(healthy.rideLeaseGeneration(7206) == 0);
+      assert(healthy.validOwnerState(outOwner) && outOwner == OwnerId{});
+      admission.forget(s);
+      assert(admission.state() == music_bond::State::None && s.keyPeer == 0);
+    }
+
+    // Uncommitted UNPAIR persistence failures (revProof / begin before commit)
+    // remain retryable: owner, session, lease, and live Active media survive.
+    {
+      preferences_test::stores = validClaimedStore;
+      preferences_test::failBegin = false;
+      preferences_test::failPutKey.clear();
+      preferences_test::failRemoveKey.clear();
+      resetReceiptCapture();
+      DeviceOwnership retryable;
+      retryable.setReceiptSink(testReceiptSink);
+      assert(retryable.begin());
+      assert(retryable.validOwnerState(outOwner) && outOwner == bondApp.ownerId);
+      auto s = makeActiveStore(bondApp.ownerId);
+      music_bond::Admission admission;
+      assert(admission.configure(s, true, outOwner, false));
+      OwnerKey writeKey{};
+      signInOwner(retryable, bondApp, pairMat.ownerKey, 7300, writeKey);
+
+      std::string unpairCmd;
+      assert(retryable.unwrapAuthenticatedPayload(
+          AuthenticatedChannel::Auth,
+          writeFrame(writeKey, AuthenticatedChannel::Auth, 1, "UNPAIR"),
+          unpairCmd));
+      preferences_test::failPutKey = "revProof";
+      const auto failPut = retryable.handle(unpairCmd, 7305);
+      preferences_test::failPutKey.clear();
+      assert(failPut.event == Event::None && !failPut.receiptQueued &&
+             failPut.response == "ERROR|unpair_persistence_failed");
+      assert(capturedReceipt.empty());
+      assert(retryable.validOwnerState(outOwner) && outOwner == bondApp.ownerId);
+      assert(retryable.isSessionAuthenticated() &&
+             retryable.rideLeaseGeneration(7306) != 0);
+      auto link = makeLink();
+      admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
+      assert(admission.observe(s, link, true, kBondedPeer, 20, true) ==
+             music_bond::Proof::Restored);
+      admission.exitEncEvent();
+
+      assert(retryable.unwrapAuthenticatedPayload(
+          AuthenticatedChannel::Auth,
+          writeFrame(writeKey, AuthenticatedChannel::Auth, 2, "UNPAIR"),
+          unpairCmd));
+      preferences_test::failBegin = true;
+      const auto failStart = retryable.handle(unpairCmd, 7307);
+      preferences_test::failBegin = false;
+      assert(failStart.event == Event::None && !failStart.receiptQueued &&
+             failStart.response == "ERROR|unpair_persistence_failed");
+      assert(capturedReceipt.empty());
+      assert(retryable.validOwnerState(outOwner) && outOwner == bondApp.ownerId);
+      assert(retryable.isSessionAuthenticated() &&
+             retryable.rideLeaseGeneration(7308) != 0);
+
+      assert(retryable.unwrapAuthenticatedPayload(
+          AuthenticatedChannel::Auth,
+          writeFrame(writeKey, AuthenticatedChannel::Auth, 3, "UNPAIR"),
+          unpairCmd));
+      const auto retried = retryable.handle(unpairCmd, 7309);
+      assert(retried.event == Event::Unpaired && retried.receiptQueued &&
+             !capturedReceipt.empty());
+    }
+
+    // Committed UNPAIR -> Preferences.begin() fails in clearOwnerStorage():
+    // sealed UNPAIRED2 receipt is queued first, owner locks immediately,
+    // sessions/leases clear, music_bond shuts off live and reconnected media
+    // without deleting stored keys, and reboot completes tombstone cleanup.
+    {
+      preferences_test::stores = validClaimedStore;
+      preferences_test::failBegin = false;
+      preferences_test::failPutKey.clear();
+      preferences_test::failRemoveKey.clear();
+      resetReceiptCapture();
+      failBeginInReceiptSink = true;
+      DeviceOwnership beginFailUnpair;
+      beginFailUnpair.setReceiptSink(testReceiptSink);
+      assert(beginFailUnpair.begin());
+      assert(beginFailUnpair.validOwnerState(outOwner) &&
+             outOwner == bondApp.ownerId);
+      auto s = makeActiveStore(bondApp.ownerId);
+      music_bond::Admission admission;
+      assert(admission.configure(s, true, outOwner, false));
+      assert(admission.state() == music_bond::State::Active);
+      OwnerKey writeKey{};
+      signInOwner(beginFailUnpair, bondApp, pairMat.ownerKey, 7400, writeKey);
+
+      std::string unpairCmd;
+      assert(beginFailUnpair.unwrapAuthenticatedPayload(
+          AuthenticatedChannel::Auth,
+          writeFrame(writeKey, AuthenticatedChannel::Auth, 1, "UNPAIR"),
+          unpairCmd));
+      const auto res = beginFailUnpair.handle(unpairCmd, 7405);
+      preferences_test::failBegin = false;
+      failBeginInReceiptSink = false;
+      assert(res.event == Event::None && res.receiptQueued &&
+             res.response == "ERROR|unpair_persistence_failed");
+      assert(capturedReceiptLink == DeviceOwnership::testLink &&
+             capturedReceipt.compare(0, 2, "R2") == 0);
+      const bool validAfter = beginFailUnpair.validOwnerState(outOwner);
+      assert(!validAfter && outOwner == OwnerId{});
+      assert(beginFailUnpair.isClaimed() &&
+             !beginFailUnpair.hasValidOwnerRecord());
+      assert(!beginFailUnpair.isSessionAuthenticated());
+      assert(beginFailUnpair.rideLeaseGeneration(7406) == 0);
+      assert(beginFailUnpair.authenticatedRideLeaseGeneration(7406) == 0);
+      assert(split(beginFailUnpair.handle("INFO", 7407).response).size() == 5);
+
+      auto link = makeLink();
+      admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
+      assert(admission.observe(s, link, true, kBondedPeer, 30, validAfter) ==
+             music_bond::Proof::Reject);
+      admission.exitEncEvent();
+      assert(!admission.enabled() &&
+             admission.state() == music_bond::State::None);
+      assert(s.keyPeer == kBondedPeer);
+      // Future reconnects stay rejected and pairing stays closed.
+      admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
+      assert(admission.observe(s, link, true, kBondedPeer, 31, true) ==
+             music_bond::Proof::Reject);
+      admission.exitEncEvent();
+      assert(!admission.canPair(link) && !admission.begin(link, false, 32));
+      assert(s.keyPeer == kBondedPeer);
+
+      // Reboot finishes cleanup from the committed signed tombstone and
+      // music_bond then wipes the revoked owner's stored keys.
+      DeviceOwnership rebooted;
+      assert(rebooted.begin() && !rebooted.isClaimed());
+      assert(split(rebooted.handle("INFO", 7410).response).size() == 7);
+      assert(rebooted.validOwnerState(outOwner) && outOwner == OwnerId{});
+      music_bond::Admission afterReboot;
+      assert(afterReboot.configure(s, true, outOwner, false));
+      assert(afterReboot.state() == music_bond::State::None && s.keyPeer == 0);
+    }
+
+    // Committed UNPAIR -> mid-removal failure (ownerKey) locks immediately,
+    // preserves queued receipt and stored keys, and shuts off media.
+    {
+      preferences_test::stores = validClaimedStore;
+      preferences_test::failBegin = false;
+      preferences_test::failPutKey.clear();
+      preferences_test::failRemoveKey.clear();
+      resetReceiptCapture();
+      DeviceOwnership midFailUnpair;
+      midFailUnpair.setReceiptSink(testReceiptSink);
+      assert(midFailUnpair.begin());
+      assert(midFailUnpair.validOwnerState(outOwner) &&
+             outOwner == bondApp.ownerId);
+      auto s = makeActiveStore(bondApp.ownerId);
+      music_bond::Admission admission;
+      assert(admission.configure(s, true, outOwner, false));
+      OwnerKey writeKey{};
+      signInOwner(midFailUnpair, bondApp, pairMat.ownerKey, 7500, writeKey);
+
+      std::string unpairCmd;
+      assert(midFailUnpair.unwrapAuthenticatedPayload(
+          AuthenticatedChannel::Auth,
+          writeFrame(writeKey, AuthenticatedChannel::Auth, 1, "UNPAIR"),
+          unpairCmd));
+      preferences_test::failRemoveKey = "ownerKey";
+      const auto res = midFailUnpair.handle(unpairCmd, 7505);
+      preferences_test::failRemoveKey.clear();
+      assert(res.event == Event::None && res.receiptQueued &&
+             res.response == "ERROR|unpair_persistence_failed");
+      assert(capturedReceipt.compare(0, 2, "R2") == 0);
+      const bool validAfter = midFailUnpair.validOwnerState(outOwner);
+      assert(!validAfter && outOwner == OwnerId{});
+      assert(midFailUnpair.isClaimed() && !midFailUnpair.isSessionAuthenticated());
+      assert(midFailUnpair.rideLeaseGeneration(7506) == 0);
+      admission.disable();
+      assert(!admission.enabled() &&
+             admission.state() == music_bond::State::None &&
+             s.keyPeer == kBondedPeer);
+      auto link = makeLink();
+      admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
+      assert(admission.observe(s, link, true, kBondedPeer, 40, validAfter) ==
+             music_bond::Proof::Reject);
+      admission.exitEncEvent();
+      assert(s.keyPeer == kBondedPeer);
+    }
+
+    // Committed UNPAIR -> protectAuthenticatedPayload() fails (low DMA headroom)
+    // after tombstone persisted: no receipt queued, immediate fail-closed lock.
+    {
+      preferences_test::stores = validClaimedStore;
+      preferences_test::failBegin = false;
+      preferences_test::failPutKey.clear();
+      preferences_test::failRemoveKey.clear();
+      resetReceiptCapture();
+      DeviceOwnership sealFailUnpair;
+      sealFailUnpair.setReceiptSink(testReceiptSink);
+      assert(sealFailUnpair.begin());
+      assert(sealFailUnpair.validOwnerState(outOwner) &&
+             outOwner == bondApp.ownerId);
+      auto s = makeActiveStore(bondApp.ownerId);
+      music_bond::Admission admission;
+      assert(admission.configure(s, true, outOwner, false));
+      OwnerKey writeKey{};
+      signInOwner(sealFailUnpair, bondApp, pairMat.ownerKey, 7600, writeKey);
+
+      std::string unpairCmd;
+      assert(sealFailUnpair.unwrapAuthenticatedPayload(
+          AuthenticatedChannel::Auth,
+          writeFrame(writeKey, AuthenticatedChannel::Auth, 1, "UNPAIR"),
+          unpairCmd));
+      setCryptoResourceSnapshotForTesting(
+          {kMinimumCryptoDmaFreeBytes - 1,
+           kMinimumCryptoDmaLargestBlockBytes});
+      const auto res = sealFailUnpair.handle(unpairCmd, 7605);
+      clearCryptoResourceSnapshotForTesting();
+      assert(res.event == Event::None && !res.receiptQueued &&
+             res.response == "ERROR|unpair_persistence_failed");
+      assert(capturedReceipt.empty());
+      const bool validAfter = sealFailUnpair.validOwnerState(outOwner);
+      assert(!validAfter && outOwner == OwnerId{});
+      assert(sealFailUnpair.isClaimed() &&
+             !sealFailUnpair.hasValidOwnerRecord());
+      assert(!sealFailUnpair.isSessionAuthenticated());
+      assert(sealFailUnpair.rideLeaseGeneration(7606) == 0);
+      auto link = makeLink();
+      admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
+      assert(admission.observe(s, link, true, kBondedPeer, 50, validAfter) ==
+             music_bond::Proof::Reject);
+      admission.exitEncEvent();
+      assert(!admission.enabled() && s.keyPeer == kBondedPeer);
+
+      // Reboot completes cleanup from the committed signed tombstone.
+      DeviceOwnership rebooted;
+      assert(rebooted.begin() && !rebooted.isClaimed());
+      assert(rebooted.validOwnerState(outOwner) && outOwner == OwnerId{});
+    }
+
+    // Physical clearOwner(): Preferences.begin() failure leaves valid owner,
+    // session, lease, and Active media intact (retryable); mid-removal failure
+    // locks immediately and disables media without deleting stored keys.
+    {
+      preferences_test::stores = validClaimedStore;
+      preferences_test::failBegin = false;
+      preferences_test::failPutKey.clear();
+      preferences_test::failRemoveKey.clear();
+      DeviceOwnership physicalClear;
+      assert(physicalClear.begin());
+      assert(physicalClear.validOwnerState(outOwner) &&
+             outOwner == bondApp.ownerId);
+      auto s = makeActiveStore(bondApp.ownerId);
+      music_bond::Admission admission;
+      assert(admission.configure(s, true, outOwner, false));
+      OwnerKey writeKey{};
+      signInOwner(physicalClear, bondApp, pairMat.ownerKey, 7700, writeKey);
+
+      preferences_test::failBegin = true;
+      assert(!physicalClear.clearOwner());
+      preferences_test::failBegin = false;
+      assert(physicalClear.validOwnerState(outOwner) &&
+             outOwner == bondApp.ownerId);
+      assert(physicalClear.isSessionAuthenticated() &&
+             physicalClear.rideLeaseGeneration(7705) != 0);
+      auto link = makeLink();
+      admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
+      assert(admission.observe(s, link, true, kBondedPeer, 60, true) ==
+             music_bond::Proof::Restored);
+      admission.exitEncEvent();
+
+      preferences_test::failRemoveKey = "ownerKey";
+      assert(!physicalClear.clearOwner());
+      preferences_test::failRemoveKey.clear();
+      const bool validAfter = physicalClear.validOwnerState(outOwner);
+      assert(!validAfter && outOwner == OwnerId{});
+      assert(physicalClear.isClaimed() && !physicalClear.hasValidOwnerRecord());
+      assert(!physicalClear.isSessionAuthenticated());
+      assert(physicalClear.rideLeaseGeneration(7706) == 0);
+      admission.disable();
+      assert(!admission.enabled() &&
+             admission.state() == music_bond::State::None &&
+             s.keyPeer == kBondedPeer);
+      admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
+      assert(admission.observe(s, link, true, kBondedPeer, 61, validAfter) ==
+             music_bond::Proof::Reject);
+      admission.exitEncEvent();
+      assert(s.keyPeer == kBondedPeer);
+
+      // Retry physical clear once storage recovers succeeds cleanly.
+      assert(physicalClear.clearOwner());
+      assert(!physicalClear.isClaimed());
+      assert(physicalClear.validOwnerState(outOwner) && outOwner == OwnerId{});
+    }
   }
 
   std::cout << "device ownership state tests passed\n";

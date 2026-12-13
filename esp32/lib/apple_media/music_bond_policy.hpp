@@ -681,7 +681,8 @@ public:
 
   template <typename Store>
   Proof observe(Store &store, const Link &link, bool encrypted,
-                uint64_t identity, uint32_t now) {
+                uint64_t identity, uint32_t now, bool ownershipValid = true) {
+    if (!ownershipValid) disable();
     if (!encrypted) {
       clearLegacyProof(link);
       if (lifecycle_.pairing().owner.link == link) cancel();
@@ -772,8 +773,8 @@ public:
     // transport. Publish that fact so the rejection path closes it instead of
     // treating it as idle.
     if (sameLink && state.connFound) link.encrypted = state.connEncrypted;
-    if (keysPersisted && sameSession && state.connFound && link.encrypted &&
-        state.connBonded && state.identity &&
+    if (enabled_ && keysPersisted && sameSession && state.connFound &&
+        link.encrypted && state.connBonded && state.identity &&
         persistedOur == state.identity && persistedPeer == state.identity) {
       link.peerKey = state.identity;
       ok = lifecycle_.complete(store, link, owner, link.peerKey, now);
@@ -782,7 +783,7 @@ public:
         lifecycle_.state() != State::LegacyRetiring)
       legacyProofs_ = {};
     cancel();
-    if (!ok) store.keepOnly(lifecycle_.retainedPeers());
+    if (!ok && enabled_) store.keepOnly(lifecycle_.retainedPeers());
     return {sameLink, ok};
   }
 

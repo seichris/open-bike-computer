@@ -273,9 +273,12 @@ void expire(const Link &owner) {
   if (admission.expire(owner, millis())) allowBonding(false);
 }
 
-Proof observe(const Link &link, bool encrypted, uint64_t identity) {
+Proof observe(const Link &link, bool encrypted, uint64_t identity,
+              bool ownershipValid) {
+  if (!ownershipValid) allowBonding(false);
   const bool wasPairing = admission.pairing();
-  const Proof proof = admission.observe(store, link, encrypted, identity, millis());
+  const Proof proof =
+      admission.observe(store, link, encrypted, identity, millis(), ownershipValid);
   if ((wasPairing && !admission.pairing()) || proof == Proof::AwaitKeys)
     allowBonding(false);
   if (proof == Proof::AwaitKeys)
@@ -287,6 +290,10 @@ State state() { return admission.state(); }
 bool pairing() { return admission.pairing(); }
 Result change(Action action, bool anyEncrypted) {
   return admission.change(store, action, anyEncrypted);
+}
+void disable() {
+  allowBonding(false);
+  admission.disable();
 }
 void forget() {
   allowBonding(false);
@@ -344,10 +351,11 @@ bool request(const Link &, bool) { return false; }
 void expire(const Link &) {}
 void cancel() {}
 void linkClosed(ble_link_snapshot::Key) {}
-Proof observe(const Link &, bool, uint64_t) { return Proof::None; }
+Proof observe(const Link &, bool, uint64_t, bool) { return Proof::None; }
 State state() { return State::None; }
 bool pairing() { return false; }
 Result change(Action, bool) { return Result::Denied; }
+void disable() {}
 void forget() {}
 #endif
 } // namespace music_bond
