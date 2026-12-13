@@ -47,6 +47,17 @@ the simulator map LAN (#797). #789 removed a widget no entry described.
 
 ## 1. BLE and ownership (`lib/ble_navigation`)
 
+**Experimental two-link branch.** The single-handle inventory below records
+the baseline. For BLE-1 and BLE-6 the development branch uses
+`ble_link_snapshot::Registry` to identify each physical link by handle and
+generation. `DeviceOwnership` scopes authentication, counters and role to
+that link. The independent ride lease has one writer and an optional Watch
+reservation. The per-slot notification outbox rechecks recipient and
+subscription at dispatch. Only a final deregistration receipt can outlive
+the session that sealed it. The Music bond has a separate persistent
+retirement state. See [wire transitions](ble-protocol.md#experimental-explicit-leases-and-music)
+and the [qualification plan](plans/two-link-ble-plan.md).
+
 **BLE-1 Link session lifecycle** — `ble_navigation.cpp:212` `activeConnHandle`,
 `:152` `bleSessionAuthenticated`, `:652` `unauthenticatedWindowStartMs`, `:213`
 `unauthTimeoutDisconnectRequested`, `:730` `ownershipDisconnectPending`

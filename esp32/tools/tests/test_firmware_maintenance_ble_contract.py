@@ -96,11 +96,16 @@ class FirmwareMaintenanceBleContractTests(unittest.TestCase):
         self.assertIn("new MySettingsCharacteristicCallbacks()", stable_prefix)
 
     def test_firmware_transfer_survives_wifi_startup_ble_reconnect(self):
-        disconnect_start = self.ble_cpp.index("void disconnectActive()")
+        disconnect_start = self.ble_cpp.index("static void endOwnerTransport(bool requested) {")
         disconnect_end = self.ble_cpp.index(
-            "class MyNavCharacteristicCallbacks", disconnect_start
+            "static void resetOwnerCapabilities() {", disconnect_start
         )
         disconnect = self.ble_cpp[disconnect_start:disconnect_end]
+        callback = self.ble_cpp[self.ble_cpp.index(
+            "void onDisconnect(NimBLEServer *, ble_gap_conn_desc *desc) override {"
+        ):self.ble_cpp.index("class MyNavCharacteristicCallbacks")]
+        self.assertIn("LinkRole::Owner", callback)
+        self.assertIn("endOwnerTransport(link.localCause != 0)", callback)
         self.assertIn("suspendFirmwareAuthenticatedBleSession()", disconnect)
         self.assertIn("!suspendedFirmwareTransfer", disconnect)
         self.assertIn("maintenance_ble_detached", disconnect)

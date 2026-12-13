@@ -1,5 +1,6 @@
 #include "ride_diagnostics_transfer_policy.hpp"
 #include "device_transfer_network_owner.hpp"
+#include "ble_link_snapshot.hpp"
 #include <atomic>
 #include <cassert>
 #include <cstdio>
@@ -23,6 +24,8 @@ static Storage diagnosticsStorageResult = Storage::ReadyRemovable;
 static Seal diagnosticsSealResult = Seal::Ready;
 static eTaskState taskState = eRunning;
 static unsigned deletes = 0, enables = 0, released = 0;
+static unsigned replyDrainBegins = 0;
+static bool repliesQuiescent = true;
 static unsigned internalFree = 58 * 1024;
 eTaskState eTaskGetState(TaskHandle_t handle) { assert(handle == &task); return taskState; }
 void vTaskDelete(TaskHandle_t handle) {
@@ -31,7 +34,15 @@ void vTaskDelete(TaskHandle_t handle) {
 }
 int xSemaphoreTake(void *, int) { return pdTRUE; }
 void xSemaphoreGive(void *) {}
-struct { bool connected = true; bool isConnected() { return connected; } } bleNavServer;
+static ble_link_snapshot::Link owner = [] {
+  ble_link_snapshot::Registry registry;
+  auto link = registry.admit(1, 1, 1, false);
+  link.role = ble_link_snapshot::Role::Owner;
+  link.session = 42;
+  return link;
+}();
+static auto diagnosticsStartRecipient = owner.recipient();
+static auto ownerLink() { return owner; }
 struct { template<class... T> void printf(const char *, T...) {} void println(const char *) {} } Serial;
 namespace device_transfer { struct HttpTransferStatus { bool enabled = false; std::string lastErrorCode; }; }
 struct {
@@ -54,14 +65,21 @@ bool record(Level, const char *, const char *, const char *) { return true; }
 void endTransferSnapshotLease() { ++released; }
 }
 void cancelDiagnosticsSessionStart() { ++diagnosticsSessionStartGeneration; }
+void beginShutdownBleReplyDrain() { ++replyDrainBegins; }
+bool pollShutdownBleReplyQuiescence(bool writesQuiescent) {
+  return writesQuiescent && repliesQuiescent;
+}
 // PRODUCTION_FUNCTION
 // PRODUCTION_SHUTDOWN
 void reset() {
   deletes = enables = released = 0; internalFree = 58 * 1024;
+  replyDrainBegins = 0; repliesQuiescent = true;
   taskState = eSuspended; diagnosticsSessionStartTaskHandle = &task;
   diagnosticsSessionPreparationComplete = true; diagnosticsSessionStartInProgress = true;
   diagnosticsSessionStartGeneration = diagnosticsSessionActiveGeneration = 7;
-  bleNavServer.connected = true; bleSessionSupportsRideDiagnostics = true;
+  owner.connected = true;
+  owner.session = diagnosticsStartRecipient.session;
+  bleSessionSupportsRideDiagnostics = true;
   diagnosticsStorageResult = Storage::ReadyRemovable; diagnosticsSealResult = Seal::Ready;
   deviceTransferHttp.state = {};
   shutdownWritesClosed = false; shutdownWritesInFlight = 0;
@@ -76,7 +94,10 @@ int main() {
   processCompletedDiagnosticsSessionStart(); assert(deletes == 1 && enables == 1);
   reset(); diagnosticsSessionStartGeneration = 8; // Cancelled while sealing.
   processCompletedDiagnosticsSessionStart(); assert(deletes == 1 && enables == 0 && released == 1);
-  reset(); bleNavServer.connected = false;
+  reset(); owner.connected = false;
+  processCompletedDiagnosticsSessionStart(); assert(enables == 0 && released == 1);
+  // Same handle, but another session took over during preparation.
+  reset(); ++owner.session;
   processCompletedDiagnosticsSessionStart(); assert(enables == 0 && released == 1);
   reset(); diagnosticsSealResult = Seal::FlushFailed;
   processCompletedDiagnosticsSessionStart();
@@ -87,8 +108,14 @@ int main() {
   assert(deviceTransferHttp.state.lastErrorCode == "wifi_memory");
   reset(); taskState = eRunning;
   assert(!pollShutdownQuiescence()); // Storage work must finish before shutdown.
+  assert(replyDrainBegins == 1);
   assert(deletes == 0 && enables == 0 && diagnosticsSessionStartGeneration == 8);
   taskState = eSuspended;
+  repliesQuiescent = false;
+  assert(!pollShutdownQuiescence()); // Pending BLE replies must drain before Stage::Drain finishes.
+  assert(replyDrainBegins == 1);
+  assert(deletes == 1 && enables == 0 && released == 1);
+  repliesQuiescent = true;
   assert(pollShutdownQuiescence());
   assert(deletes == 1 && enables == 0 && released == 1);
 }

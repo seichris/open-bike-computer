@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../include/ble_profile.h"
+
 #include "workout_zone_protocol.hpp"
 
 #include "map_profile_protocol.hpp"
@@ -54,12 +56,7 @@ constexpr bool CLOCK_FACE_ENABLED = true;
 // link and the GATT client (include/nimble_connection_config.h compiles both
 // under the same condition). Development profiles with a stable identity
 // only; a board without a touch panel shows that the screen needs one.
-#if defined(FIRMWARE_DIAGNOSTICS) && FIRMWARE_DIAGNOSTICS && \
-    !defined(BLE_DEV_RANDOM_IDENTITY)
-constexpr bool MUSIC_SCREEN_ENABLED = true;
-#else
-constexpr bool MUSIC_SCREEN_ENABLED = false;
-#endif
+constexpr bool MUSIC_SCREEN_ENABLED = BICINO_TWO_LINK;
 
 constexpr uint32_t SUPPORTED_SCREEN_TYPES =
     screenTypeBit(ScreenType::Map) |
@@ -139,6 +136,22 @@ struct Document {
   uint32_t defaultInstanceID = 0;
   uint8_t instanceCount = 0;
   std::array<ScreenInstance, MAX_INSTANCES> instances{};
+};
+
+// All BLE uploads, including old saved drafts, pass this check before NVS.
+// A bonded screen can only be removed after the owner completes retirement.
+struct MusicEdit {
+  bool clientSupports = true;
+  bool paired = false;
+  bool allows(const Document &current, const Document &candidate) const {
+    auto hasMusic = [](const Document &doc) {
+      for (size_t i = 0; i < doc.instanceCount && i < doc.instances.size(); ++i)
+        if (doc.instances[i].type == ScreenType::Music) return true;
+      return false;
+    };
+    if (hasMusic(candidate)) return clientSupports;
+    return !hasMusic(current) || (clientSupports && !paired);
+  }
 };
 
 enum class ValidationError : uint8_t {
@@ -778,7 +791,8 @@ inline uint32_t documentCRC(const uint8_t *document, std::size_t length) {
 }
 
 inline std::size_t encodeCapabilitiesTLV(uint8_t *output,
-                                        std::size_t capacity) {
+                                        std::size_t capacity,
+                                        bool offerMusic = MUSIC_SCREEN_ENABLED) {
   if (output == nullptr || capacity < 2 + CAPABILITIES_TLV_VALUE_BYTES)
     return 0;
   output[0] = CAPABILITY_TLV_TYPE;
@@ -787,7 +801,9 @@ inline std::size_t encodeCapabilitiesTLV(uint8_t *output,
   output[3] = static_cast<uint8_t>(MAX_INSTANCES);
   output[4] = static_cast<uint8_t>(MAX_NAME_BYTES);
   output[5] = static_cast<uint8_t>(RIDE_STATS_SLOT_COUNT);
-  wire_bytes::writeU32(output + 6, SUPPORTED_SCREEN_TYPES);
+  const auto types = offerMusic ? SUPPORTED_SCREEN_TYPES :
+      SUPPORTED_SCREEN_TYPES & ~screenTypeBit(ScreenType::Music);
+  wire_bytes::writeU32(output + 6, types);
   wire_bytes::writeU32(output + 10, SUPPORTED_RIDE_STATS_WIDGETS);
   wire_bytes::writeU16(output + 14, static_cast<uint16_t>(MAX_DOCUMENT_BYTES));
   return 2 + CAPABILITIES_TLV_VALUE_BYTES;
