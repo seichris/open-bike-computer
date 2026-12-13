@@ -143,8 +143,7 @@ void refreshWaitingBatteryIndicator() {
   bool charging = false;
   char text[48];
   if (!battery.readBatteryStatus(percentage, charging)) {
-    std::snprintf(text, sizeof(text), LV_SYMBOL_BATTERY_EMPTY " --%%");
-    setLabelTextIfChanged(waitingBattery, text);
+    setLabelTextIfChanged(waitingBattery, "--%");
     return;
   }
 

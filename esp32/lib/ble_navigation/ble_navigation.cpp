@@ -29,6 +29,8 @@ extern Power power;
 #endif
 #include "ble_advertising_recovery_policy.hpp"
 #include "ble_connection_policy.hpp"
+#include "disconnected_shutdown_policy.hpp"
+#include "disconnected_timeout_setting.hpp"
 #include "ble_disconnect_diagnostics.hpp"
 #include "../device_transfer/transfer_link_grace_policy.hpp"
 #include "ride_command_admission.hpp"
@@ -839,9 +841,14 @@ static std::atomic<TaskHandle_t> nimbleCallbackTask{nullptr};
 static std::atomic<bool> shutdownWritesClosed{false};
 static std::atomic<uint32_t> shutdownWritesInFlight{0};
 // Closing idle admission and entering a callback must be mutually exclusive.
-// A write can also finish between draining inputs and sampling activity.
+// A write, connect, or disconnect can also finish between draining inputs and
+// sampling activity.
 static portMUX_TYPE idleAdmissionMux = portMUX_INITIALIZER_UNLOCKED;
 static std::atomic<uint32_t> completedBleWrites{0};
+static_assert(disconnected_shutdown_policy::Link::kMaxSlots ==
+                  ble_link_snapshot::kMaxLinks,
+              "idle shutdown admission slots must match BLE link capacity");
+static disconnected_shutdown_policy::Link idleShutdownLink;
 static std::atomic<uint32_t> deferredNotificationDrops{0};
 static StaticSemaphore_t diagnosticsSessionMutexStorage;
 static SemaphoreHandle_t diagnosticsSessionMutex = nullptr;
@@ -1519,13 +1526,6 @@ static uint8_t normalizedDefaultScreen(int32_t rawDefault,
     return DEVICE_SCREEN_BATTERY_STATUS;
   }
   return DEVICE_SCREEN_MAP_PLUS_NAVIGATION;
-}
-
-static uint32_t normalizedDisconnectedSleepTimeoutSeconds(int64_t rawSeconds) {
-  if (rawSeconds <= 0) {
-    return 0;
-  }
-  return (uint32_t)std::min(std::max(rawSeconds, (int64_t)60), (int64_t)600);
 }
 
 static void clearCurrentNavigationData() {
@@ -7209,16 +7209,17 @@ static void handleMapSetting(uint8_t settingId, int32_t settingValue,
                   mapRenderSettings.defaultScreen);
     break;
   case 15: {
-    mapRenderSettings.disconnectedSleepTimeoutSeconds =
-        normalizedDisconnectedSleepTimeoutSeconds(settingValue);
-    settingsPrefs.begin("mapSettings", false);
-    settingsPrefs.putUInt("discSleepSec",
-                          mapRenderSettings.disconnectedSleepTimeoutSeconds);
-    settingsPrefs.end();
+    using namespace disconnected_timeout_setting;
+    const auto result = apply(settingsPrefs, settingValue,
+                              mapRenderSettings.disconnectedSleepTimeoutSeconds);
+    if (result != Result::Applied) {
+      Serial.printf("BLE Settings: disconnected sleep timeout %s\n",
+                    result == Result::Invalid ? "invalid" : "persistence failed");
+      return;
+    }
     Serial.printf("BLE Settings: disconnectedSleepTimeoutSeconds = %lu "
                   "(saved, 0=never)\n",
-                  (unsigned long)
-                      mapRenderSettings.disconnectedSleepTimeoutSeconds);
+                  (unsigned long)mapRenderSettings.disconnectedSleepTimeoutSeconds);
     break;
   }
   case 4:
@@ -7823,7 +7824,8 @@ static void refreshLinkAdvertising() {
   if (!radio || !ble_hs_synced()) return;
   const auto mode = desiredAdvertising();
   const bool active = ble_gap_adv_active() != 0;
-  if (mode == Advertising::Off || ownershipRestartRequested.load()) {
+  if (mode == Advertising::Off || ownershipRestartRequested.load() ||
+      shutdownWritesClosed.load(std::memory_order_acquire)) {
     if (active) NimBLEDevice::stopAdvertising();
     applied = Advertising::Off;
     return;
@@ -7875,6 +7877,34 @@ static void scheduleLinkPolicy() {
     ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &linkPolicyEvent);
 }
 
+static bool reserveShutdownLinkSlot(uint8_t maxLinks) {
+  bool reserved = false;
+  portENTER_CRITICAL(&idleAdmissionMux);
+  reserved = !shutdownWritesClosed.load() && idleShutdownLink.reserve(maxLinks);
+  portEXIT_CRITICAL(&idleAdmissionMux);
+  return reserved;
+}
+
+static void finishShutdownLinkAdmission(bool accepted) {
+  portENTER_CRITICAL(&idleAdmissionMux);
+  idleShutdownLink.finishAdmission(accepted);
+  portEXIT_CRITICAL(&idleAdmissionMux);
+}
+
+static bool beginShutdownLinkDisconnect() {
+  bool tracked = false;
+  portENTER_CRITICAL(&idleAdmissionMux);
+  tracked = idleShutdownLink.beginDisconnect();
+  portEXIT_CRITICAL(&idleAdmissionMux);
+  return tracked;
+}
+
+static void finishShutdownLinkDisconnect(uint32_t nowMs) {
+  portENTER_CRITICAL(&idleAdmissionMux);
+  idleShutdownLink.finishDisconnect(nowMs);
+  portEXIT_CRITICAL(&idleAdmissionMux);
+}
+
 class MyBLEServerCallbacks : public NimBLEServerCallbacks {
 public:
   BLENavigationServer *server;
@@ -7902,23 +7932,39 @@ public:
   void onConnect(NimBLEServer *stack, ble_gap_conn_desc *desc) override {
     HostActivityScope activity("connect");
     if (!desc || callbackLink(desc->conn_handle).connected) return;
+    const uint8_t maxLinks =
+        twoLinkAvailable.load() ? ble_link_snapshot::kMaxLinks : 1;
+    if (!reserveShutdownLinkSlot(maxLinks)) {
+      Serial.printf("BLE: Rejecting connection handle=%u (busy or shutting down)\n",
+                    desc->conn_handle);
+      stack->disconnect(desc->conn_handle);
+      return;
+    }
     Link link;
     const uint32_t now = millis();
     if (!ownershipRestartRequested.load() && deviceOwnershipMutex != nullptr &&
         notificationTransportMutex != nullptr &&
+        !shutdownWritesClosed.load(std::memory_order_acquire) &&
         takeOwnershipMutex(pdMS_TO_TICKS(250), "link_open")) {
-      withLinkRegistry(portMAX_DELAY, [&](Registry &r) {
-        link = r.admit(desc->conn_handle, now, peerKey(desc->peer_id_addr),
-                       deviceOwnershipReady && twoLinkAvailable.load());
-        if (link.connected && deviceOwnershipReady && !deviceOwnership.openLink(link)) {
-          r.remove(link);
-          link = {};
-        }
-      });
+      if (!ownershipRestartRequested.load() &&
+          !shutdownWritesClosed.load(std::memory_order_acquire)) {
+        withLinkRegistry(portMAX_DELAY, [&](Registry &r) {
+          link = r.admit(desc->conn_handle, now, peerKey(desc->peer_id_addr),
+                         deviceOwnershipReady && twoLinkAvailable.load());
+          if (link.connected && deviceOwnershipReady && !deviceOwnership.openLink(link)) {
+            r.remove(link);
+            link = {};
+          }
+        });
+      }
       xSemaphoreGive(deviceOwnershipMutex);
     }
     if (!link.connected) {
+      Serial.printf(
+          "BLE: Rejecting connection handle=%u (busy, shutting down or ownership reset unavailable)\n",
+          desc->conn_handle);
       stack->disconnect(desc->conn_handle);
+      finishShutdownLinkAdmission(false);
       return;
     }
     if (!server->connected) resetRadioObservation();
@@ -7934,6 +7980,7 @@ public:
     queueOwnershipUiUpdate();
     refreshLinkAdvertising();
     ui_scheduler::notify(ui_scheduler::WakeReason::Ble);
+    finishShutdownLinkAdmission(true);
   }
 
   void onMTUChange(uint16_t mtu, ble_gap_conn_desc *desc) override {
@@ -7948,6 +7995,7 @@ public:
     if (!desc) return;
     const Link link = callbackLink(desc->conn_handle);
     if (!link.connected) return;
+    const bool trackedDisconnect = beginShutdownLinkDisconnect();
     const uint32_t now = millis();
     const auto reason = lastGapDisconnectHandle.exchange(BLE_HS_CONN_HANDLE_NONE)
                            == link.handle ? lastGapDisconnectReason.load() : 0;
@@ -7996,6 +8044,8 @@ public:
     queueOwnershipUiUpdate();
     refreshLinkAdvertising();
     ui_scheduler::notify(ui_scheduler::WakeReason::Ble);
+    // Keep the link busy through teardown and the advertising refresh.
+    if (trackedDisconnect) finishShutdownLinkDisconnect(millis());
   }
 };
 
@@ -8939,8 +8989,7 @@ static void loadSettingsFromNVS() {
       prefs.getUChar("defaultScreen", DEVICE_SCREEN_MAP_PLUS_NAVIGATION),
       mapRenderSettings.enabledScreensMask);
   mapRenderSettings.disconnectedSleepTimeoutSeconds =
-      normalizedDisconnectedSleepTimeoutSeconds(
-          prefs.getUInt("discSleepSec", 120));
+      disconnected_timeout_setting::load(prefs);
   const uint32_t storedVisibilityMask = prefs.getUInt("visMask", 0x3FF);
   mapRenderSettings.navigationOverlayVisibilityMask =
       storedVisibilityMask & MAP_VISIBILITY_OVERLAY_MASK;
@@ -9360,7 +9409,14 @@ static bool pollShutdownBleReplyQuiescence(bool writesQuiescent) {
 // END shutdown reply quiescence
 
 bool BLENavigationServer::pollShutdownQuiescence() {
-  if (!shutdownWritesClosed.exchange(true, std::memory_order_acq_rel)) {
+  bool closedNow = false;
+  bool linkQuiescent = false;
+  portENTER_CRITICAL(&idleAdmissionMux);
+  closedNow = !shutdownWritesClosed.exchange(true, std::memory_order_acq_rel);
+  idleShutdownLink.closeAdmission();
+  linkQuiescent = idleShutdownLink.quiescent();
+  portEXIT_CRITICAL(&idleAdmissionMux);
+  if (closedNow) {
     cancelDiagnosticsSessionStart();
     beginShutdownBleReplyDrain();
   }
@@ -9368,7 +9424,8 @@ bool BLENavigationServer::pollShutdownQuiescence() {
   // Drain its result and lease before storage shutdown may advance.
   processCompletedDiagnosticsSessionStart();
   const bool writesQuiescent =
-      shutdownWritesInFlight.load(std::memory_order_acquire) == 0;
+      shutdownWritesInFlight.load(std::memory_order_acquire) == 0 &&
+      linkQuiescent;
   const bool diagnosticsQuiescent =
       !diagnosticsSessionStartInProgress.load(std::memory_order_acquire);
   const bool repliesQuiescent =
@@ -9830,10 +9887,15 @@ static bool hasPendingInboundBleInput() {
          diagnosticsSessionPreparationComplete.load(std::memory_order_acquire);
 }
 
-uint32_t BLENavigationServer::drainPendingInputsForShutdownCheck() {
-  const uint32_t observed = completedBleWrites.load();
-  if (shutdownWritesClosed.load(std::memory_order_acquire))
-    return observed;
+disconnected_shutdown_policy::Observation
+BLENavigationServer::drainPendingInputsForShutdownCheck() {
+  disconnected_shutdown_policy::Observation observed{};
+  portENTER_CRITICAL(&idleAdmissionMux);
+  observed.completedWrites = completedBleWrites.load();
+  observed.linkGeneration = idleShutdownLink.generation;
+  const bool closed = shutdownWritesClosed.load();
+  portEXIT_CRITICAL(&idleAdmissionMux);
+  if (closed) return observed;
   // Bound passes so continuous idle traffic (stationary GPS, repeated
   // settings, status polls) can never spin or defeat sleep, while a short
   // burst of queued commands (route, DTRN, screen config, settings) is
@@ -9846,14 +9908,17 @@ uint32_t BLENavigationServer::drainPendingInputsForShutdownCheck() {
   return observed;
 }
 
-bool BLENavigationServer::tryCommitIdleShutdown(uint32_t observed) {
+bool BLENavigationServer::tryCommitIdleShutdown(
+    disconnected_shutdown_policy::Observation observed) {
   if (hasPendingInboundBleInput()) return false;
-  // A late callback invalidates this one sample. Leave the original deadline
-  // intact and re-evaluate on the next loop, without dropping accepted input.
+  // A late write, admission, or disconnect invalidates this one sample.
+  // Leave the original deadline intact and re-evaluate on the next loop,
+  // without dropping accepted input.
   portENTER_CRITICAL(&idleAdmissionMux);
   const bool ready = !shutdownWritesClosed.load() &&
                      shutdownWritesInFlight.load() == 0 &&
-                     completedBleWrites.load() == observed;
+                     completedBleWrites.load() == observed.completedWrites &&
+                     idleShutdownLink.commit(observed.linkGeneration);
   if (ready) shutdownWritesClosed.store(true);
   portEXIT_CRITICAL(&idleAdmissionMux);
   if (ready) beginShutdownBleReplyDrain();
