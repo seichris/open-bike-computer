@@ -30,6 +30,8 @@ class DetectWorkerChangeTests(unittest.TestCase):
         for root in detect_worker_change.WORKER_CLASSIFICATION_ROOTS:
             with self.subTest(root=root):
                 self.assertTrue(detect_worker_change.worker_inputs_changed([root]))
+                self.assertTrue(detect_worker_change.image_inputs_changed([root]))
+                self.assertTrue(detect_worker_change.promotion_inputs_changed([root]))
                 if "." not in Path(root).name:
                     self.assertTrue(
                         detect_worker_change.worker_inputs_changed([f"{root}/child.py"])

@@ -423,3 +423,27 @@ verifying it against an immutable published release
 (`tools/firmware_ota_channels.py`). A mutable, incomplete, or unattested release
 fails closed. This manual path is for OTA Pages recovery
 only; failed or partial asset publication still requires a new release tag.
+
+### What a channel change does on the phone
+
+Install asks the authenticated board for its slot layout, then revalidates
+the signed channel before requesting the image. A change of device,
+connection, running identity, origin, layout, selected channel or manifest
+requires a new confirmation. A failed refresh removes the prior offer.
+Moving Pages back affects future selections once the channel change reaches
+the client. It cannot recall immutable assets, stop a download already in
+progress or change a device's boot partition.
+
+Before prepare, a failed local lease or enqueue can be retried. After possible
+delivery the app waits for the same board's status. An idle normal boot can
+resolve an interrupted prepare. A lost finalize response alone cannot prove
+rollback. Where the device requires operation receipts, the app must match
+the operation and image before confirming installation.
+
+For builds after 93 the phone requires a production profile and a valid OTA
+state to report installation. Earlier builds may omit those fields. An
+explicit conflicting value always wins over a matching source SHA. A production
+USB boot with an undefined or untracked OTA state can show the current release
+without confirming the pending OTA. These identity checks do not establish
+flash-byte equality. Use the board-specific recovery and acceptance procedures
+above for a device that cannot return to a confirmed boot.

@@ -7961,11 +7961,15 @@ extension NavigationProtocolTests {
             }
         }
         var waitingForMaintenanceReconnect = false
+        var observedCorrelation: UInt32?
         let preparation = Task {
             try await manager.prepareFirmwareMaintenance(
                 bleManager: bleManager,
                 expectedDeviceID: "device-a",
                 expectedConnectionEpoch: expectedEpoch,
+                progress: { event in
+                    if case .rebootPending(let value) = event { observedCorrelation = value }
+                },
                 status: { message in
                     if message == "waiting for firmware maintenance" {
                         waitingForMaintenanceReconnect = true
@@ -7993,6 +7997,7 @@ extension NavigationProtocolTests {
         for _ in 0..<500 where !waitingForMaintenanceReconnect {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
+        assertEqual(observedCorrelation, 42, "correlation is recorded before reconnect")
         assert(waitingForMaintenanceReconnect,
                "firmware preparation accepts the reboot correlation")
         bleManager.isNavigationReady = true

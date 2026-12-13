@@ -8322,6 +8322,7 @@ extension NavigationProtocolTests {
             ble.setConnectedDeviceIDForTesting(device)
             ble.isNavigationReady = ready
             let object: [String: Any] = ["enabled": false, "mode": "",
+                "bootCheckpoint": ["normalReady": true, "profile": pending.target + "_PRODUCTION", "otaState": "valid"],
                 "firmwareOperation": ["protocolVersion": 1, "operationId": id, "imageSha256": hash, "result": result]]
             let body = try! JSONSerialization.data(withJSONObject: object)
             assert(ble.handleDeviceTransferStatusNotification(Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) + body), "receipt parses")
@@ -8477,6 +8478,19 @@ extension NavigationProtocolTests {
         }
     }
 
+    private static func signedOffer(_ manifest: FirmwareReleaseManifest, key: P256.Signing.PrivateKey,
+                                    build: Int? = nil) -> Data {
+        func copy(signature: String?) -> FirmwareReleaseManifest {
+            FirmwareReleaseManifest(
+                schemaVersion: manifest.schemaVersion, target: manifest.target, version: manifest.version,
+                build: build ?? manifest.build, gitSha: manifest.gitSha, size: manifest.size, sha256: manifest.sha256,
+                url: manifest.url, minUpdaterProtocol: manifest.minUpdaterProtocol, signature: signature)
+        }
+        let payload = Data(FirmwareManifestSignatureVerifier.canonicalPayload(for: copy(signature: nil)).utf8)
+        let signature = try! key.signature(for: payload).derRepresentation.base64EncodedString()
+        return try! JSONEncoder().encode(copy(signature: signature))
+    }
+
     @MainActor
     static func testFirmwareManifestChannelSelection() async {
         let key = P256.Signing.PrivateKey()
@@ -8487,19 +8501,13 @@ extension NavigationProtocolTests {
         let base = "https://firmware.invalid/firmware/WAVESHARE_AMOLED_175"
         func signed(build: Int, size: Int, updater: Int = 1,
                     signer: P256.Signing.PrivateKey? = nil) -> Data {
-            var manifest = FirmwareReleaseManifest(
+            let manifest = FirmwareReleaseManifest(
                 schemaVersion: 1, target: "WAVESHARE_AMOLED_175", version: "0.4.\(build)", build: build,
                 gitSha: String(repeating: "c", count: 40), size: size,
                 sha256: String(repeating: "d", count: 64),
                 url: URL(string: "https://firmware.invalid/\(build).bin")!,
                 minUpdaterProtocol: updater, signature: nil)
-            let payload = Data(FirmwareManifestSignatureVerifier.canonicalPayload(for: manifest).utf8)
-            manifest = FirmwareReleaseManifest(
-                schemaVersion: manifest.schemaVersion, target: manifest.target, version: manifest.version,
-                build: manifest.build, gitSha: manifest.gitSha, size: manifest.size, sha256: manifest.sha256,
-                url: manifest.url, minUpdaterProtocol: manifest.minUpdaterProtocol,
-                signature: try! (signer ?? key).signature(for: payload).derRepresentation.base64EncodedString())
-            return try! JSONEncoder().encode(manifest)
+            return signedOffer(manifest, key: signer ?? key)
         }
         let legacy = signed(build: 110, size: 3_000_000)
         let migrated = signed(build: 120, size: 3_500_000)
@@ -8593,7 +8601,6 @@ extension NavigationProtocolTests {
         configuration.protocolClasses = [FirmwarePausedDownloadProtocol.self]
         let session = URLSession(configuration: configuration)
         var downloads = 0
-        FirmwarePausedDownloadProtocol.onStart = { _ in Task { @MainActor in downloads += 1 } }
         defer { session.invalidateAndCancel(); FirmwarePausedDownloadProtocol.onStart = nil }
         let manager = FirmwareUpdateManager(defaults: defaults, session: session)
         // Verified manifest for a dual-4-MiB release that no longer fits 3 MiB.
@@ -8602,7 +8609,21 @@ extension NavigationProtocolTests {
             gitSha: String(repeating: "e", count: 40), size: 3_200_000,
             sha256: String(repeating: "f", count: 64),
             url: URL(string: "https://firmware.invalid/130.bin")!, minUpdaterProtocol: 1, signature: "s")
-        manager.setVerifiedManifestForTesting(manifest)
+        let key = P256.Signing.PrivateKey()
+        manager.manifestPublicKeyForTesting = key.publicKey.x963Representation.base64EncodedString()
+        manager.manifestBaseURLString = "https://firmware.invalid"
+        let dual = signedOffer(manifest, key: key)
+        let legacy = signedOffer(FirmwareReleaseManifest(
+            schemaVersion: 1, target: manifest.target, version: "0.4.0", build: 105,
+            gitSha: manifest.gitSha, size: 2_900_000, sha256: manifest.sha256, url: manifest.url,
+            minUpdaterProtocol: 1, signature: nil), key: key)
+        FirmwarePausedDownloadProtocol.onStart = { request in
+            Task { @MainActor in
+                let path = request.request.url!.path
+                if !path.hasSuffix("/manifest.json") { downloads += 1 }
+                request.complete(with: path.contains("/dual4m/") ? dual : legacy)
+            }
+        }
         let ble = BLEManager()
         ble.setConnectedDeviceIDForTesting("ota-slot-device")
         ble.isConnected = true
@@ -8622,13 +8643,21 @@ extension NavigationProtocolTests {
                     }
                 }
             }))
-        manager.installLatest(bleManager: ble)
-        for _ in 0..<400 where manager.errorMessage == nil {
+        _ = ble.handleDeviceTransferStatusNotification(
+            Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) +
+            Data(legacyStatus.replacingOccurrences(of: "3145728", with: "4194304").utf8))
+        manager.checkForUpdate(bleManager: ble)
+        for _ in 0..<400 where manager.latestManifest == nil {
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
-        assertEqual(manager.errorMessage,
-                    FirmwareUpdateError.layoutMigrationRequired(version: "0.5.0", build: 130).errorDescription,
-                    "a legacy-layout device is told to migrate instead of attempting OTA")
+        assertEqual(manager.latestManifest?.build, 130, "first board receives dual-slot offer")
+        ble.setConnectedDeviceIDForTesting("same-build-legacy")
+        manager.installLatest(bleManager: ble)
+        for _ in 0..<400 where manager.layoutMigrationNotice == nil {
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+        assertEqual(manager.layoutMigrationNotice?.build, 130, "new board is shown the migration notice")
+        assertEqual(manager.latestManifest?.build, 105, "legacy board gets its own compatible offer")
         assertEqual(packets, ["DSTS"], "only the fresh status read happens; no maintenance or transfer command")
         assertEqual(downloads, 0, "the image is never downloaded")
         assert(defaults.data(forKey: "firmware.pendingUpdate") == nil, "no pending operation is recorded")
@@ -8637,7 +8666,9 @@ extension NavigationProtocolTests {
 
     @MainActor
     static func testFirmwareInstallRetainsOriginalDevice() async {
-        for boundary in ["download", "eligibility", "before-task", "reconnect", "unchanged"] {
+        for boundary in ["download", "eligibility", "before-task", "reconnect", "withdrawn", "replaced",
+                         "refresh-error", "manual-error", "origin", "other-board", "partial-status",
+                         "busy", "refused", "unchanged"] {
             let suite = "firmware-intent-test.\(UUID().uuidString)"
             let defaults = UserDefaults(suiteName: suite)!
             defer { defaults.removePersistentDomain(forName: suite) }
@@ -8656,9 +8687,11 @@ extension NavigationProtocolTests {
                 sha256: FirmwareUpdateManager.sha256Hex(image),
                 url: URL(string: "https://firmware.invalid/image.bin")!,
                 minUpdaterProtocol: 1, signature: nil)
-            // This fixture starts at the already-verified manifest cache. It
-            // tests install orchestration, without changing production trust.
-            manager.setVerifiedManifestForTesting(manifest)
+            let key = P256.Signing.PrivateKey()
+            manager.manifestPublicKeyForTesting = key.publicKey.x963Representation.base64EncodedString()
+            manager.manifestBaseURLString = "https://firmware.invalid"
+            let offer = signedOffer(manifest, key: key)
+            let replacement = signedOffer(manifest, key: key, build: boundary == "withdrawn" ? 1 : 88)
             let ble = BLEManager()
             func ready() {
                 ble.setConnectedDeviceIDForTesting("ota-intent-device-a")
@@ -8688,8 +8721,20 @@ extension NavigationProtocolTests {
             ble.installNavigationWriteEndpoint(endpoint)
             var download: FirmwarePausedDownloadProtocol?
             var downloadCount = 0
+            var offers = 0
             FirmwarePausedDownloadProtocol.onStart = { request in
                 Task { @MainActor in
+                    if request.request.url!.lastPathComponent == "manifest.json" {
+                        offers += 1
+                        if offers > 1 && ["withdrawn", "replaced"].contains(boundary) {
+                            request.complete(with: replacement)
+                        } else if offers > 1 && ["refresh-error", "manual-error"].contains(boundary) {
+                            request.complete(with: Data("invalid".utf8))
+                        } else {
+                            request.complete(with: offer)
+                        }
+                        return
+                    }
                     downloadCount += 1
                     download = request
                 }
@@ -8701,6 +8746,23 @@ extension NavigationProtocolTests {
                 assert(condition(), "firmware intent fixture reached \(boundary) boundary")
             }
 
+            if boundary == "partial-status" {
+                status(eligible.replacingOccurrences(of: #""otaEligible":true"#,
+                                                     with: #""otaEligible":true,"maxImageBytes":4194304"#))
+            }
+            manager.checkForUpdate(bleManager: ble)
+            await waitUntil { manager.latestManifest?.build == 87 }
+            if boundary == "manual-error" {
+                manager.checkForUpdate(bleManager: ble)
+                await waitUntil { manager.errorMessage != nil }
+                assert(manager.latestManifest == nil, "failed manual refresh removes the offer")
+                continue
+            }
+            if boundary == "origin" {
+                manager.manifestBaseURLString += "/different"
+                assert(manager.latestManifest == nil, "origin changes invalidate the offer")
+            }
+            if boundary == "other-board" { ble.setConnectedDeviceIDForTesting("ota-intent-device-b") }
             manager.installLatest(bleManager: ble)
             if boundary == "before-task" {
                 ble.setConnectedDeviceIDForTesting("ota-intent-device-b")
@@ -8712,7 +8774,27 @@ extension NavigationProtocolTests {
             if boundary == "eligibility" {
                 ble.setConnectedDeviceIDForTesting("ota-intent-device-b")
             }
+            if boundary == "partial-status" {
+                status(#"{"enabled":false,"mode":"","capabilities":{"firmwareMaintenanceV1":true}}"#)
+                await waitUntil { !manager.isBusy || download != nil }
+                assert(ble.firmwareOTAEligible == nil && ble.firmwareMaximumImageBytes == nil,
+                       "partial DSTS cannot inherit earlier slot evidence")
+                assertEqual(offers, 1, "incomplete status cannot select a channel")
+                assert(manager.latestManifest == nil && download == nil, "no install from stale eligibility")
+                assertEqual(packets, ["DSTS"], "no prepare on incomplete status")
+                continue
+            }
             status(eligible)
+            if ["withdrawn", "replaced", "refresh-error", "origin", "other-board"].contains(boundary) {
+                await waitUntil { !manager.isBusy || download != nil }
+                assertEqual(offers, 2, "install rechecks the live channel")
+                assertEqual(downloadCount, 0, "stale selection never downloads the immutable image")
+                assertEqual(packets, ["DSTS"], "no prepare for changed offer or board")
+                let revised: Int? = boundary == "refresh-error" ? nil :
+                    boundary == "withdrawn" ? 1 : boundary == "replaced" ? 88 : 87
+                assertEqual(manager.latestManifest?.build, revised, "only the refreshed offer survives")
+                continue
+            }
             if boundary == "eligibility" {
                 await waitUntil { !manager.isBusy || download != nil }
                 assert(download == nil, "stale eligibility must stop before downloading an update")
@@ -8738,27 +8820,748 @@ extension NavigationProtocolTests {
                     ble.installNavigationWriteEndpoint(endpoint)
                     assert(ble.transferConnectionEpoch != oldEpoch, "fixture reconnect changes epoch")
                 }
+                if boundary == "busy" {
+                    status(#"{"enabled":true,"mode":"debug","firmware":{"otaEligible":true}}"#)
+                } else if boundary == "refused" {
+                    ble.installNavigationWriteEndpoint(nil)
+                }
                 download!.complete(with: image)
+                if boundary == "busy" || boundary == "refused" {
+                    await waitUntil { !manager.isBusy }
+                    assert(!packets.contains("DTRNprepare|firmware"), "local refusal sends no prepare")
+                    assert(defaults.data(forKey: "firmware.pendingUpdate") == nil,
+                           "untransmitted preparation never blocks a second install")
+                    // Ending the reconnect window queues GET_NAME on the
+                    // physical auth characteristic. This navigation-only
+                    // fixture reconnects the same bike for the explicit retry.
+                    ble.clearConnectionStateForTesting()
+                    ready()
+                    status(eligible)
+                    ble.installNavigationWriteEndpoint(endpoint)
+                    packets.removeAll()
+                    let beforeRetry = offers
+                    manager.checkForUpdate(bleManager: ble)
+                    await waitUntil { offers > beforeRetry && !manager.isBusy }
+                    assertEqual(manager.latestManifest?.build, 87, "retry confirms a new connection's offer")
+                    manager.installLatest(bleManager: ble)
+                    await waitUntil { packets.contains("DSTS") }
+                    status(eligible)
+                    await waitUntil { downloadCount == 2 }
+                    download!.complete(with: image)
+                }
                 await waitUntil { !manager.isBusy || packets.contains("DTRNprepare|firmware") }
             }
             let prepared = packets.contains("DTRNprepare|firmware")
-            assertEqual(prepared, boundary == "unchanged",
+            let shouldPrepare = ["unchanged", "busy", "refused"].contains(boundary)
+            assertEqual(prepared, shouldPrepare,
                         "only the original live connection may enter firmware maintenance after \(boundary)")
             await waitUntil { !manager.isBusy }
-            if boundary != "unchanged" {
+            if !shouldPrepare {
                 assertEqual(manager.errorMessage, FirmwareUpdateError.deviceNotReady.errorDescription,
                             "changed install owner is rejected at \(boundary)")
             }
-            if boundary == "unchanged", let data = defaults.data(forKey: "firmware.pendingUpdate") {
+            if shouldPrepare, let data = defaults.data(forKey: "firmware.pendingUpdate") {
                 let pending = try! JSONDecoder().decode(PendingFirmwareUpdate.self, from: data)
                 assertEqual(pending.deviceID, "ota-intent-device-a", "pending OTA keeps the original device")
+                assertEqual(pending.transactionStage, .maintenanceRequested, "prepare uncertainty survives errors")
             } else {
-                assert(boundary != "unchanged", "a possibly accepted command retains its pending operation")
+                assert(!shouldPrepare, "a possibly accepted command retains its pending operation")
                 manager.reconcilePendingUpdate(bleManager: ble)
                 assert(defaults.data(forKey: "firmware.pendingUpdate") == nil,
                        "an aborted local preparation remains retryable after status reconciliation")
             }
         }
+    }
+
+    @MainActor
+    static func testFirmwareTransactionDisplaySeparatedFromOffer() async {
+        let suite = "firmware-transaction-display.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FirmwarePausedDownloadProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer {
+            session.invalidateAndCancel()
+            FirmwarePausedDownloadProtocol.onStart = nil
+        }
+        let manager = FirmwareUpdateManager(defaults: defaults, session: session)
+        let image = Data("abc".utf8)
+        let manifest = FirmwareReleaseManifest(
+            schemaVersion: 1,
+            target: "WAVESHARE_AMOLED_175",
+            version: "0.4.0",
+            build: 87,
+            gitSha: String(repeating: "a", count: 40),
+            size: image.count,
+            sha256: FirmwareUpdateManager.sha256Hex(image),
+            url: URL(string: "https://firmware.invalid/image.bin")!,
+            minUpdaterProtocol: 1,
+            signature: nil
+        )
+        let key = P256.Signing.PrivateKey()
+        manager.manifestPublicKeyForTesting = key.publicKey.x963Representation.base64EncodedString()
+        manager.manifestBaseURLString = "https://firmware.invalid"
+        let offer = signedOffer(manifest, key: key)
+
+        let ble = BLEManager()
+        let otherBLE = BLEManager()
+        func connectDeviceB() {
+            otherBLE.setConnectedDeviceIDForTesting("device-b")
+            otherBLE.isConnected = true
+            otherBLE.isNavigationReady = true
+            otherBLE.firmwareTarget = manifest.target
+            otherBLE.firmwareBuild = 1
+        }
+        connectDeviceB()
+
+        var packets: [String] = []
+        var maintenanceDSTSReply: String?
+        func status(_ json: String, on target: BLEManager = ble) {
+            _ = target.handleDeviceTransferStatusNotification(
+                Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) + Data(json.utf8)
+            )
+        }
+        let eligible = #"{"enabled":false,"mode":"","capabilities":{"firmwareMaintenanceV1":true},"maintenance":{"supported":true,"active":false,"stage":"normal","correlation":0},"firmware":{"otaEligible":true,"eligibilityCode":"eligible"}}"#
+        let rebootPending = #"{"enabled":false,"mode":"","capabilities":{"firmwareMaintenanceV1":true},"maintenance":{"supported":true,"active":false,"stage":"reboot_pending","correlation":77},"firmware":{"otaEligible":true,"eligibilityCode":"eligible"}}"#
+        let maintenanceReady = #"{"enabled":false,"mode":"","capabilities":{"firmwareMaintenanceV1":true},"maintenance":{"supported":true,"active":true,"stage":"awaiting_authentication","correlation":77},"bootCheckpoint":{"schemaVersion":1,"normalReady":false,"maintenance":true,"bootSequence":10,"bootFingerprint":5678},"firmware":{"status":"idle","target":"WAVESHARE_AMOLED_175","version":"0.3.0","build":1,"gitSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","otaEligible":true,"eligibilityCode":"eligible"}}"#
+        let enterRejection = #"{"enabled":false,"mode":"","maintenance":{"supported":true,"active":true,"stage":"awaiting_authentication","correlation":77},"lastError":{"code":"fixture_transfer_rejected","message":"fixture transfer rejection","sequence":2}}"#
+        let idleNormal = #"{"enabled":false,"mode":"","maintenance":{"supported":true,"active":false,"stage":"normal","correlation":0},"bootCheckpoint":{"normalReady":true,"maintenance":false},"firmware":{"status":"idle","target":"WAVESHARE_AMOLED_175","version":"0.3.0","build":1,"gitSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}"#
+
+        let endpoint = NavigationWriteEndpoint(maximumWriteLength: 96, canSend: { true }, write: { packet in
+            let text = String(decoding: packet, as: UTF8.self)
+            packets.append(text)
+            if text == "DSTS", let reply = maintenanceDSTSReply {
+                Task { @MainActor in status(reply) }
+            } else if text == "DTRNexit" {
+                Task { @MainActor in status(#"{"configured":true,"enabled":false,"mode":""}"#) }
+            }
+        })
+        func connectDeviceA() {
+            ble.setConnectedDeviceIDForTesting("device-a")
+            ble.isConnected = true
+            ble.isNavigationReady = true
+            ble.firmwareTarget = manifest.target
+            ble.firmwareBuild = 1
+            ble.installNavigationWriteEndpoint(endpoint)
+        }
+        connectDeviceA()
+        manager.selectStorageMigrationDevice("device-a")
+
+        var download: FirmwarePausedDownloadProtocol?
+        var failManifest = false
+        FirmwarePausedDownloadProtocol.onStart = { request in
+            Task { @MainActor in
+                if request.request.url!.lastPathComponent == "manifest.json" {
+                    request.complete(with: failManifest ? Data("invalid".utf8) : offer)
+                    return
+                }
+                download = request
+            }
+        }
+        func waitUntil(_ condition: () -> Bool, _ label: String) async {
+            for _ in 0..<400 where !condition() {
+                try? await Task.sleep(nanoseconds: 25_000_000)
+            }
+            assert(condition(), "firmware transaction display fixture reached \(label)")
+        }
+
+        // 1. Initial offer is authorized only for device-a.
+        manager.checkForUpdate(bleManager: ble)
+        await waitUntil({ manager.latestManifest?.build == 87 && !manager.isBusy }, "initial offer")
+        assertEqual(manager.offeredManifest(for: ble)?.build, 87,
+                    "connected device-a receives its bound offer")
+        assert(manager.offeredManifest(for: otherBLE) == nil,
+               "device-a's offer never authorizes device-b")
+        assert(manager.transactionDisplay(for: ble) == nil,
+               "no active or pending transaction exists before install starts")
+
+        // 2. Start install and drive into maintenance reboot disconnect.
+        manager.installLatest(bleManager: ble)
+        await waitUntil({ packets.contains("DSTS") }, "eligibility status request")
+        status(eligible)
+        await waitUntil({ download != nil }, "firmware download started")
+        download!.complete(with: image)
+        await waitUntil({ packets.contains("DTRNprepare|firmware") }, "maintenance prepare sent")
+        status(rebootPending)
+        await waitUntil({ manager.statusMessage == "waiting for firmware maintenance" },
+                        "maintenance reboot wait")
+
+        // Coordinator clears the offer on BLE disconnect during maintenance reboot.
+        ble.clearConnectionStateForTesting()
+        manager.selectStorageMigrationDevice(nil)
+        assert(manager.latestManifest == nil && manager.offeredManifest(for: ble) == nil,
+               "maintenance disconnect invalidates the install offer")
+        let disconnectedActive = manager.transactionDisplay(for: ble)
+        assertEqual(disconnectedActive?.kind, .active,
+                    "active install transaction stays visible across maintenance disconnect")
+        assertEqual(disconnectedActive?.isBusy, true,
+                    "active install transaction remains busy across maintenance disconnect")
+        assertEqual(disconnectedActive?.deviceID, "device-a",
+                    "active install transaction retains device-a binding")
+        assertEqual(disconnectedActive?.version, "0.4.0",
+                    "active install transaction preserves version")
+        assertEqual(disconnectedActive?.build, 87,
+                    "active install transaction preserves build")
+        assertEqual(disconnectedActive?.statusMessage, "waiting for firmware maintenance",
+                    "active install transaction keeps live maintenance status")
+        assert(manager.transactionDisplay(for: otherBLE) == nil,
+               "another connected device never displays device-a's active transaction")
+
+        // Let prepareFirmwareMaintenance observe the disconnect before reconnecting.
+        try? await Task.sleep(nanoseconds: 600_000_000)
+
+        // 3. Reconnect device-a in maintenance mode; offer stays cleared while active display continues.
+        packets.removeAll()
+        maintenanceDSTSReply = maintenanceReady
+        connectDeviceA()
+        manager.selectStorageMigrationDevice("device-a")
+        await waitUntil({ packets.contains("DTRNenter|firmware") }, "enter firmware transfer")
+        maintenanceDSTSReply = nil
+        assert(manager.latestManifest == nil && manager.offeredManifest(for: ble) == nil,
+               "offer remains expired after maintenance reconnect")
+        let reconnectedActive = manager.transactionDisplay(for: ble)
+        assertEqual(reconnectedActive?.kind, .active,
+                    "active transaction stays visible after maintenance reconnect")
+        assertEqual(reconnectedActive?.deviceID, "device-a",
+                    "reconnected active transaction belongs to device-a")
+
+        // 4. Fail post-prepare: errorMessage is cleared to nil, offer stays nil, unresolved status stays visible.
+        status(enterRejection)
+        await waitUntil({ !manager.isBusy }, "post-prepare failure completion")
+        assert(manager.latestManifest == nil && manager.offeredManifest(for: ble) == nil,
+               "post-prepare failure leaves no stale install offer")
+        assert(manager.errorMessage == nil,
+               "post-prepare remote failure keeps errorMessage nil while unresolved")
+        let unresolvedConnected = manager.transactionDisplay(for: ble)
+        assertEqual(unresolvedConnected?.kind, .pending,
+                    "unresolved post-prepare transaction stays surfaced for device-a")
+        assertEqual(unresolvedConnected?.isBusy, false,
+                    "unresolved post-prepare transaction is no longer busy")
+        assertEqual(unresolvedConnected?.deviceID, "device-a",
+                    "unresolved post-prepare transaction stays bound to device-a")
+        assertEqual(unresolvedConnected?.versionSummary, "0.4.0 (87)",
+                    "unresolved post-prepare transaction retains version summary")
+        assertEqual(unresolvedConnected?.statusMessage, "firmware update status unresolved",
+                    "unresolved post-prepare transaction surfaces unresolved status")
+
+        // Disconnecting right after failure still keeps device-a's unresolved status visible.
+        ble.clearConnectionStateForTesting()
+        manager.selectStorageMigrationDevice(nil)
+        assertEqual(manager.transactionDisplay(for: ble)?.kind, .pending,
+                    "unresolved transaction stays visible immediately after disconnect")
+
+        // 5. Switching to device-b must never display device-a's pending status.
+        manager.selectStorageMigrationDevice("device-b")
+        assert(manager.transactionDisplay(for: otherBLE) == nil,
+               "device-b never displays device-a's pending transaction")
+        manager.reconcilePendingUpdate(bleManager: otherBLE)
+        assert(manager.transactionDisplay(for: otherBLE) == nil,
+               "reconciling on device-b never surfaces device-a's pending transaction")
+        manager.checkForUpdate(bleManager: otherBLE)
+        await waitUntil({ manager.latestManifest?.build == 87 && !manager.isBusy }, "device-b offer")
+        assertEqual(manager.offeredManifest(for: otherBLE)?.build, 87,
+                    "device-b can receive its own offer while device-a has a pending update")
+        assert(manager.transactionDisplay(for: otherBLE) == nil,
+               "device-b still displays no transaction for device-a")
+
+        // Disconnecting device-b invalidates device-b's offer without surfacing device-a's status.
+        otherBLE.clearConnectionStateForTesting()
+        manager.selectStorageMigrationDevice(nil)
+        assert(manager.offeredManifest(for: otherBLE) == nil,
+               "disconnecting device-b invalidates device-b's offer")
+        assert(manager.transactionDisplay(for: otherBLE) == nil,
+               "disconnecting device-b does not flash device-a's unrelated pending update")
+
+        // 6. Reconnecting device-a restores its unresolved status (never device-b's status) and reconciles cleanly.
+        connectDeviceA()
+        manager.selectStorageMigrationDevice("device-a")
+        assertEqual(manager.transactionDisplay(for: ble)?.statusMessage,
+                    "firmware update status unresolved",
+                    "reconnecting device-a shows device-a's pending status instead of device-b's offer status")
+        status(maintenanceReady)
+        manager.reconcilePendingUpdate(bleManager: ble)
+        assertEqual(manager.transactionDisplay(for: ble)?.statusMessage,
+                    "firmware update awaiting completion",
+                    "correlated maintenance reconciliation updates device-a's displayed transaction status")
+        status(idleNormal)
+        manager.reconcilePendingUpdate(bleManager: ble)
+        assert(manager.transactionDisplay(for: ble) == nil,
+               "idle normal reconciliation resolves the pending transaction and clears transaction display")
+
+        // 7. Error display is device-bound and never leaks across devices.
+        connectDeviceB()
+        failManifest = true
+        manager.checkForUpdate(bleManager: ble)
+        await waitUntil({ manager.errorMessage != nil && !manager.isBusy }, "device-a check error")
+        assert(manager.errorMessage(for: ble) != nil,
+               "device-a displays its own check error")
+        assert(manager.errorMessage(for: otherBLE) == nil,
+               "device-b never displays device-a's check error")
+        manager.selectStorageMigrationDevice("device-b")
+        assert(manager.errorMessage == nil && manager.errorMessage(for: otherBLE) == nil,
+               "selecting device-b clears device-a's error")
+
+        // 8. MainFirmwareUpdateSection uses shared device-scoped presentation separated from offer authorization.
+        let settingsSource = try? String(
+            contentsOf: URL(fileURLWithPath: "ios-app/BikeComputer/BikeComputer/Views/SettingsView.swift"),
+            encoding: .utf8
+        )
+        assert(
+            settingsSource?.contains("manager.sectionPresentation(\n            for: bleManager,\n            prompt: prompt\n        )") == true &&
+                settingsSource?.contains("case .transaction(let transaction):") == true &&
+                settingsSource?.contains("case .offer(let manifest):") == true &&
+                settingsSource?.contains("presentation.showsPromptContent") == true &&
+                settingsSource?.contains("Check Device Status") == true,
+            "MainFirmwareUpdateSection and NavigationFirmwareUpdateView share device-scoped presentation"
+        )
+    }
+
+    @MainActor
+    static func testFirmwareNavigationPromptAndSectionPresentation() async {
+        let suite = "firmware-prompt-presentation.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FirmwarePausedDownloadProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer {
+            session.invalidateAndCancel()
+            FirmwarePausedDownloadProtocol.onStart = nil
+        }
+
+        let manager = FirmwareUpdateManager(defaults: defaults, session: session)
+        let image = Data("abc".utf8)
+        let manifest = FirmwareReleaseManifest(
+            schemaVersion: 1,
+            target: "WAVESHARE_AMOLED_175",
+            version: "0.4.0",
+            build: 87,
+            gitSha: String(repeating: "a", count: 40),
+            size: image.count,
+            sha256: FirmwareUpdateManager.sha256Hex(image),
+            url: URL(string: "https://firmware.invalid/image.bin")!,
+            minUpdaterProtocol: 1,
+            signature: nil
+        )
+        let dualManifest = FirmwareReleaseManifest(
+            schemaVersion: 1,
+            target: "WAVESHARE_AMOLED_175",
+            version: "0.5.0",
+            build: 130,
+            gitSha: String(repeating: "d", count: 40),
+            size: 3_200_000,
+            sha256: String(repeating: "f", count: 64),
+            url: URL(string: "https://firmware.invalid/130.bin")!,
+            minUpdaterProtocol: 1,
+            signature: nil
+        )
+        let key = P256.Signing.PrivateKey()
+        manager.manifestPublicKeyForTesting = key.publicKey.x963Representation.base64EncodedString()
+        manager.manifestBaseURLString = "https://firmware.invalid"
+        let offer = signedOffer(manifest, key: key)
+        let dualOffer = signedOffer(dualManifest, key: key)
+
+        let cap2WithoutDeviceLanguage = Data(DeviceBLEProtocol.deviceCapabilitiesV2Prefix.utf8) + Data([1, 0, 0, 0, 0])
+        let bleA = BLEManager()
+        let bleB = BLEManager()
+        var packetsA: [String] = []
+        var packetsB: [String] = []
+        var dstsReplyA: String?
+
+        func status(_ json: String, on target: BLEManager) {
+            _ = target.handleDeviceTransferStatusNotification(
+                Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) + Data(json.utf8)
+            )
+        }
+
+        let endpointA = NavigationWriteEndpoint(maximumWriteLength: 96, canSend: { true }, write: { packet in
+            let text = String(decoding: packet, as: UTF8.self)
+            packetsA.append(text)
+            if text == "DSTS", let reply = dstsReplyA {
+                Task { @MainActor in status(reply, on: bleA) }
+            } else if text == "DTRNexit" {
+                Task { @MainActor in status(#"{"configured":true,"enabled":false,"mode":""}"#, on: bleA) }
+            }
+        })
+        let endpointB = NavigationWriteEndpoint(maximumWriteLength: 96, canSend: { true }, write: { packet in
+            packetsB.append(String(decoding: packet, as: UTF8.self))
+        })
+
+        let idleNormal = #"{"enabled":false,"mode":"","capabilities":{"firmwareMaintenanceV1":true},"maintenance":{"supported":true,"active":false,"stage":"normal","correlation":0},"bootCheckpoint":{"normalReady":true,"maintenance":false},"firmware":{"status":"idle","target":"WAVESHARE_AMOLED_175","version":"0.3.0","build":1,"gitSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","otaEligible":true,"eligibilityCode":"eligible"}}"#
+        let ineligible = #"{"enabled":false,"mode":"","capabilities":{"firmwareMaintenanceV1":true},"maintenance":{"supported":true,"active":false,"stage":"normal","correlation":0},"bootCheckpoint":{"normalReady":true,"maintenance":false},"firmware":{"status":"idle","target":"WAVESHARE_AMOLED_175","version":"0.3.0","build":1,"gitSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","otaEligible":false,"eligibilityCode":"inactive_ota_partition_missing"}}"#
+        let migrationStatus = #"{"enabled":false,"mode":"","capabilities":{"firmwareMaintenanceV1":true},"maintenance":{"supported":true,"active":false,"stage":"normal","correlation":0},"bootCheckpoint":{"normalReady":true,"maintenance":false},"storage":{"backend":"legacy_spi_migration","powerCycleRequired":true},"firmware":{"status":"idle","target":"WAVESHARE_AMOLED_175","version":"0.3.0","build":1,"gitSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","otaEligible":true,"eligibilityCode":"eligible"}}"#
+        let rebootPending = #"{"enabled":false,"mode":"","capabilities":{"firmwareMaintenanceV1":true},"maintenance":{"supported":true,"active":false,"stage":"reboot_pending","correlation":77},"firmware":{"otaEligible":true,"eligibilityCode":"eligible"}}"#
+        let maintenanceReady = #"{"enabled":false,"mode":"","capabilities":{"firmwareMaintenanceV1":true},"maintenance":{"supported":true,"active":true,"stage":"awaiting_authentication","correlation":77},"bootCheckpoint":{"schemaVersion":1,"normalReady":false,"maintenance":true,"bootSequence":10,"bootFingerprint":5678},"firmware":{"status":"idle","target":"WAVESHARE_AMOLED_175","version":"0.3.0","build":1,"gitSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","otaEligible":true,"eligibilityCode":"eligible"}}"#
+        let enterRejection = #"{"enabled":false,"mode":"","maintenance":{"supported":true,"active":true,"stage":"awaiting_authentication","correlation":77},"lastError":{"code":"fixture_transfer_rejected","message":"fixture transfer rejection","sequence":2}}"#
+
+        func connectA(build: Int = 1) {
+            bleA.setConnectedDeviceIDForTesting("device-a")
+            bleA.isConnected = true
+            bleA.isNavigationReady = true
+            bleA.installNavigationWriteEndpoint(endpointA)
+            _ = bleA.handleDeviceCapabilitiesNotification(cap2WithoutDeviceLanguage)
+            status(idleNormal, on: bleA)
+            bleA.firmwareTarget = manifest.target
+            bleA.firmwareVersion = "0.3.0"
+            bleA.firmwareBuild = build
+            bleA.firmwareGitSha = String(repeating: "b", count: 40)
+        }
+        func connectB(build: Int = 1) {
+            bleB.setConnectedDeviceIDForTesting("device-b")
+            bleB.isConnected = true
+            bleB.isNavigationReady = true
+            bleB.installNavigationWriteEndpoint(endpointB)
+            _ = bleB.handleDeviceCapabilitiesNotification(cap2WithoutDeviceLanguage)
+            status(idleNormal, on: bleB)
+            bleB.firmwareTarget = manifest.target
+            bleB.firmwareVersion = "0.3.0"
+            bleB.firmwareBuild = build
+            bleB.firmwareGitSha = String(repeating: "c", count: 40)
+        }
+
+        connectA()
+        connectB()
+        let promptA = NavigationFirmwarePrompt(
+            deviceID: "device-a",
+            navigating: true,
+            ready: true,
+            receivedCapabilities: true,
+            supportsDeviceLanguage: false
+        )!
+        let promptB = NavigationFirmwarePrompt(
+            deviceID: "device-b",
+            navigating: true,
+            ready: true,
+            receivedCapabilities: true,
+            supportsDeviceLanguage: false
+        )!
+
+        var manifestFetchCount = 0
+        var failManifest = false
+        var pauseManifest = false
+        var pausedManifestRequest: FirmwarePausedDownloadProtocol?
+        var pausedDownload: FirmwarePausedDownloadProtocol?
+        FirmwarePausedDownloadProtocol.onStart = { request in
+            Task { @MainActor in
+                let path = request.request.url!.path
+                if path.hasSuffix("/manifest.json") {
+                    manifestFetchCount += 1
+                    if pauseManifest {
+                        pausedManifestRequest = request
+                        return
+                    }
+                    if path.contains("/dual4m/") {
+                        request.complete(with: failManifest ? Data("invalid".utf8) : dualOffer)
+                    } else {
+                        request.complete(with: failManifest ? Data("invalid".utf8) : offer)
+                    }
+                    return
+                }
+                pausedDownload = request
+            }
+        }
+
+        func waitUntil(_ condition: () -> Bool, _ label: String) async {
+            for _ in 0..<400 where !condition() {
+                try? await Task.sleep(nanoseconds: 25_000_000)
+            }
+            assert(condition(), "firmware prompt/presentation fixture reached \(label)")
+        }
+
+        // INT-001: Storage migration notice must not suppress actionable errors, retry, or Forget.
+        manager.selectStorageMigrationDevice("device-a")
+        status(migrationStatus, on: bleA)
+        manager.reconcileStorageMigrationStatus(bleManager: bleA)
+        assertEqual(manager.storageMigrationNotice(for: bleA)?.deviceID, "device-a",
+                    "storage migration notice is active for device-a")
+        // With no offer and no error, migration notice suppresses the empty prompt fallback.
+        let migrationOnlyPrompt = manager.sectionPresentation(for: bleA, prompt: promptA)
+        assert(migrationOnlyPrompt.storageMigrationNotice != nil, "prompt surfaces storage migration notice")
+        assertEqual(migrationOnlyPrompt.primaryContent, .none,
+                    "migration notice without error or offer does not add a redundant fallback section")
+
+        // Fetch an offer while migration notice is present, then fail eligibility during install.
+        manager.checkForUpdate(bleManager: bleA)
+        await waitUntil({ manager.offeredManifest(for: bleA)?.build == 87 && !manager.isBusy }, "offer with migration")
+        let offerWithMigration = manager.sectionPresentation(for: bleA, prompt: promptA)
+        assert(offerWithMigration.storageMigrationNotice != nil, "offer keeps storage migration notice visible")
+        if case .offer(let offered) = offerWithMigration.primaryContent {
+            assertEqual(offered.build, 87, "offer renders while storage migration is active")
+        } else {
+            assert(false, "expected offer presentation while storage migration is active")
+        }
+
+        dstsReplyA = ineligible
+        manager.installLatest(bleManager: bleA, prompt: promptA)
+        await waitUntil({ !manager.isBusy && manager.errorMessage(for: bleA) != nil }, "eligibility failure with migration")
+        dstsReplyA = nil
+        assert(manager.offeredManifest(for: bleA) == nil, "eligibility failure clears the offer")
+        assert(manager.storageMigrationNotice(for: bleA) != nil, "eligibility failure preserves storage migration notice")
+        // Also persist an unrelated pending update on device-b to confirm Forget stays reachable.
+        let deviceBPending = PendingFirmwareUpdate(
+            target: manifest.target,
+            version: "0.4.0",
+            build: 87,
+            gitSha: manifest.gitSha,
+            startedAt: Date(),
+            status: "firmware update status unresolved",
+            deviceID: "device-b",
+            maintenanceCorrelation: 55,
+            transactionStage: .unresolved
+        )
+        defaults.set(try! JSONEncoder().encode(deviceBPending), forKey: "firmware.pendingUpdate")
+        for prompt: NavigationFirmwarePrompt? in [nil, promptA] {
+            let presentation = manager.sectionPresentation(for: bleA, prompt: prompt)
+            assert(presentation.storageMigrationNotice != nil,
+                   "INT-001 keeps storage migration notice visible (prompt=\(prompt != nil))")
+            assert(presentation.errorMessage != nil,
+                   "INT-001 keeps actionable error visible alongside storage migration notice")
+            assertEqual(presentation.primaryContent, .checkFallback(statusMessage: nil, isBusy: false),
+                        "INT-001 keeps retry fallback mounted alongside storage migration notice")
+            assert(presentation.canForgetPendingUpdate,
+                   "INT-001 keeps Forget action reachable alongside storage migration notice")
+        }
+        // Clean up device-a migration notice and device-b pending record.
+        defaults.removeObject(forKey: "firmware.pendingUpdate")
+        status(#"{"enabled":false,"mode":"","storage":{"backend":"sdmmc","powerCycleRequired":false}}"#, on: bleA)
+        manager.reconcileStorageMigrationStatus(bleManager: bleA)
+        assert(manager.storageMigrationNotice == nil, "native sdmmc clears device-a migration notice")
+
+        // INT-001 (layout migration): layoutMigrationNotice with no error hides empty prompt fallback,
+        // while an actionable error alongside layoutMigrationNotice still renders retry and Forget.
+        let legacySlotStatus = #"{"enabled":false,"mode":"","capabilities":{"firmwareMaintenanceV1":true},"maintenance":{"supported":true,"active":false,"stage":"normal","correlation":0},"bootCheckpoint":{"normalReady":true,"maintenance":false},"firmware":{"status":"idle","target":"WAVESHARE_AMOLED_175","version":"0.4.0","build":87,"gitSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","otaEligible":true,"eligibilityCode":"eligible","maxImageBytes":3145728}}"#
+        status(legacySlotStatus, on: bleA)
+        manager.checkForUpdate(bleManager: bleA)
+        await waitUntil({ !manager.isBusy && manager.layoutMigrationNotice(for: bleA)?.build == 130 }, "layout migration notice")
+        let layoutOnlyPrompt = manager.sectionPresentation(for: bleA, prompt: promptA)
+        assertEqual(layoutOnlyPrompt.layoutMigrationNotice?.build, 130, "prompt surfaces layout migration notice")
+        assertEqual(layoutOnlyPrompt.primaryContent, .none,
+                    "layout migration notice without error or newer offer does not add a redundant fallback section")
+        // Trigger unfinishedUpdateOnAnotherBicino before clearOffer so layoutMigrationNotice stays active with an error.
+        defaults.set(try! JSONEncoder().encode(deviceBPending), forKey: "firmware.pendingUpdate")
+        manager.installLatest(bleManager: bleA, prompt: promptA)
+        await waitUntil({ !manager.isBusy && manager.errorMessage(for: bleA) != nil }, "error alongside layout migration")
+        for prompt: NavigationFirmwarePrompt? in [nil, promptA] {
+            let presentation = manager.sectionPresentation(for: bleA, prompt: prompt)
+            assertEqual(presentation.layoutMigrationNotice?.build, 130,
+                        "INT-001 keeps layout migration notice visible alongside error")
+            assert(presentation.errorMessage != nil,
+                   "INT-001 surfaces error alongside layout migration notice")
+            assertEqual(presentation.primaryContent, .checkFallback(statusMessage: nil, isBusy: false),
+                        "INT-001 keeps retry fallback mounted alongside layout migration notice")
+            assert(presentation.canForgetPendingUpdate,
+                   "INT-001 keeps Forget reachable alongside layout migration notice")
+        }
+        defaults.removeObject(forKey: "firmware.pendingUpdate")
+        connectA(build: 1)
+
+        // INT-003: reviewUpdate checks bound offeredManifest(for:) rather than unbound latestManifest,
+        // and skips checking while a pending transaction is active.
+        manifestFetchCount = 0
+        manager.checkForUpdate(bleManager: bleA)
+        await waitUntil({ manager.offeredManifest(for: bleA)?.build == 87 && !manager.isBusy }, "bound offer before reconnect")
+        assertEqual(manifestFetchCount, 1, "initial bound offer fetched once")
+        assert(promptA.reviewUpdate(on: bleA, using: manager), "reviewUpdate opens sheet for bound offer")
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        assertEqual(manifestFetchCount, 1, "reviewUpdate does not refetch when a newer bound offer already exists")
+
+        // Same device reconnects at a new transferConnectionEpoch without selectStorageMigrationDevice(nil):
+        // latestManifest stays non-nil, while offeredManifest(for:) becomes nil.
+        let oldEpoch = bleA.transferConnectionEpoch
+        bleA.clearConnectionStateForTesting()
+        connectA(build: 1)
+        assert(bleA.transferConnectionEpoch != oldEpoch, "reconnect advances transferConnectionEpoch")
+        assert(manager.latestManifest != nil && manager.offeredManifest(for: bleA) == nil,
+               "reconnected device has stale latestManifest but nil offeredManifest")
+        assert(promptA.reviewUpdate(on: bleA, using: manager), "reviewUpdate opens sheet on new epoch")
+        await waitUntil({ manifestFetchCount == 2 && manager.offeredManifest(for: bleA)?.build == 87 && !manager.isBusy },
+                        "INT-003 refresh on new epoch")
+
+        // Slot capacity changes in place: latestManifest stays non-nil, offeredManifest becomes nil.
+        status(#"{"enabled":false,"mode":"","firmware":{"otaEligible":true,"maxImageBytes":4194304}}"#, on: bleA)
+        assert(manager.latestManifest != nil && manager.offeredManifest(for: bleA) == nil,
+               "slot capacity change invalidates bound offeredManifest")
+        assert(promptA.reviewUpdate(on: bleA, using: manager), "reviewUpdate opens sheet after slot change")
+        await waitUntil({ manifestFetchCount >= 3 && !manager.isBusy }, "INT-003 refresh on slot change")
+        status(idleNormal, on: bleA)
+        manager.checkForUpdate(bleManager: bleA)
+        await waitUntil({ manager.offeredManifest(for: bleA)?.build == 87 && !manager.isBusy }, "fresh offer for install")
+
+        // INT-002 + action guards: NavigationFirmwareUpdateView stays mounted across maintenance reboots
+        // and guards all actions for disconnect and wrong-device even when viewing pending.
+        dstsReplyA = idleNormal
+        packetsA.removeAll()
+        manager.installLatest(bleManager: bleA, prompt: promptA)
+        await waitUntil({ pausedDownload != nil }, "download started for INT-002")
+        pausedDownload!.complete(with: image)
+        await waitUntil({ packetsA.contains("DTRNprepare|firmware") }, "prepare sent for INT-002")
+        status(rebootPending, on: bleA)
+        await waitUntil({ manager.statusMessage == "waiting for firmware maintenance" }, "maintenance reboot wait")
+
+        bleA.clearConnectionStateForTesting()
+        manager.selectStorageMigrationDevice(nil)
+        assert(!promptA.isConnected(to: bleA.connectedDeviceID, ready: bleA.isNavigationReady),
+               "device-a is disconnected during maintenance reboot")
+        let rebootPresentation = manager.sectionPresentation(for: bleA, prompt: promptA)
+        assert(rebootPresentation.showsPromptContent,
+               "INT-002 keeps MainFirmwareUpdateSection mounted across maintenance reboot disconnect")
+        if case .transaction(let active) = rebootPresentation.primaryContent {
+            assertEqual(active.kind, .active, "INT-002 shows active transaction across reboot")
+            assertEqual(active.deviceID, "device-a", "INT-002 transaction stays bound to device-a")
+            assert(active.isBusy, "INT-002 active transaction stays busy")
+        } else {
+            assert(false, "INT-002 expected active transaction presentation during maintenance reboot")
+        }
+        assert(!rebootPresentation.canPerformDeviceAction,
+               "disconnected active transaction disables device actions")
+
+        // Reconnect in maintenance mode and fail post-prepare to enter pending state.
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        packetsA.removeAll()
+        dstsReplyA = maintenanceReady
+        connectA(build: 1)
+        manager.selectStorageMigrationDevice("device-a")
+        await waitUntil({ packetsA.contains("DTRNenter|firmware") }, "enter firmware transfer")
+        dstsReplyA = nil
+        status(enterRejection, on: bleA)
+        await waitUntil({ !manager.isBusy }, "post-prepare failure leaves pending transaction")
+
+        // INT-003 (pending): reviewUpdate must not trigger checkForUpdate during a pending transaction.
+        let fetchesBeforePendingReview = manifestFetchCount
+        assert(promptA.reviewUpdate(on: bleA, using: manager), "reviewUpdate opens sheet for pending transaction")
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        assertEqual(manifestFetchCount, fetchesBeforePendingReview,
+                    "INT-003 skips checkForUpdate while a pending transaction is displayed")
+
+        // Disconnect while viewing pending: stays mounted, but all actions are guarded.
+        bleA.clearConnectionStateForTesting()
+        manager.selectStorageMigrationDevice(nil)
+        let pendingDisconnected = manager.sectionPresentation(for: bleA, prompt: promptA)
+        assert(pendingDisconnected.showsPromptContent,
+               "INT-002 keeps pending transaction mounted for prompt device across disconnect")
+        if case .transaction(let pendingDisplay) = pendingDisconnected.primaryContent {
+            assertEqual(pendingDisplay.kind, .pending, "pending display remains visible when disconnected")
+            assertEqual(pendingDisplay.deviceID, "device-a", "pending display remains bound to device-a")
+        } else {
+            assert(false, "expected pending transaction presentation when disconnected")
+        }
+        assert(!pendingDisconnected.canPerformDeviceAction && !pendingDisconnected.canForgetPendingUpdate,
+               "disconnected pending view disables device actions and Forget")
+        packetsA.removeAll()
+        let fetchesBeforeGuardedActions = manifestFetchCount
+        manager.refreshDeviceFirmwareStatus(bleManager: bleA, refreshOfferIfResolved: true, prompt: promptA)
+        manager.checkForUpdate(bleManager: bleA, prompt: promptA)
+        manager.installLatest(bleManager: bleA, prompt: promptA)
+        manager.forgetPendingUpdate(bleManager: bleA, prompt: promptA)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        assert(packetsA.isEmpty && manifestFetchCount == fetchesBeforeGuardedActions,
+               "disconnected prompt actions send no BLE packets or manifest requests")
+        assert(defaults.data(forKey: "firmware.pendingUpdate") != nil,
+               "disconnected Forget guard preserves pending record")
+
+        // Wrong-device guard: device-b connected while viewing promptA must hide promptA content and block all actions.
+        packetsB.removeAll()
+        let wrongDevicePresentation = manager.sectionPresentation(for: bleB, prompt: promptA)
+        assert(!wrongDevicePresentation.showsPromptContent,
+               "wrong device replaces promptA content with Reconnect Bicino")
+        assert(!wrongDevicePresentation.canPerformDeviceAction && !wrongDevicePresentation.canForgetPendingUpdate,
+               "wrong device disables all promptA actions including Forget")
+        assert(!promptA.reviewUpdate(on: bleB, using: manager),
+               "reviewUpdate refuses wrong device")
+        manager.refreshDeviceFirmwareStatus(bleManager: bleB, refreshOfferIfResolved: true, prompt: promptA)
+        manager.checkForUpdate(bleManager: bleB, prompt: promptA)
+        manager.installLatest(bleManager: bleB, prompt: promptA)
+        manager.forgetPendingUpdate(bleManager: bleB, prompt: promptA)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        assert(packetsB.isEmpty && manifestFetchCount == fetchesBeforeGuardedActions,
+               "wrong-device prompt actions send no BLE packets or manifest requests")
+        assert(defaults.data(forKey: "firmware.pendingUpdate") != nil,
+               "wrong-device Forget guard preserves pending record")
+
+        // INT-004: Device A's pending update, failed check, and busy check must never leak status, error,
+        // or busy spinner onto Device B's prompt fallback.
+        manager.selectStorageMigrationDevice("device-b")
+        manager.reconcilePendingUpdate(bleManager: bleB)
+        assert(manager.statusMessage(for: bleB) == nil,
+               "INT-004 device-a pending reconciliation never leaks status to device-b")
+        let deviceBPromptAfterReconcile = manager.sectionPresentation(for: bleB, prompt: promptB)
+        assertEqual(deviceBPromptAfterReconcile.errorMessage, nil,
+                    "INT-004 device-b has no leaked error after device-a pending reconciliation")
+        assertEqual(deviceBPromptAfterReconcile.primaryContent,
+                    .checkFallback(statusMessage: nil, isBusy: false),
+                    "INT-004 device-b fallback never renders device-a unresolved status")
+
+        // Automatic check on device-b runs reconcilePendingUpdate in defer; device-a's pending record
+        // must not overwrite or leak unresolved status onto device-b.
+        connectB(build: 87)
+        let fetchesBeforeAutoCheckB = manifestFetchCount
+        manager.checkForUpdateAutomatically(bleManager: bleB)
+        await waitUntil({ manifestFetchCount > fetchesBeforeAutoCheckB && !manager.isBusy }, "auto-check on device-b")
+        let deviceBPromptAfterAutoCheck = manager.sectionPresentation(for: bleB, prompt: promptB)
+        if case .checkFallback(let statusText, let busy) = deviceBPromptAfterAutoCheck.primaryContent {
+            assert(statusText != "firmware update status unresolved" && !busy,
+                   "INT-004 auto-check defer reconciliation never leaks device-a unresolved status onto device-b")
+        } else {
+            assert(false, "expected checkFallback on current device-b")
+        }
+        connectB(build: 1)
+
+        // Clear device-a pending record so we can test cross-device busy spinner and failed check isolation.
+        defaults.removeObject(forKey: "firmware.pendingUpdate")
+        connectA(build: 1)
+        manager.selectStorageMigrationDevice("device-a")
+        pauseManifest = true
+        pausedManifestRequest = nil
+        manager.checkForUpdate(bleManager: bleA, prompt: promptA)
+        await waitUntil({ pausedManifestRequest != nil && manager.isBusy }, "paused device-a check")
+        assert(manager.isBusy(for: bleA) && !manager.isBusy(for: bleB),
+               "INT-004 busy state is scoped to the checking device")
+        assertEqual(manager.sectionPresentation(for: bleA, prompt: promptA).primaryContent,
+                    .checkFallback(statusMessage: "checking firmware manifest", isBusy: true),
+                    "device-a shows its own checking status and spinner")
+        assertEqual(manager.sectionPresentation(for: bleB, prompt: promptB).primaryContent,
+                    .checkFallback(statusMessage: nil, isBusy: false),
+                    "INT-004 device-b never shows device-a's checking status or busy spinner")
+
+        // Fail device-a's manifest check and confirm neither error nor statusMessage leaks onto device-b.
+        pauseManifest = false
+        failManifest = true
+        pausedManifestRequest!.complete(with: Data("invalid".utf8))
+        await waitUntil({ !manager.isBusy && manager.errorMessage(for: bleA) != nil }, "device-a failed check")
+        assert(manager.statusMessage(for: bleB) == nil && manager.errorMessage(for: bleB) == nil,
+               "INT-004 device-a check failure never leaks status or error to device-b before selection")
+        assertEqual(manager.sectionPresentation(for: bleB, prompt: promptB).primaryContent,
+                    .checkFallback(statusMessage: nil, isBusy: false),
+                    "INT-004 device-b prompt fallback stays clean when device-a check fails")
+        manager.selectStorageMigrationDevice("device-b")
+        assert(manager.statusMessage.isEmpty && manager.errorMessage == nil,
+               "INT-004 selecting device-b clears stale device-a statusMessage and errorMessage")
+
+        // Unbound pending record: visible when promptA is connected & ready, hidden and protected on disconnect/wrong device.
+        let unboundPending = PendingFirmwareUpdate(
+            target: manifest.target,
+            version: "0.4.0",
+            build: 87,
+            gitSha: manifest.gitSha,
+            startedAt: Date(),
+            status: "firmware update status unresolved",
+            deviceID: nil,
+            maintenanceCorrelation: nil,
+            transactionStage: .unresolved
+        )
+        defaults.set(try! JSONEncoder().encode(unboundPending), forKey: "firmware.pendingUpdate")
+        let unboundManager = FirmwareUpdateManager(defaults: defaults, session: session)
+        let unboundConnected = unboundManager.sectionPresentation(for: bleA, prompt: promptA)
+        assert(unboundConnected.showsPromptContent && unboundConnected.canForgetPendingUpdate,
+               "connected prompt device can inspect and forget an unbound pending record")
+        bleA.clearConnectionStateForTesting()
+        assert(!unboundManager.sectionPresentation(for: bleA, prompt: promptA).showsPromptContent,
+               "unbound pending record does not keep a disconnected prompt mounted")
+        unboundManager.forgetPendingUpdate(bleManager: bleA, prompt: promptA)
+        unboundManager.forgetPendingUpdate(bleManager: bleB, prompt: promptA)
+        assert(defaults.data(forKey: "firmware.pendingUpdate") != nil,
+               "disconnect and wrong-device guards protect unbound pending record from Forget")
     }
 
     @MainActor
@@ -8877,8 +9680,8 @@ extension NavigationProtocolTests {
         _ = store(withCorrelation)
         FirmwareUpdateManager(defaults: defaults).reconcilePendingUpdate(bleManager: board(build: 110))
         let correlated = try! JSONDecoder().decode(PendingFirmwareUpdate.self, from: defaults.data(forKey: key)!)
-        assertEqual(correlated.transactionStage, .rolledBack,
-                    "a correlated record keeps its own rollback resolution, which no longer blocks installs")
+        assertEqual(correlated.transactionStage, .failed,
+                    "a legacy unresolved record does not claim confirmed rollback")
 
         // A refused install names the reason and leaves the record untouched.
         var forOtherBoard = legacy; forOtherBoard.deviceID = "device-a"
@@ -9011,6 +9814,63 @@ extension NavigationProtocolTests {
             "a post-commit transaction returning to the old ready image is rollback"
         )
 
+        func stored() -> PendingFirmwareUpdate {
+            try! JSONDecoder().decode(PendingFirmwareUpdate.self, from: defaults.data(forKey: "firmware.pendingUpdate")!)
+        }
+        for outcome in [FirmwareUpdateTransactionStage.rolledBack, .failed, .cancelled] {
+            var terminal = stored()
+            terminal.transactionStage = outcome
+            defaults.set(try! JSONEncoder().encode(terminal), forKey: "firmware.pendingUpdate")
+            for device in ["device-a", "device-b", "device-a"] {
+                cancelledBLE.setConnectedDeviceIDForTesting(device)
+                FirmwareUpdateManager(defaults: defaults).reconcilePendingUpdate(bleManager: cancelledBLE)
+                assertEqual(stored(), terminal, "terminal history is immutable on poll and device change")
+                assert(!FirmwareUpdateManager.blocksNewInstall(stored()), "a finished record cannot block another install")
+            }
+        }
+
+        var lostFinalize = postCommit
+        lostFinalize.transactionStage = .finalizing
+        defaults.set(try! JSONEncoder().encode(lostFinalize), forKey: "firmware.pendingUpdate")
+        cancelledBLE.setConnectedDeviceIDForTesting("device-b")
+        rollbackManager.reconcilePendingUpdate(bleManager: cancelledBLE)
+        assertEqual(stored(), lostFinalize, "another board cannot erase the finalize boundary")
+        cancelledBLE.setConnectedDeviceIDForTesting("device-a")
+        rollbackManager.reconcilePendingUpdate(bleManager: cancelledBLE)
+        assertEqual(stored().transactionStage, .failed, "lost finalize response alone cannot prove rollback")
+
+        let release = FirmwareReleaseManifest(schemaVersion: 1, target: postCommit.target, version: postCommit.version,
+            build: postCommit.build, gitSha: postCommit.gitSha, size: 30, sha256: String(repeating: "d", count: 64),
+            url: URL(string: "https://firmware.invalid/100.bin")!, minUpdaterProtocol: 1, signature: nil)
+        for (suffix, state, current, installed) in [
+            ("_PRODUCTION", "valid", true, true), ("_PRODUCTION", "untracked", true, false),
+            ("_PRODUCTION", "undefined", true, false), ("_PRODUCTION", "pending_verify", false, false),
+            ("_PERSONAL", "valid", false, false), ("_USB_RECOVERY_VALIDATION", "valid", false, false),
+            ("", "valid", false, false)
+        ] {
+            defaults.set(try! JSONEncoder().encode(postCommit), forKey: "firmware.pendingUpdate")
+            let ble = BLEManager()
+            ble.setConnectedDeviceIDForTesting("device-a")
+            ble.isNavigationReady = true
+            var checkpoint: [String: Any] = ["normalReady": true, "otaState": state]
+            if !suffix.isEmpty { checkpoint["profile"] = release.target + suffix }
+            let object: [String: Any] = ["enabled": false, "mode": "", "bootCheckpoint": checkpoint,
+                "firmware": ["target": release.target, "version": release.version, "build": release.build,
+                             "gitSha": release.gitSha]]
+            let body = try! JSONSerialization.data(withJSONObject: object)
+            assert(ble.handleDeviceTransferStatusNotification(
+                Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) + body), "boot checkpoint parses")
+            let manager = FirmwareUpdateManager(defaults: defaults)
+            assertEqual(manager.availabilityMessage(for: release, bleManager: ble) == "firmware is current",
+                        current, "display checks source and profile \(suffix) \(state)")
+            manager.reconcilePendingUpdate(bleManager: ble)
+            assertEqual(defaults.data(forKey: "firmware.pendingUpdate") == nil, installed,
+                        "only confirmed production OTA completes \(suffix) \(state)")
+            if state == "pending_verify" {
+                assertEqual(stored().transactionStage, .rebooting, "a trial remains unresolved")
+            }
+        }
+
         defaults.set(
             try! JSONEncoder().encode(requested),
             forKey: "firmware.pendingUpdate"
@@ -9053,6 +9913,25 @@ extension NavigationProtocolTests {
             "firmware update status unresolved",
             "lost acknowledgement remains unresolved and is never replayed blindly"
         )
+        assertEqual(stored().transactionStage, .maintenanceRequested, "active maintenance preserves possible send")
+        let idleStatus = """
+        {"enabled":false,"mode":"","maintenance":{"supported":true,"active":false,"stage":"normal"},"bootCheckpoint":{"normalReady":true,"maintenance":false},"firmware":{"status":"idle","target":"WAVESHARE_AMOLED_175","version":"0.3.4","build":96}}
+        """
+        for stage in [FirmwareUpdateTransactionStage.maintenanceRequested, .unresolved] {
+            var interrupted = lostAcknowledgement
+            interrupted.transactionStage = stage
+            interrupted.operationID = String(repeating: "e", count: 32)
+            interrupted.imageSHA256 = String(repeating: "f", count: 64)
+            defaults.set(try! JSONEncoder().encode(interrupted), forKey: "firmware.pendingUpdate")
+            let relaunched = FirmwareUpdateManager(defaults: defaults)
+            relaunched.reconcilePendingUpdate(bleManager: cancelledBLE)
+            assertEqual(stored(), interrupted, "no status received since relaunch")
+            assert(maintenanceBLE.handleDeviceTransferStatusNotification(
+                Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) + Data(idleStatus.utf8)), "fresh idle status")
+            relaunched.reconcilePendingUpdate(bleManager: maintenanceBLE)
+            assertEqual(stored().transactionStage, .cancelled, "fresh same-board idle resolves prepare-only uncertainty")
+            assert(!FirmwareUpdateManager.blocksNewInstall(stored()), "retry allowed only after idle confirmation")
+        }
     }
 
     static func testFirmwareDeviceClientSendsSignedBeginRequest() {
