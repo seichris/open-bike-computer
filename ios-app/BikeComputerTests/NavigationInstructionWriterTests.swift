@@ -253,6 +253,9 @@ enum NavigationInstructionWriterTests {
                     "a route that started on foot")
         assertEqual(read("Enter the roundabout and take the 2nd exit onto Drove Road.", .roundabout),
                     NavigationTurnV1(kind: .roundabout, street: "Drove Road", exit: 2), "Valhalla roundabout")
+        assertEqual(read("At the 2nd roundabout, take the first exit onto City Road", .roundabout),
+                    NavigationTurnV1(kind: .roundabout, street: "City Road", exit: 1),
+                    "the junction ordinal is distinct from the exit ordinal")
         assertEqual(read("At the roundabout, turn left onto The Magic Roundabout", .roundabout),
                     NavigationTurnV1(kind: .roundaboutLeft, street: "The Magic Roundabout"),
                     "a street named Roundabout does not decide the turn")

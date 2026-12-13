@@ -196,6 +196,11 @@ nonisolated enum MapKitStepLanguageV1 {
 
     static func kind(fromWording text: String) -> NavigationTurnKindV1? {
         let lowercased = text.lowercased()
+        // A named junction is removed before classification. The action
+        // itself can still identify a numbered exit.
+        if lowercased.hasPrefix("take "), NavigationTurnReaderV1.roundaboutExit(inEnglish: lowercased) != nil {
+            return .roundabout
+        }
         for (kind, phrases) in wordingRules
         where phrases.contains(where: { contains(lowercased, phrase: $0) }) {
             return kind

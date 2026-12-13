@@ -399,6 +399,19 @@ enum MapKitStepLanguageTests {
                 assertEqual(saved, expected, "a saved location changes no command in \(text)")
             }
         }
+        let junctions: [(String, NavigationTurnV1)] = [
+            ("At the 2nd roundabout, take the 1st exit onto Main Street",
+             .init(kind: .roundabout, street: "Main Street", exit: 1)),
+            ("At the 2nd roundabout, continue straight onto Main Street",
+             .init(kind: .roundaboutStraight, street: "Main Street")),
+            ("At Old Street Roundabout, take the 2nd exit onto City Road",
+             .init(kind: .roundabout, street: "City Road", exit: 2)),
+            ("At Magic Roundabout, turn left onto Main Street",
+             .init(kind: .left, street: "Main Street"))
+        ]
+        for (text, expected) in junctions {
+            assertEqual(normalize(["Start", text, "Arrive"])[1].resolvedTurn, expected, text)
+        }
         for context in ["the roundabout", "The Roundabout", "the fourth roundabout", "the rotary",
                         "the traffic circle", "the mini-roundabout"] {
             let text = "At \(context), take the third exit onto Main Street"

@@ -673,7 +673,8 @@ nonisolated enum NavigationTurnReaderV1 {
             let rest = text[text.index(after: comma)...].trimmingCharacters(in: .whitespaces)
             guard englishActions.contains(firstWord(rest)) else { continue }
             let junction = text[at.upperBound..<comma].lowercased().split(separator: " ")
-                .drop(while: { ["a", "the", "next", "this"].contains($0) || englishOrdinals.contains(String($0)) })
+                .drop(while: { ["a", "the", "next", "this"].contains($0) ||
+                    englishOrdinals.contains(String($0)) || numericOrdinals.contains(String($0)) })
                 .joined(separator: " ")
             if ["roundabout", "mini-roundabout", "mini roundabout", "traffic circle", "rotary"].contains(junction) {
                 return text
@@ -739,12 +740,16 @@ nonisolated enum NavigationTurnReaderV1 {
         "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"
     ]
 
+    private static let numericOrdinals = [
+        "1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th"
+    ]
+
     /// "take the 2nd exit", "take the second exit".
     static func roundaboutExit(inEnglish text: String) -> Int? {
         let lower = text.lowercased()
         for number in NavigationTurnV1.exitRange {
-            let suffix = number == 1 ? "st" : number == 2 ? "nd" : number == 3 ? "rd" : "th"
-            if lower.contains(" \(number)\(suffix) exit") || lower.contains(" \(englishOrdinals[number - 1]) exit") {
+            if lower.contains(" \(numericOrdinals[number - 1]) exit") ||
+                lower.contains(" \(englishOrdinals[number - 1]) exit") {
                 return number
             }
         }
