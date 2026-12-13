@@ -484,7 +484,7 @@ final class TestBLEManager: BLEManager {
         // Keep CoreBluetooth startup callbacks from changing test-controlled state.
     }
 
-    override func sendNavigationData(_ data: String) -> Bool {
+    override func sendNavigationData(_ data: String, turn: NavigationTurnV1? = nil) -> Bool {
         guard isConnected, isNavigationReady else {
             return false
         }
@@ -930,7 +930,6 @@ struct NavigationProtocolTests {
             print("Setting write retry regressions passed")
             return
         }
-        testIconMapping()
         testRouteEndpointExtraction()
         testRouteRemainingDistance()
         testRouteDeviationDetection()
@@ -1120,6 +1119,7 @@ struct NavigationProtocolTests {
         testOfflineMapArtifactSelectionAndProtocolNegotiation()
         MapCompatibilityContractTests.run()
         MapKitStepLanguageTests.run()
+        NavigationInstructionWriterTests.run()
         testSavedMapArtifactMetadataRoundTrip()
         testSavedMapRendererCompatibilityPolicy()
         testBackgroundMapUploadRestorationState()
@@ -4289,15 +4289,6 @@ struct NavigationProtocolTests {
         }
     }
 
-    static func testIconMapping() {
-        assertEqual(NavigationInstructionMapper.iconID(for: "Continue straight"), NavigationIconID.straight, "straight maps to straight")
-        assertEqual(NavigationInstructionMapper.iconID(for: "Turn left onto Main"), NavigationIconID.left, "left maps to left")
-        assertEqual(NavigationInstructionMapper.iconID(for: "Slight right onto Oak"), NavigationIconID.right, "right maps to right")
-        assertEqual(NavigationInstructionMapper.iconID(for: "Make U-turn"), NavigationIconID.uTurn, "u-turn maps to u-turn")
-        assertEqual(NavigationInstructionMapper.iconID(for: "Make uturn when possible"), NavigationIconID.uTurn, "uturn maps to u-turn")
-        assertEqual(NavigationInstructionMapper.iconID(for: "Arrive at destination"), NavigationIconID.straight, "destination falls back to straight")
-    }
-
     static func testRouteEndpointExtraction() {
         let coordinates = [
             CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737),
@@ -6007,9 +5998,10 @@ struct NavigationProtocolTests {
             accuracyCoordinator.currentRoute === replacementRoute,
             "a poor latest fix does not prevent applying a route valid at the trigger fix"
         )
+        // MapKit's last step is the arrival, whatever its wording.
         assertEqual(
             accuracyCoordinator.currentInstruction,
-            "Continue",
+            "Arrive at the destination",
             "a poor fix cannot replace the latest eligible reroute position"
         )
     }
@@ -7662,12 +7654,16 @@ struct NavigationProtocolTests {
         }
         assert(progress.allSatisfy { $0.speedMetersPerSecond == 10 }, "simulated speed reaches the timing")
         assertEqual(
-            Array(Set(progress.map(\.instruction))).sorted(),
-            ["Arrive at the destination", "Turn left onto North Road", "Turn right onto East Lane"],
-            "full provider instructions, not the shortened device text"
+            Set(progress.map(\.turn)),
+            [
+                NavigationTurnV1(kind: .left, street: "North Road"),
+                NavigationTurnV1(kind: .right, street: "East Lane"),
+                NavigationTurnV1(kind: .arrive),
+            ],
+            "the steps as data, not the shortened device text"
         )
 
-        var planner = SpokenDirectionsPlannerV1(usesMetricSystem: true)
+        var planner = SpokenDirectionsPlannerV1(usesMetricSystem: true, language: .english)
         let said = events.compactMap { event -> SpokenDirectionsAnnouncementV1? in
             if case .speak(let announcement) = planner.handle(event) { return announcement }
             return nil

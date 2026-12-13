@@ -1139,7 +1139,19 @@ enum WatchRidePacketEncoderV1 {
     /// Exact maneuver packet firmware accepts as the navigation-clear member.
     static let navigationIdlePacket = "1|0|Navigation idle"
 
-    static func maneuver(_ snapshot: NavigationSnapshotV1?) -> Data {
+    /// The firmware's limits: a 96-byte packet with at most 63 bytes of
+    /// instruction.
+    static let maximumPacketBytes = 96
+    static let maximumInstructionBytes = 63
+
+    /// The maneuver packet in at most `maximumBytes` (what the Watch's write
+    /// length leaves for it). With the step's data the instruction is
+    /// written to fit, so the street gives way before the maneuver, the exit
+    /// or a walk notice; a fixed text is cut.
+    static func maneuver(
+        _ snapshot: NavigationSnapshotV1?,
+        maximumBytes: Int = maximumPacketBytes
+    ) -> Data {
         guard let snapshot else {
             return Data(navigationIdlePacket.utf8)
         }
@@ -1147,15 +1159,19 @@ enum WatchRidePacketEncoderV1 {
             max(Int(snapshot.distanceToManeuverMeters.rounded()), 0),
             Int(UInt16.max)
         )
-        var instruction = snapshot.instruction
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = "\(snapshot.maneuver.deviceIconID)|\(distance)|"
+        let budget = max(min(maximumInstructionBytes, min(maximumBytes, maximumPacketBytes) - prefix.utf8.count), 1)
+        var instruction: String
+        if let turn = snapshot.turn {
+            instruction = NavigationInstructionWriterV1.deviceSentence(for: turn, maximumBytes: budget)
+        } else {
+            instruction = snapshot.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         if instruction.isEmpty { instruction = "Continue" }
-        while instruction.utf8.count > 63 {
+        while instruction.utf8.count > budget {
             instruction.removeLast()
         }
-        return Data(
-            "\(snapshot.maneuver.deviceIconID)|\(distance)|\(instruction)".utf8
-        )
+        return Data((prefix + instruction).utf8)
     }
 
     static func gps(
