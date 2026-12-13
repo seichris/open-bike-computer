@@ -12,7 +12,7 @@ from typing import Any
 
 from .geometry import bbox_area_km2
 from .models import Bounds, SourceRegion
-from .sources import SourceResolutionError, contains_bounds
+from .sources import SourceResolutionError, contains_bounds, geometry_covers
 from .source_http import open_geofabrik_url, validate_geofabrik_url
 
 DEFAULT_GEOFABRIK_INDEX_URL = "https://download.geofabrik.de/index-v1.json"
@@ -52,6 +52,8 @@ class GeofabrikSourceProvider:
         self._regions_lock = threading.Lock()
         self._regions_error: SourceResolutionError | None = None
         self._regions_retry_at = 0.0
+        self._regions_expire_at = 0.0
+        self._loaded_until: float | None = None
 
     @classmethod
     def from_environment(cls, data_root: str | Path) -> "GeofabrikSourceProvider | None":
@@ -101,10 +103,10 @@ class GeofabrikSourceProvider:
         containing = [
             region
             for region in self._catalog_regions()
-            if contains_bounds(region.source_region.bounds, bounds) and _geometry_contains_bounds(region.geometry, bounds)
+            if contains_bounds(region.source_region.bounds, bounds) and geometry_covers(region.geometry, bounds)
         ]
         if containing:
-            containing.sort(key=lambda region: bbox_area_km2(region.source_region.bounds))
+            containing.sort(key=lambda region: (bbox_area_km2(region.source_region.bounds), region.source_region.id))
             selected = containing[0]
             fallback_id = self.source_fallbacks.get(selected.source_region.id)
             if fallback_id is not None:
@@ -135,25 +137,27 @@ class GeofabrikSourceProvider:
         return matching.geometry if matching is not None else None
 
     def _catalog_regions(self) -> list[GeofabrikCatalogRegion]:
-        if self._regions is None:
+        with self._regions_lock:
+            if self._regions is not None and time.monotonic() < self._regions_expire_at:
+                return list(self._regions)
             self._raise_cached_error_if_active()
-            with self._regions_lock:
-                if self._regions is None:
-                    self._raise_cached_error_if_active()
-                    try:
-                        self._regions = self._parse_regions(self._load_catalog())
-                        self._regions_error = None
-                        self._regions_retry_at = 0.0
-                    except SourceResolutionError as exc:
-                        self._cache_load_error(exc)
-                        raise
-                    except Exception as exc:
-                        error = SourceResolutionError(
-                            f"failed to load Geofabrik source catalog: {exc}"
-                        )
-                        self._cache_load_error(error)
-                        raise error from exc
-        return list(self._regions)
+            try:
+                self._loaded_until = None
+                self._regions = self._parse_regions(self._load_catalog())
+                self._regions_error = None
+                self._regions_retry_at = 0.0
+                self._regions_expire_at = (
+                    self._loaded_until if self._loaded_until is not None
+                    else time.monotonic() + max(0, self.cache_ttl_seconds)
+                )
+                return list(self._regions)
+            except SourceResolutionError as exc:
+                self._cache_load_error(exc)
+                raise
+            except Exception as exc:
+                error = SourceResolutionError(f"failed to load Geofabrik source catalog: {exc}")
+                self._cache_load_error(error)
+                raise error from exc
 
     def _cache_load_error(self, error: SourceResolutionError) -> None:
         self._regions_error = error
@@ -174,9 +178,14 @@ class GeofabrikSourceProvider:
         descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX)
-            if self._cache_is_fresh():
-                with self.cache_path.open("rb") as cached:
-                    return self._read_catalog(cached)
+            # Bind the in-memory lifetime to the exact snapshot under the
+            # process lock. Never grant a nearly expired file another full TTL.
+            if self.cache_path.exists():
+                age = time.time() - self.cache_path.stat().st_mtime
+                if 0 <= age < self.cache_ttl_seconds:
+                    self._loaded_until = time.monotonic() + self.cache_ttl_seconds - age
+                    with self.cache_path.open("rb") as cached:
+                        return self._read_catalog(cached)
             try:
                 with open_geofabrik_url(
                     self.index_url,
@@ -185,8 +194,12 @@ class GeofabrikSourceProvider:
                     catalog = self._read_catalog(response)
             except Exception:
                 if self.cache_path.exists():
-                    with self.cache_path.open("rb") as cached:
-                        return self._read_catalog(cached)
+                    age = time.time() - self.cache_path.stat().st_mtime
+                    deadline = max(0, self.cache_ttl_seconds) + self.failure_cooldown_seconds
+                    if 0 <= age < deadline:
+                        self._loaded_until = time.monotonic() + deadline - age
+                        with self.cache_path.open("rb") as cached:
+                            return self._read_catalog(cached)
                 raise
 
             tmp_path = self.cache_path.with_suffix(self.cache_path.suffix + ".tmp")
@@ -196,13 +209,6 @@ class GeofabrikSourceProvider:
         finally:
             fcntl.flock(descriptor, fcntl.LOCK_UN)
             os.close(descriptor)
-
-    def _cache_is_fresh(self) -> bool:
-        if not self.cache_path.exists():
-            return False
-        if self.cache_ttl_seconds <= 0:
-            return False
-        return time.time() - self.cache_path.stat().st_mtime < self.cache_ttl_seconds
 
     def _read_catalog(self, response) -> dict[str, Any]:
         payload = response.read(MAX_CATALOG_BYTES + 1)
@@ -284,62 +290,6 @@ def _bounds_for_geojson_geometry(geometry: dict[str, Any]) -> Bounds:
         max(point[0] for point in points),
         max(point[1] for point in points),
     )
-
-
-def _geometry_contains_bounds(geometry: dict[str, Any], bounds: Bounds) -> bool:
-    points = [
-        [bounds.min_lon, bounds.min_lat],
-        [bounds.min_lon, bounds.max_lat],
-        [bounds.max_lon, bounds.min_lat],
-        [bounds.max_lon, bounds.max_lat],
-        [(bounds.min_lon + bounds.max_lon) / 2.0, (bounds.min_lat + bounds.max_lat) / 2.0],
-    ]
-    return all(_geometry_contains_point(geometry, point) for point in points)
-
-
-def _geometry_contains_point(geometry: dict[str, Any], point: list[float]) -> bool:
-    geom_type = geometry.get("type")
-    coordinates = geometry.get("coordinates")
-    if geom_type == "Polygon":
-        return _polygon_contains_point(coordinates, point)
-    if geom_type == "MultiPolygon":
-        return any(_polygon_contains_point(polygon, point) for polygon in coordinates or [])
-    return False
-
-
-def _polygon_contains_point(polygon: Any, point: list[float]) -> bool:
-    if not isinstance(polygon, list) or not polygon:
-        return False
-    outer = polygon[0]
-    holes = polygon[1:]
-    return _ring_contains_point(outer, point) and not any(_ring_contains_point(hole, point) for hole in holes)
-
-
-def _ring_contains_point(ring: Any, point: list[float]) -> bool:
-    if not isinstance(ring, list) or len(ring) < 4:
-        return False
-    x, y = point
-    inside = False
-    previous = ring[-1]
-    for current in ring:
-        x1, y1 = float(previous[0]), float(previous[1])
-        x2, y2 = float(current[0]), float(current[1])
-        if _point_on_segment(x, y, x1, y1, x2, y2):
-            return True
-        crosses = (y1 > y) != (y2 > y)
-        if crosses:
-            x_intersection = (x2 - x1) * (y - y1) / (y2 - y1) + x1
-            if x_intersection >= x:
-                inside = not inside
-        previous = current
-    return inside
-
-
-def _point_on_segment(x: float, y: float, x1: float, y1: float, x2: float, y2: float) -> bool:
-    cross = (x - x1) * (y2 - y1) - (y - y1) * (x2 - x1)
-    if abs(cross) > 1e-9:
-        return False
-    return min(x1, x2) - 1e-9 <= x <= max(x1, x2) + 1e-9 and min(y1, y2) - 1e-9 <= y <= max(y1, y2) + 1e-9
 
 
 def _iter_positions(value: Any):

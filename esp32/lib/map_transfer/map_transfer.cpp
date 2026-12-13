@@ -2181,9 +2181,9 @@ InstallStatus MapTransferInstaller::readStreamMapMetadata(
                 "stream map ready marker is missing or invalid");
 
   // The writer publishes `.ready` only after every file was hashed, fsynced,
-  // renamed, and covered by the completion checkpoint. Activation deliberately
-  // validates bounded metadata receipts only; retry/resume separately checks
-  // every checkpointed destination size before it skips incoming payload.
+  // renamed, and covered by the completion checkpoint. This metadata probe
+  // alone cannot authorize selection. Recheck current bytes before the
+  // pointer switch, including during transaction replay.
   bool manifestFound = false;
   for (const std::string &path :
        candidates(joinPath(root, kInstalledManifestFile))) {
@@ -2595,14 +2595,17 @@ InstallStatus MapTransferInstaller::selectReadyStreamMap(
     return fail("operation_not_accepted", "map operation authorization requires reconciliation");
   auto &readyManifest = workspace->manifest;
   const InstallStatus manifestStatus =
-      readInstalledManifest(ready.root, readyManifest);
+      readInstalledManifest(ready.root, readyManifest, &ready.manifestReceipt);
   if (!manifestStatus.ok)
     return manifestStatus;
   if (readyManifest.mapId!=ready.mapId)
     return fail("stream_manifest_identity","ready metadata map ID does not match signed content");
-  // The block cross-check fills the first third of the final step.
+  // Split the first third of the final step between payload digests and
+  // renderer contracts. A checkpoint describes bytes received in the past.
+  if (!streamPayloadMatches(ready.root, readyManifest, onProgress))
+    return fail("stream_payload_integrity", "installed map payload does not match manifest");
   const auto scanProgress = [&onProgress](const ActivationProgress &scan) {
-    if (onProgress) onProgress({3, 3, scan.completed, scan.total * 3});
+    if (onProgress) onProgress({3, 3, scan.total + scan.completed, scan.total * 6});
   };
   const InstallStatus labelStatus = validateLabelContracts(
       joinPath(storageRoot_, ready.root), readyManifest, false, scanProgress);
@@ -2940,7 +2943,7 @@ InstallStatus MapTransferInstaller::recoverStreamActivationTransaction(
     return fail("operation_not_accepted", "map operation authorization requires reconciliation");
   auto &installedManifest = workspace->manifest;
   const InstallStatus installedStatus =
-      readyStatus.ok ? readInstalledManifest(root, installedManifest)
+      readyStatus.ok ? readInstalledManifest(root, installedManifest, &manifestReceipt)
                      : InstallStatus{};
   workspace->installedTarget = targetMetadata(installedManifest);
   const auto &installedTarget = workspace->installedTarget;
@@ -2949,7 +2952,8 @@ InstallStatus MapTransferInstaller::recoverStreamActivationTransaction(
       ready.manifestReceipt != manifestReceipt ||
       ready.signedManifestReceipt != signedManifestReceipt ||
       (!targetMetadataEmpty(transactionTarget) &&
-       !targetMetadataMatches(transactionTarget, installedTarget))) {
+       !targetMetadataMatches(transactionTarget, installedTarget)) ||
+      !streamPayloadMatches(root, installedManifest)) {
     auto &active = workspace->active;
     InstallStatus activeStatus = readActiveMap(active);
     if (!activeStatus.ok &&
@@ -4624,7 +4628,8 @@ MapTransferInstaller::manifestReceipt(const MapManifest &manifest) const {
 
 InstallStatus
 MapTransferInstaller::readInstalledManifest(const std::string &root,
-                                            MapManifest &manifest) const {
+                                            MapManifest &manifest,
+                                            const std::string *expectedReceipt) const {
   if (!safeActiveRoot(root) || !activeRootExists(root))
     return fail("installed_root", "installed map root is missing");
   std::string text;
@@ -4633,7 +4638,35 @@ MapTransferInstaller::readInstalledManifest(const std::string &root,
           kMaxManifestBytes)) {
     return fail("installed_manifest", "installed map manifest is missing");
   }
+  // Bind the exact parsed text, even when the earlier metadata probe
+  // succeeded via a backup and a damaged primary is still readable.
+  if (expectedReceipt &&
+      sha256Hex(reinterpret_cast<const uint8_t *>(text.data()), text.size()) != *expectedReceipt)
+    return fail("stream_manifest_receipt", "installed manifest changed");
   return validateManifestText(text, manifest);
+}
+
+bool MapTransferInstaller::streamPayloadMatches(
+    const std::string &root, const MapManifest &manifest,
+    const ActivationProgressCallback &onProgress) const {
+  const auto directory = joinPath(storageRoot_, root);
+  uint64_t verified = 0;
+  const uint64_t total = manifest.files.size();
+  for (const auto &file : manifest.files) {
+    if (!startsWith(file.publishPath, kVectMapPrefix)) return false;
+    const auto path = joinPath(directory, file.publishPath.substr(std::strlen(kVectMapPrefix)));
+    std::string digest;
+    uint64_t bytes = 0;
+    // fileSha256Hex streams 1 KiB at a time and services the storage
+    // heartbeat every 64 KiB, including in large font and terrain files.
+    if (!fileSize(path, bytes) || bytes != file.bytes ||
+        !fileSha256Hex(path, digest) || digest != file.sha256)
+      return false;
+    ++verified;
+    if (onProgress && verified * 100 / total != (verified - 1) * 100 / total)
+      onProgress({3, 3, verified, total * 6});
+  }
+  return verified != 0;
 }
 
 InstallStatus MapTransferInstaller::validateLabelContracts(
@@ -4926,16 +4959,9 @@ bool MapTransferInstaller::anchorSelectionVerified(const ActiveMapSelection &sel
         ready.mapId!=mapId || ready.manifestReceipt!=receipt || ready.signedManifestReceipt!=signedReceipt)
       return false;
     auto &manifest = workspace->manifest;
-    if (!readInstalledManifest(root,manifest).ok || manifest.mapId!=mapId ||
+    if (!readInstalledManifest(root,manifest,&receipt).ok || manifest.mapId!=mapId ||
         (!targetMetadataEmpty(target) && !targetMetadataMatches(target,targetMetadata(manifest)))) return false;
-    for (const auto &file : manifest.files) {
-      if (!startsWith(file.publishPath,kVectMapPrefix)) return false;
-      const auto path=joinPath(joinPath(storageRoot_,root),file.publishPath.substr(std::strlen(kVectMapPrefix)));
-      std::string digest; uint64_t bytes=0;
-      if (!fileSize(path,bytes) || bytes!=file.bytes || !fileSha256Hex(path,digest) || digest!=file.sha256)
-        return false;
-    }
-    return true;
+    return streamPayloadMatches(root, manifest);
   };
   return verified(selection.root,selection.mapId,selection.manifestReceipt,
                   selection.signedManifestReceipt,selection.target) &&

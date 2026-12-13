@@ -20,7 +20,8 @@ from map_platform.catalog import (
     publish_ready_job,
     retry_ready_publications,
 )
-from map_platform.jobs import JobStore
+from map_platform.jobs import JobRecordEnumerationError, JobStore
+from map_platform.worker import expire_ready_jobs
 from map_platform.models import (
     Bounds,
     GeometryMode,
@@ -420,7 +421,8 @@ class CatalogTests(unittest.TestCase):
             )
 
             self.assertEqual(result.status, JobStatus.READY)
-            self.assertEqual(result.catalog_publication_state, "failed")
+            self.assertIsNone(result.catalog_publication_state)
+            self.assertIn("preflight failed", result.catalog_publication_error)
             self.assertEqual(result.catalog_publication_attempts, 1)
             catalog.finalize.assert_not_called()
 
@@ -469,8 +471,104 @@ class CatalogTests(unittest.TestCase):
                 artifact_store=VerifyingArtifactStore(valid=False),
             )
             self.assertEqual(result.status, JobStatus.READY)
-            self.assertEqual(result.catalog_publication_state, "failed")
+            self.assertIsNone(result.catalog_publication_state)
+            self.assertIn("preflight failed", result.catalog_publication_error)
             catalog.finalize.assert_not_called()
+
+    def test_definite_preflight_failure_cannot_start_a_publication_after_expiry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = JobStore(Path(tmp) / "jobs")
+            job = ready_job()
+            job.finished_at = "2020-01-01T00:00:00Z"
+            job.pack_path = None
+            store.save(job)
+            storage = RetentionArtifactStore([a.object_key for a in job.artifacts])
+            storage.verify = Mock(return_value=False)
+            client = SuccessfulCatalog()
+            client.finalize = Mock(wraps=client.finalize)
+            publish_ready_job(store, client, job.job_id, artifact_store=storage)
+            expire_ready_jobs(store, older_than_days=1, artifact_store=storage)
+            self.assertEqual(storage.object_keys, set())
+            self.assertEqual(retry_ready_publications(
+                store, client, artifact_store=storage
+            )["attempted"], 0)
+            client.finalize.assert_not_called()
+
+    def test_lost_reply_survives_expiry_and_replays_exact_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = JobStore(Path(tmp) / "jobs")
+            job = ready_job()
+            job.finished_at = "2020-01-01T00:00:00Z"
+            job.pack_path = None
+            store.save(job)
+            storage = RetentionArtifactStore([a.object_key for a in job.artifacts])
+            storage.verify = lambda key, **kwargs: key in storage.object_keys
+            requests = []
+            class TimeoutOnce(SuccessfulCatalog):
+                def finalize(self, snapshot):
+                    requests.append(publication_payload(snapshot, self.channel))
+                    result = super().finalize(snapshot)
+                    if len(requests) == 1:
+                        raise TimeoutError()
+                    return result
+            client = TimeoutOnce()
+            failed = publish_ready_job(store, client, job.job_id, artifact_store=storage)
+            self.assertEqual(failed.catalog_publication_state, "failed")
+            self.assertEqual(failed.catalog_publication_id, requests[0]["publicationId"])
+            expire_ready_jobs(store, older_than_days=1, artifact_store=storage)
+            self.assertEqual(storage.deleted, [])
+            unavailable = VerifyingArtifactStore(valid=False)
+            again = publish_ready_job(store, client, job.job_id, artifact_store=unavailable)
+            self.assertEqual(again.catalog_publication_state, "failed")
+            self.assertEqual(len(requests), 1)
+            self.assertEqual(retry_ready_publications(
+                store, client, artifact_store=storage
+            )["finalized"], 1)
+            self.assertEqual(requests[0], requests[1])
+            self.assertEqual(store.get(job.job_id).status, JobStatus.EXPIRED)
+
+    def test_late_failure_cannot_overwrite_publication_or_label(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = JobStore(Path(tmp) / "jobs")
+            job = ready_job()
+            store.save(job)
+            storage = VerifyingArtifactStore()
+            class LateFailure(SuccessfulCatalog):
+                def finalize(self, snapshot):
+                    store.update_user_label(job.job_id, "New name")
+                    publish_ready_job(store, SuccessfulCatalog(), job.job_id, artifact_store=storage)
+                    raise TimeoutError()
+            result = publish_ready_job(store, LateFailure(), job.job_id, artifact_store=storage)
+            self.assertEqual(result.catalog_publication_state, "finalized")
+            self.assertEqual(result.user_label, "New name")
+
+    def test_retention_respects_pending_put_and_unreadable_jobs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = JobStore(Path(tmp) / "jobs")
+            job = ready_job()
+            job.status = JobStatus.EXPIRED
+            job.catalog_publication_state = "finalized"
+            store.save(job)
+            artifact = job.artifacts[0]
+            catalog = RetentionCatalog([{
+                "artifactId": artifact_id(artifact), "bucketSlot": "production",
+                "objectKey": artifact.object_key, "bytes": artifact.bytes,
+                "sha256": artifact.sha256, "authorizationExpiresAt": "2999-01-01T00:00:00Z",
+            }])
+            storage = RetentionArtifactStore([])
+            writer = replace(job, job_id="writer", status=JobStatus.PACKAGING,
+                             worker_id="w", artifacts=[], catalog_publication_state=None)
+            store.save(writer)
+            with store.artifact_publication_lease(writer.job_id, artifact.object_key, worker_id="w"):
+                storage.object_keys.add(artifact.object_key)
+            self.assertEqual(delete_catalog_retention_artifacts(
+                store, catalog, storage, maximum_artifacts=1
+            )["deferred"], 1)
+            (store.root / "writer.json").write_text("{")
+            with self.assertRaises(JobRecordEnumerationError):
+                delete_catalog_retention_artifacts(store, catalog, storage, maximum_artifacts=1)
+            self.assertEqual(catalog.claimed, [])
+            self.assertIn(artifact.object_key, storage.object_keys)
 
     def test_catalog_retention_deletes_only_expired_finalized_local_artifacts(self):
         with tempfile.TemporaryDirectory() as tmp:

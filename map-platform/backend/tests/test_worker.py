@@ -437,7 +437,7 @@ class WorkerTests(unittest.TestCase):
             self.assertTrue(result.processed)
             self.assertEqual(loaded.status.value, "ready")
             self.assertEqual(loaded.attempts, 1)
-            self.assertEqual(loaded.worker_id, "worker-test")
+            self.assertTrue(loaded.worker_id.startswith("worker-test-"))
             self.assertEqual(loaded.pack_bytes, 8)
             response = loaded.to_dict()
             self.assertEqual(response["packBytes"], 8)
@@ -1454,7 +1454,7 @@ class WorkerTests(unittest.TestCase):
             self.assertFalse(second.processed)
             self.assertEqual(len(results), 1)
             self.assertEqual(store.get(job.job_id).status, JobStatus.READY)
-            self.assertEqual(store.get(job.job_id).worker_id, "worker-live")
+            self.assertTrue(store.get(job.job_id).worker_id.startswith("worker-live-"))
 
     def test_synchronous_run_preserves_cancellation_from_progress_callback(self):
         with tempfile.TemporaryDirectory() as tmp:
