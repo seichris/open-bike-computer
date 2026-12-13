@@ -1096,6 +1096,472 @@ static void bondUpgradeAndRecovery() {
   }
 }
 
+// Faithful 3-store NimBLE double (OUR_SEC, PEER_SEC, CCCD) wired through the
+// shared PeerStoreOps template used by music_bond.cpp.
+struct NimbleStoreDouble {
+  struct SecEntry {
+    music_bond::StoreAddr addr{};
+    music_bond::SecPresence presence{};
+  };
+  struct CccdEntry {
+    music_bond::StoreAddr addr{};
+    uint16_t handle = 0;
+  };
+
+  std::vector<SecEntry> ourSecs;
+  std::vector<SecEntry> peerSecs;
+  std::vector<CccdEntry> cccds;
+
+  bool failReadOurSec = false;
+  bool failReadPeerSec = false;
+  bool failIterateOurSec = false;
+  bool failIteratePeerSec = false;
+  bool failIterateCccd = false;
+  bool failDeleteOurSec = false;
+  bool failDeletePeerSec = false;
+  bool failDeleteCccd = false;
+  bool failClearOurSec = false;
+  bool failClearPeerSec = false;
+  bool failClearCccd = false;
+  int clearAllCalls = 0;
+  int deletePeerCalls = 0;
+
+  static music_bond::StoreAddr addrFor(uint64_t peer) {
+    return music_bond::addrFromPeerKey(peer);
+  }
+
+  void addOurSec(uint64_t peer, music_bond::SecPresence p = {true, false, false}) {
+    ourSecs.push_back({addrFor(peer), p});
+  }
+  void addPeerSec(uint64_t peer, music_bond::SecPresence p = {true, true, false}) {
+    peerSecs.push_back({addrFor(peer), p});
+  }
+  void addCccd(uint64_t peer, uint16_t handle = 1) {
+    cccds.push_back({addrFor(peer), handle});
+  }
+  void addFullBond(uint64_t peer) {
+    addOurSec(peer, {true, false, false});
+    addPeerSec(peer, {true, true, false});
+    addCccd(peer, 1);
+    addCccd(peer, 2);
+  }
+
+  bool hasOurSec(uint64_t peer) const {
+    const auto a = addrFor(peer);
+    for (const auto &e : ourSecs)
+      if (e.addr == a) return true;
+    return false;
+  }
+  bool hasPeerSec(uint64_t peer) const {
+    const auto a = addrFor(peer);
+    for (const auto &e : peerSecs)
+      if (e.addr == a) return true;
+    return false;
+  }
+  bool hasCccd(uint64_t peer) const {
+    const auto a = addrFor(peer);
+    for (const auto &e : cccds)
+      if (e.addr == a) return true;
+    return false;
+  }
+
+  music_bond::KeyReadResult readSec(music_bond::StoreObject obj,
+                                    const music_bond::StoreAddr &addr,
+                                    music_bond::SecPresence &out) {
+    out = {};
+    if (obj == music_bond::StoreObject::OurSec) {
+      if (failReadOurSec) return music_bond::KeyReadResult::Error;
+      for (const auto &e : ourSecs) {
+        if (e.addr == addr) {
+          out = e.presence;
+          return music_bond::KeyReadResult::Found;
+        }
+      }
+      return music_bond::KeyReadResult::NotFound;
+    }
+    if (obj == music_bond::StoreObject::PeerSec) {
+      if (failReadPeerSec) return music_bond::KeyReadResult::Error;
+      for (const auto &e : peerSecs) {
+        if (e.addr == addr) {
+          out = e.presence;
+          return music_bond::KeyReadResult::Found;
+        }
+      }
+      return music_bond::KeyReadResult::NotFound;
+    }
+    return music_bond::KeyReadResult::Error;
+  }
+
+  template <typename Fn>
+  bool iteratePeers(music_bond::StoreObject obj, Fn &&onPeer) {
+    if (obj == music_bond::StoreObject::OurSec) {
+      if (failIterateOurSec) return false;
+      for (size_t i = 0; i < ourSecs.size(); ++i)
+        if (!onPeer(ourSecs[i].addr)) return true;
+      return true;
+    }
+    if (obj == music_bond::StoreObject::PeerSec) {
+      if (failIteratePeerSec) return false;
+      for (size_t i = 0; i < peerSecs.size(); ++i)
+        if (!onPeer(peerSecs[i].addr)) return true;
+      return true;
+    }
+    if (failIterateCccd) return false;
+    for (size_t i = 0; i < cccds.size(); ++i)
+      if (!onPeer(cccds[i].addr)) return true;
+    return true;
+  }
+
+  bool deletePeer(const music_bond::StoreAddr &addr) {
+    ++deletePeerCalls;
+    const auto matches = [&](const music_bond::StoreAddr &entry) {
+      return addr.isAny() || entry == addr;
+    };
+    if (failDeleteOurSec) return false;
+    ourSecs.erase(std::remove_if(ourSecs.begin(), ourSecs.end(),
+                                 [&](const SecEntry &e) { return matches(e.addr); }),
+                  ourSecs.end());
+    if (failDeletePeerSec) return false;
+    peerSecs.erase(std::remove_if(peerSecs.begin(), peerSecs.end(),
+                                  [&](const SecEntry &e) { return matches(e.addr); }),
+                   peerSecs.end());
+    if (failDeleteCccd) return false;
+    cccds.erase(std::remove_if(cccds.begin(), cccds.end(),
+                               [&](const CccdEntry &e) { return matches(e.addr); }),
+                cccds.end());
+    return true;
+  }
+
+  bool clearAll() {
+    ++clearAllCalls;
+    if (failClearOurSec) return false;
+    ourSecs.clear();
+    if (failClearPeerSec) return false;
+    peerSecs.clear();
+    if (failClearCccd) return false;
+    cccds.clear();
+    return true;
+  }
+};
+
+struct SharedPeerStore {
+  NimbleStoreDouble backend;
+  music_bond::PeerStoreOps<NimbleStoreDouble, 3, 8> ops{backend};
+  bool hasV2 = false;
+  std::vector<uint8_t> v2Bytes;
+  bool failLoad = false;
+  bool failSave = false;
+
+  music_bond::Record decodedV2() const {
+    assert(hasV2);
+    music_bond::Record record{};
+    assert(music_bond::decodeV2(v2Bytes.data(), v2Bytes.size(), record));
+    return record;
+  }
+
+  music_bond::LoadStatus load(music_bond::Record &out) {
+    out = {};
+    if (failLoad) return music_bond::LoadStatus::Error;
+    if (!hasV2) return music_bond::LoadStatus::NotFound;
+    return music_bond::decodeV2(v2Bytes.data(), v2Bytes.size(), out)
+               ? music_bond::LoadStatus::Found
+               : music_bond::LoadStatus::Error;
+  }
+
+  bool save(const music_bond::Record &record) {
+    if (failSave) return false;
+    std::array<uint8_t, music_bond::kRecordV2Size> encoded{};
+    if (!music_bond::encodeV2(record, encoded)) return false;
+    v2Bytes.assign(encoded.begin(), encoded.end());
+    hasV2 = true;
+    return true;
+  }
+
+  bool readKeys(uint64_t peer, bool &present) {
+    return ops.readKeys(peer, present);
+  }
+  bool hasKeys(uint64_t peer) { return ops.hasKeys(peer); }
+  bool listBondedPeers(music_bond::PeerSet &out) {
+    return ops.listBondedPeers(out);
+  }
+  bool keepOnly(const music_bond::PeerSet &keep) { return ops.keepOnly(keep); }
+};
+
+static void bondRegressions() {
+  using namespace music_bond;
+  const Owner owner{0x11, 0x22, 0x33, 0x44};
+  constexpr uint64_t kPeer1 = 0x100000000101ULL;
+  constexpr uint64_t kPeer2 = 0x100000000102ULL;
+  constexpr uint64_t kPeer3 = 0x100000000103ULL;
+  constexpr uint64_t kPeer4 = 0x100000000104ULL;
+
+  // MU-R1 policy gate: invalid ownership disables admission without touching
+  // stored NimBLE keys or NVS records and rejects encrypted reconnects.
+  {
+    SharedPeerStore store;
+    store.backend.addFullBond(kPeer1);
+    assert(store.save(Record::active(owner, kPeer1)));
+
+    Admission admission;
+    assert(!admission.configure(store, false, owner, false));
+    assert(!admission.enabled() && admission.state() == State::None);
+    assert(store.decodedV2().state == State::Active);
+    assert(store.backend.hasOurSec(kPeer1) && store.backend.hasPeerSec(kPeer1) &&
+           store.backend.hasCccd(kPeer1));
+
+    Registry registry;
+    const auto linkKey = registry.admit(1, 0, kPeer1, true);
+    auto link = registry.find(linkKey);
+    admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
+    assert(admission.observe(store, link, true, kPeer1, 10) == Proof::Reject);
+    admission.exitEncEvent();
+  }
+
+  // MU-R2a: Interrupted deletion after OUR_SEC leaks PEER_SEC and CCCD.
+  // Reboot in Erasing must clear all three stores via clearAll() before None,
+  // and must stay Erasing if clearAll() fails on PEER_SEC or CCCD.
+  {
+    SharedPeerStore store;
+    store.backend.addFullBond(kPeer1);
+    assert(store.save(Record::active(owner, kPeer1)));
+
+    Admission admission;
+    assert(admission.configure(store, true, owner, false));
+    assert(admission.state() == State::Active);
+    assert(admission.change(store, Action::Retire, false) == Result::Ok);
+
+    // Simulate power loss/error after OUR_SEC is erased while PEER_SEC & CCCD remain.
+    store.backend.failClearPeerSec = true;
+    assert(admission.change(store, Action::Erase, false) == Result::StorageError);
+    assert(store.backend.clearAllCalls == 1);
+    assert(store.backend.ourSecs.empty());
+    assert(!store.backend.peerSecs.empty() && !store.backend.cccds.empty());
+    assert(store.decodedV2().state == State::Erasing);
+
+    // Reboot while CCCD clear still fails: stays Erasing, does not commit None.
+    store.backend.failClearPeerSec = false;
+    store.backend.failClearCccd = true;
+    Admission rebootFail;
+    assert(!rebootFail.configure(store, true, owner, false));
+    assert(store.backend.ourSecs.empty() && store.backend.peerSecs.empty());
+    assert(!store.backend.cccds.empty());
+    assert(store.decodedV2().state == State::Erasing);
+
+    // Next reboot clears remaining CCCD and commits None.
+    store.backend.failClearCccd = false;
+    Admission rebootOk;
+    assert(rebootOk.configure(store, true, owner, false));
+    assert(rebootOk.state() == State::None);
+    assert(store.decodedV2().state == State::None);
+    assert(store.backend.ourSecs.empty() && store.backend.peerSecs.empty() &&
+           store.backend.cccds.empty());
+  }
+
+  // MU-R2b: Non-empty keepOnly() enumerates OUR_SEC, PEER_SEC, and CCCD so
+  // leaked PEER_SEC-only and CCCD-only peers (up to capacity) are cleaned while
+  // preserving the kept peer, and fails closed on store errors or BLE_ADDR_ANY.
+  {
+    SharedPeerStore store;
+    store.backend.addFullBond(kPeer1);
+    // Simulate interrupted deletePeer on kPeer2 & kPeer3 (OUR_SEC gone, PEER_SEC + CCCD left)
+    // and CCCD-only leftovers for additional distinct peers.
+    store.backend.addPeerSec(kPeer2);
+    store.backend.addPeerSec(kPeer3);
+    store.backend.addCccd(kPeer2, 1);
+    store.backend.addCccd(kPeer4, 1);
+    store.backend.addCccd(0x100000000105ULL, 1);
+    store.backend.addCccd(0x100000000106ULL, 1);
+    store.backend.addCccd(0x100000000107ULL, 1);
+    store.backend.addCccd(0x100000000108ULL, 1);
+
+    // Read error during PEER_SEC or CCCD enumeration fails closed without deleting.
+    store.backend.failIteratePeerSec = true;
+    assert(!store.keepOnly(PeerSet::single(kPeer1)));
+    store.backend.failIteratePeerSec = false;
+    store.backend.failIterateCccd = true;
+    assert(!store.keepOnly(PeerSet::single(kPeer1)));
+    store.backend.failIterateCccd = false;
+    assert(store.backend.deletePeerCalls == 0);
+
+    // Mid-delete fault on PEER_SEC returns false; subsequent retry finishes cleanup.
+    store.backend.failDeletePeerSec = true;
+    assert(!store.keepOnly(PeerSet::single(kPeer1)));
+    store.backend.failDeletePeerSec = false;
+    assert(store.keepOnly(PeerSet::single(kPeer1)));
+    assert(store.backend.ourSecs.size() == 1 && store.backend.hasOurSec(kPeer1));
+    assert(store.backend.peerSecs.size() == 1 && store.backend.hasPeerSec(kPeer1));
+    assert(store.backend.cccds.size() == 2 && store.backend.hasCccd(kPeer1));
+
+    // A corrupt BLE_ADDR_ANY entry in non-empty keepOnly fails closed rather
+    // than deleting the kept peer.
+    store.backend.cccds.push_back({StoreAddr{}, 9});
+    assert(!store.keepOnly(PeerSet::single(kPeer1)));
+    assert(store.backend.hasOurSec(kPeer1) && store.backend.hasPeerSec(kPeer1));
+  }
+
+  // MU-R2c: Partial keys are never promoted to Legacy on first-boot upgrade,
+  // and read errors fail closed without discarding keys.
+  {
+    // PEER_SEC-only (leaked after interrupted OUR_SEC delete) + CCCD on NotFound:
+    // not promoted to Legacy; cleared to None.
+    SharedPeerStore store;
+    store.backend.addPeerSec(kPeer1);
+    store.backend.addCccd(kPeer1, 1);
+    bool present = true;
+    assert(store.readKeys(kPeer1, present) && !present);
+    Admission admission;
+    assert(admission.configure(store, true, owner, false));
+    assert(admission.state() == State::None);
+    assert(store.decodedV2().state == State::None);
+    assert(store.backend.ourSecs.empty() && store.backend.peerSecs.empty() &&
+           store.backend.cccds.empty());
+
+    // OUR_SEC-only (interrupted pairing before PEER_SEC write) on NotFound:
+    // not promoted to Legacy; cleared to None.
+    SharedPeerStore ourOnly;
+    ourOnly.backend.addOurSec(kPeer1);
+    assert(ourOnly.readKeys(kPeer1, present) && !present);
+    Admission ourOnlyAdmission;
+    assert(ourOnlyAdmission.configure(ourOnly, true, owner, false));
+    assert(ourOnlyAdmission.state() == State::None);
+    assert(ourOnly.backend.ourSecs.empty());
+
+    // Mixed complete bond + partial PEER_SEC + partial OUR_SEC + CCCD-only:
+    // only the complete bond is promoted to Legacy, and all partial leftovers
+    // are purged from all three stores.
+    SharedPeerStore mixed;
+    // Non-SC peripheral bond (OUR_SEC LTK + PEER_SEC IRK) is valid and complete.
+    mixed.backend.addOurSec(kPeer1, {true, false, false});
+    mixed.backend.addPeerSec(kPeer1, {false, true, false});
+    mixed.backend.addCccd(kPeer1, 1);
+    mixed.backend.addPeerSec(kPeer2, {true, true, false});
+    mixed.backend.addOurSec(kPeer3, {true, false, false});
+    mixed.backend.addCccd(kPeer4, 1);
+
+    // Transient PEER_SEC read error fails closed without discarding any keys.
+    mixed.backend.failReadPeerSec = true;
+    Admission errAdmission;
+    assert(!errAdmission.configure(mixed, true, owner, false));
+    assert(!errAdmission.enabled() && mixed.backend.hasOurSec(kPeer1) &&
+           mixed.backend.hasPeerSec(kPeer1) && !mixed.hasV2);
+    mixed.backend.failReadPeerSec = false;
+
+    Admission okAdmission;
+    assert(okAdmission.configure(mixed, true, owner, false));
+    assert(okAdmission.state() == State::Legacy);
+    assert(okAdmission.legacyPeers() == PeerSet::single(kPeer1));
+    assert(mixed.backend.ourSecs.size() == 1 && mixed.backend.hasOurSec(kPeer1));
+    assert(mixed.backend.peerSecs.size() == 1 && mixed.backend.hasPeerSec(kPeer1));
+    assert(mixed.backend.cccds.size() == 1 && mixed.backend.hasCccd(kPeer1));
+  }
+
+  // MU-R3: observe() cancels an open pairing window on LegacyRestored and
+  // Restored so sm_bonding/UI Pairing close immediately and Retire/Erase/Pair
+  // are not blocked for 30 s.
+  {
+    SharedPeerStore store;
+    store.backend.addFullBond(kPeer1);
+    Admission admission;
+    assert(admission.configure(store, true, owner, false));
+    assert(admission.state() == State::Legacy);
+
+    Registry registry;
+    const auto ownerKey = registry.admit(1, 0, kPeer1, true);
+    registry.setSession(ownerKey, Role::Owner, 10, 1);
+    auto ownerLink = registry.find(ownerKey);
+    assert(!ownerLink.encrypted && admission.canPair(ownerLink));
+
+    // Unencrypted owner opens pairing window, then iOS restores legacy LTK.
+    assert(admission.begin(ownerLink, false, 100));
+    assert(admission.pairing());
+    assert(admission.allowRepeatPairing(ownerLink, 101));
+    assert(admission.change(store, Action::Retire, false) == Result::Denied);
+
+    admission.enterEncEvent({ownerLink.handle, 0, true, true, true, true, true});
+    assert(admission.observe(store, ownerLink, true, kPeer1, 105) ==
+           Proof::LegacyRestored);
+    admission.exitEncEvent();
+
+    assert(!admission.pairing());
+    assert(!admission.allowRepeatPairing(ownerLink, 105));
+    ownerLink.encrypted = true;
+    ownerLink.legacyBond = true;
+    ownerLink.peerKey = kPeer1;
+    assert(admission.canPair(ownerLink));
+    assert(admission.change(store, Action::Retire, true) == Result::Ok);
+    assert(admission.state() == State::LegacyRetiring);
+    assert(admission.change(store, Action::Cancel, true) == Result::Ok);
+    assert(admission.state() == State::Legacy);
+    assert(admission.promoteLegacy(store, ownerLink, owner, false));
+    assert(admission.state() == State::Active);
+
+    // Same for Active bond: unencrypted owner opens pairing window, iOS restores LTK.
+    auto unencActive = ownerLink;
+    unencActive.encrypted = false;
+    unencActive.legacyBond = false;
+    unencActive.media = false;
+    assert(admission.begin(unencActive, false, 200));
+    assert(admission.pairing());
+    admission.enterEncEvent({unencActive.handle, 0, true, true, true, true, true});
+    assert(admission.observe(store, unencActive, true, kPeer1, 205) ==
+           Proof::Restored);
+    admission.exitEncEvent();
+    assert(!admission.pairing());
+    assert(!admission.allowRepeatPairing(unencActive, 205));
+    assert(admission.change(store, Action::Retire, true) == Result::Ok);
+  }
+
+  // MU-R4: promoteLegacy() runs keepOnly() before save(Active), so a keepOnly()
+  // failure leaves Legacy durable in RAM/flash with legacy proof intact and
+  // allows immediate retry on the same live link without wedging or reconnect.
+  {
+    SharedPeerStore store;
+    store.backend.addFullBond(kPeer1);
+    Admission admission;
+    assert(admission.configure(store, true, owner, false));
+    assert(admission.state() == State::Legacy);
+
+    // Inject a leaked PEER_SEC entry for another peer and fail its deletion.
+    store.backend.addPeerSec(kPeer2);
+    Registry registry;
+    const auto ownerKey = registry.admit(1, 0, kPeer1, true);
+    registry.setSession(ownerKey, Role::Owner, 20, 1);
+    auto ownerLink = registry.find(ownerKey);
+    admission.enterEncEvent({ownerLink.handle, 0, true, true, true, true, true});
+    assert(admission.observe(store, ownerLink, true, kPeer1, 10) ==
+           Proof::LegacyRestored);
+    admission.exitEncEvent();
+    ownerLink.encrypted = true;
+    ownerLink.legacyBond = true;
+    ownerLink.peerKey = kPeer1;
+    assert(admission.canPair(ownerLink));
+
+    store.backend.failDeletePeerSec = true;
+    assert(!admission.promoteLegacy(store, ownerLink, owner, false));
+    assert(admission.state() == State::Legacy);
+    assert(store.decodedV2().state == State::Legacy);
+    assert(admission.canPair(ownerLink));
+    assert(store.hasKeys(kPeer1));
+    store.backend.failDeletePeerSec = false;
+
+    // Save failure after keepOnly() succeeds also stays cleanly in Legacy.
+    store.failSave = true;
+    assert(!admission.promoteLegacy(store, ownerLink, owner, false));
+    assert(admission.state() == State::Legacy);
+    assert(store.decodedV2().state == State::Legacy);
+    assert(admission.canPair(ownerLink));
+    assert(store.hasKeys(kPeer1) && !store.backend.hasPeerSec(kPeer2));
+    store.failSave = false;
+
+    // Retry on the same live link succeeds without reconnect.
+    assert(admission.promoteLegacy(store, ownerLink, owner, false));
+    assert(admission.state() == State::Active && admission.peer() == kPeer1);
+    assert(store.decodedV2().state == State::Active &&
+           store.decodedV2().peer == kPeer1);
+    assert(store.hasKeys(kPeer1) && !store.backend.hasPeerSec(kPeer2));
+  }
+}
+
 int main() {
   radioAndTransport();
   classification();
@@ -1103,5 +1569,6 @@ int main() {
   bondLifecycle();
   bondAdmission();
   bondUpgradeAndRecovery();
+  bondRegressions();
   std::cout << "Two-link transport and bond lifecycle checks passed\n";
 }

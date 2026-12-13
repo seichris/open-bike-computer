@@ -78,6 +78,143 @@ struct PeerSet {
   bool operator!=(const PeerSet &other) const { return !(*this == other); }
 };
 
+struct StoreAddr {
+  uint8_t type = 0;
+  std::array<uint8_t, 6> val{};
+
+  bool operator==(const StoreAddr &other) const {
+    return type == other.type && val == other.val;
+  }
+  bool operator!=(const StoreAddr &other) const { return !(*this == other); }
+  bool isAny() const {
+    return type == 0 && val == std::array<uint8_t, 6>{};
+  }
+};
+
+constexpr uint64_t peerKeyFromAddr(const StoreAddr &addr) {
+  uint64_t value = uint64_t(addr.type & 1U) << 48;
+  for (size_t i = 0; i < 6; ++i) value |= uint64_t(addr.val[i]) << (8 * i);
+  return value;
+}
+
+constexpr StoreAddr addrFromPeerKey(uint64_t peer) {
+  StoreAddr addr{};
+  addr.type = static_cast<uint8_t>(peer >> 48);
+  for (size_t i = 0; i < 6; ++i)
+    addr.val[i] = static_cast<uint8_t>(peer >> (8 * i));
+  return addr;
+}
+
+enum class StoreObject : uint8_t { OurSec, PeerSec, Cccd };
+
+struct SecPresence {
+  bool ltk = false;
+  bool irk = false;
+  bool csrk = false;
+  bool any() const { return ltk || irk || csrk; }
+};
+
+enum class KeyReadResult : uint8_t { Found, NotFound, Error };
+
+// Non-allocating peer-store operations shared between the NimBLE store and
+// host tests. Deletion enumerates OUR_SEC, PEER_SEC, and CCCD into a fixed
+// buffer before deleting so interrupted deletes cannot leak PEER_SEC/CCCD
+// entries, and partial keys are never promoted to Legacy.
+template <typename Backend, size_t MaxBonds, size_t MaxCccds>
+class PeerStoreOps {
+public:
+  static_assert(MaxBonds <= kMaxLegacyPeers,
+                "kMaxLegacyPeers must cover BLE_STORE_MAX_BONDS");
+  static constexpr size_t kMaxEnumeratedPeers = MaxBonds * 2 + MaxCccds;
+
+  explicit PeerStoreOps(Backend &backend) : backend_(backend) {}
+
+  bool readKeys(uint64_t peer, bool &present) {
+    present = false;
+    if (!validPeer(peer)) return false;
+    const StoreAddr addr = addrFromPeerKey(peer);
+    SecPresence our{};
+    const auto local = backend_.readSec(StoreObject::OurSec, addr, our);
+    if (local == KeyReadResult::Error) return false;
+    SecPresence remote{};
+    const auto peerRes = backend_.readSec(StoreObject::PeerSec, addr, remote);
+    if (peerRes == KeyReadResult::Error) return false;
+    present = local == KeyReadResult::Found && our.ltk &&
+              peerRes == KeyReadResult::Found && remote.any();
+    return true;
+  }
+
+  bool hasKeys(uint64_t peer) {
+    bool present = false;
+    return readKeys(peer, present) && present;
+  }
+
+  bool listBondedPeers(PeerSet &out) {
+    out = {};
+    std::array<StoreAddr, MaxBonds> entries{};
+    size_t count = 0;
+    bool overflow = false;
+    const bool ok = backend_.iteratePeers(
+        StoreObject::OurSec, [&](const StoreAddr &addr) {
+          for (size_t i = 0; i < count; ++i)
+            if (entries[i] == addr) return true;
+          if (count >= entries.size()) {
+            overflow = true;
+            return false;
+          }
+          entries[count++] = addr;
+          return true;
+        });
+    if (!ok || overflow) return false;
+    for (size_t i = 0; i < count; ++i) {
+      if (entries[i].type > 1) continue;
+      const uint64_t key = peerKeyFromAddr(entries[i]);
+      if (!validPeer(key)) continue;
+      bool present = false;
+      if (!readKeys(key, present)) return false;
+      if (present && !out.add(key)) return false;
+    }
+    return true;
+  }
+
+  bool keepOnly(const PeerSet &keep) {
+    if (keep.empty()) return backend_.clearAll();
+    std::array<StoreAddr, kMaxEnumeratedPeers> toDelete{};
+    size_t deleteCount = 0;
+    bool invalid = false;
+    const StoreObject stores[] = {
+        StoreObject::OurSec,
+        StoreObject::PeerSec,
+        StoreObject::Cccd,
+    };
+    for (StoreObject obj : stores) {
+      const bool ok = backend_.iteratePeers(obj, [&](const StoreAddr &addr) {
+        if (addr.isAny()) {
+          invalid = true;
+          return false;
+        }
+        if (addr.type <= 1 && keep.contains(peerKeyFromAddr(addr))) return true;
+        for (size_t i = 0; i < deleteCount; ++i)
+          if (toDelete[i] == addr) return true;
+        if (deleteCount >= toDelete.size()) {
+          invalid = true;
+          return false;
+        }
+        toDelete[deleteCount++] = addr;
+        return true;
+      });
+      if (!ok || invalid) return false;
+    }
+    for (size_t i = 0; i < deleteCount; ++i) {
+      if (!backend_.deletePeer(toDelete[i])) return false;
+    }
+    return true;
+  }
+
+private:
+  Backend &backend_;
+};
+
 struct EncEvent {
   uint16_t handle = ble_link_snapshot::kNoHandle;
   int status = -1;
@@ -340,9 +477,13 @@ public:
         !store.hasKeys(link.peerKey))
       return false;
     const Record next = Record::active(owner, link.peerKey);
+    // Single-peer Legacy already retains only link.peerKey; clean stray entries
+    // before persisting Active so a keepOnly() failure never desyncs RAM/flash
+    // from the live owner link.
+    if (!store.keepOnly(PeerSet::single(link.peerKey))) return false;
     if (!store.save(next)) return false;
     record_ = next;
-    return store.keepOnly(PeerSet::single(link.peerKey));
+    return true;
   }
 
   template <typename Store>
@@ -435,6 +576,16 @@ public:
     resetTransient();
     enabled_ = lifecycle_.restore(store, owner) && !maintenance;
     return enabled_;
+  }
+
+  template <typename Store>
+  bool configure(Store &store, bool ownershipValid, const Owner &owner,
+                 bool maintenance) {
+    if (!ownershipValid) {
+      disable();
+      return false;
+    }
+    return configure(store, owner, maintenance);
   }
 
   bool enabled() const { return enabled_; }
@@ -540,11 +691,13 @@ public:
     if (lifecycle_.proven(identity, encrypted, encRestored_) &&
         store.hasKeys(identity)) {
       clearLegacyProof(link);
+      if (lifecycle_.pairing().owner.link == link) cancel();
       return Proof::Restored;
     }
     if (lifecycle_.legacyProven(identity, encrypted, encRestored_) &&
         store.hasKeys(identity)) {
       recordLegacyProof(link, identity);
+      if (lifecycle_.pairing().owner.link == link) cancel();
       return Proof::LegacyRestored;
     }
     clearLegacyProof(link);

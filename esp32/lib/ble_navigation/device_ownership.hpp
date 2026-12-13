@@ -161,6 +161,21 @@ public:
 #endif
 
   bool isClaimed() const { return claimed_; }
+  bool hasValidOwnerRecord() const {
+    return initialized_ && deviceIdIntegrityValid_ && claimed_ &&
+           ownerRecordValid_;
+  }
+  // Returns false whenever ownership storage is uninitialized, corrupt, or
+  // locked so callers fail closed instead of treating raw NVS keys as
+  // authority or wiping bonds during storage faults.
+  bool validOwnerState(OwnerId &ownerId) const {
+    ownerId.fill(0);
+    if (!initialized_ || !deviceIdIntegrityValid_) return false;
+    if (!claimed_) return !ownerRecordValid_;
+    if (!ownerRecordValid_) return false;
+    ownerId = ownerId_;
+    return true;
+  }
   bool allowsLegacyAuthentication() const {
     return legacyAuthenticationAllowed_;
   }
@@ -239,6 +254,7 @@ private:
   OwnerId ownerId_{};
   OwnerKey ownerKey_{};
   std::string deviceName_;
+  bool initialized_ = false;
   bool claimed_ = false;
   bool ownerRecordValid_ = false;
   bool legacyAuthenticationAllowed_ = false;

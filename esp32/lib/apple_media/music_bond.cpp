@@ -31,10 +31,63 @@ constexpr const char *kOwnerNamespace = "bleOwner";
 constexpr const char *kRecordKeyV1 = "amsBondV1";
 constexpr const char *kRecordKeyV2 = "amsBondV2";
 
+StoreAddr toStoreAddr(const ble_addr_t &address) {
+  StoreAddr out{};
+  out.type = address.type;
+  std::memcpy(out.val.data(), address.val, out.val.size());
+  return out;
+}
+
+ble_addr_t toBleAddr(const StoreAddr &address) {
+  ble_addr_t out{};
+  out.type = address.type;
+  std::memcpy(out.val, address.val.data(), address.val.size());
+  return out;
+}
+
 uint64_t addressKey(const ble_addr_t &address) {
-  uint64_t value = uint64_t(address.type & 1U) << 48;
-  for (size_t i = 0; i < 6; ++i) value |= uint64_t(address.val[i]) << (8 * i);
-  return value;
+  return peerKeyFromAddr(toStoreAddr(address));
+}
+
+int nimbleObjectType(StoreObject obj) {
+  switch (obj) {
+  case StoreObject::OurSec:
+    return BLE_STORE_OBJ_TYPE_OUR_SEC;
+  case StoreObject::PeerSec:
+    return BLE_STORE_OBJ_TYPE_PEER_SEC;
+  case StoreObject::Cccd:
+    return BLE_STORE_OBJ_TYPE_CCCD;
+  }
+  return BLE_STORE_OBJ_TYPE_OUR_SEC;
+}
+
+struct IterateTrampoline {
+  bool (*onPeer)(const StoreAddr &, void *);
+  void *arg;
+  bool stopped;
+};
+
+int storeIterateCallback(int objType, union ble_store_value *val, void *cookie) {
+  auto *ctx = static_cast<IterateTrampoline *>(cookie);
+  if (!val || !ctx || !ctx->onPeer) {
+    if (ctx) ctx->stopped = true;
+    return 1;
+  }
+  ble_addr_t raw{};
+  if (objType == BLE_STORE_OBJ_TYPE_CCCD) {
+    raw = val->cccd.peer_addr;
+  } else if (objType == BLE_STORE_OBJ_TYPE_OUR_SEC ||
+             objType == BLE_STORE_OBJ_TYPE_PEER_SEC) {
+    raw = val->sec.peer_addr;
+  } else {
+    ctx->stopped = true;
+    return 1;
+  }
+  if (!ctx->onPeer(toStoreAddr(raw), ctx->arg)) {
+    ctx->stopped = true;
+    return 1;
+  }
+  return 0;
 }
 
 // A failed read is never proof that a record is absent. Only an explicit
@@ -51,14 +104,56 @@ LoadStatus readBlob(const char *key, std::array<uint8_t, N> &out) {
   return rc == ESP_OK && size == N ? LoadStatus::Found : LoadStatus::Error;
 }
 
-bool readOwner(Owner &out) {
-  out = {};
-  const auto status = readBlob("ownerId", out);
-  if (status != LoadStatus::Found) out = {};
-  return status != LoadStatus::Error;
-}
+struct NimbleBackend {
+  KeyReadResult readSec(StoreObject obj, const StoreAddr &addr,
+                        SecPresence &out) {
+    out = {};
+    ble_store_key_sec key{};
+    key.peer_addr = toBleAddr(addr);
+    ble_store_value_sec entry{};
+    int rc = BLE_HS_ENOTSUP;
+    if (obj == StoreObject::OurSec) {
+      rc = ble_store_read_our_sec(&key, &entry);
+    } else if (obj == StoreObject::PeerSec) {
+      rc = ble_store_read_peer_sec(&key, &entry);
+    }
+    if (rc == BLE_HS_ENOENT) return KeyReadResult::NotFound;
+    if (rc != 0) return KeyReadResult::Error;
+    out.ltk = entry.ltk_present != 0;
+    out.irk = entry.irk_present != 0;
+    out.csrk = entry.csrk_present != 0;
+    return KeyReadResult::Found;
+  }
+
+  template <typename Fn>
+  bool iteratePeers(StoreObject obj, Fn &&onPeer) {
+    using FnPtr = decltype(&onPeer);
+    IterateTrampoline ctx{
+        [](const StoreAddr &addr, void *arg) -> bool {
+          return (*static_cast<FnPtr>(arg))(addr);
+        },
+        &onPeer,
+        false,
+    };
+    const int rc =
+        ble_store_iterate(nimbleObjectType(obj), storeIterateCallback, &ctx);
+    return rc == 0 && !ctx.stopped;
+  }
+
+  bool deletePeer(const StoreAddr &addr) {
+    const ble_addr_t raw = toBleAddr(addr);
+    return ble_store_util_delete_peer(&raw) == 0;
+  }
+
+  bool clearAll() { return ble_store_clear() == 0; }
+};
 
 struct Store {
+  NimbleBackend backend{};
+  PeerStoreOps<NimbleBackend, MYNEWT_VAL(BLE_STORE_MAX_BONDS),
+               MYNEWT_VAL(BLE_STORE_MAX_CCCDS)>
+      ops{backend};
+
   // Store the state, owner ID, active peer and any preserved pre-record legacy
   // peers in one versioned NVS record. No session material or Bluetooth keys
   // are duplicated outside NimBLE.
@@ -90,65 +185,18 @@ struct Store {
   }
 
   bool readKeys(uint64_t peer, bool &present) {
-    present = false;
-    if (!validPeer(peer)) return false;
-    ble_store_key_sec key{};
-    key.peer_addr.type = static_cast<uint8_t>(peer >> 48);
-    for (size_t i = 0; i < 6; ++i)
-      key.peer_addr.val[i] = static_cast<uint8_t>(peer >> (8 * i));
-    ble_store_value_sec entry{};
-    const int local = ble_store_read_our_sec(&key, &entry);
-    if (local != 0 && local != BLE_HS_ENOENT) return false;
-    present = local == 0 && entry.ltk_present;
-    if (present) return true;
-    const int remote = ble_store_read_peer_sec(&key, &entry);
-    if (remote != 0 && remote != BLE_HS_ENOENT) return false;
-    present = remote == 0 && entry.ltk_present;
-    return true;
+    return ops.readKeys(peer, present);
   }
-
-  bool hasKeys(uint64_t peer) {
-    bool present = false;
-    return readKeys(peer, present) && present;
-  }
-
-  bool listBondedPeers(PeerSet &out) {
-    out = {};
-    static_assert(MYNEWT_VAL(BLE_STORE_MAX_BONDS) <= kMaxLegacyPeers,
-                  "kMaxLegacyPeers must cover BLE_STORE_MAX_BONDS");
-    ble_addr_t entries[MYNEWT_VAL(BLE_STORE_MAX_BONDS)]{};
-    int count = 0;
-    if (ble_store_util_bonded_peers(entries, &count, MYNEWT_VAL(BLE_STORE_MAX_BONDS)))
-      return false;
-    if (count < 0 || count > MYNEWT_VAL(BLE_STORE_MAX_BONDS)) return false;
-    for (int i = 0; i < count; ++i) {
-      const uint64_t key = addressKey(entries[i]);
-      bool present = false;
-      if (!readKeys(key, present)) return false;
-      if (present && !out.add(key)) return false;
-    }
-    return true;
-  }
-
-  bool keepOnly(const PeerSet &keep) {
-    ble_addr_t entries[MYNEWT_VAL(BLE_STORE_MAX_BONDS)]{};
-    int count = 0;
-    if (ble_store_util_bonded_peers(entries, &count, MYNEWT_VAL(BLE_STORE_MAX_BONDS)))
-      return false;
-    if (count < 0 || count > MYNEWT_VAL(BLE_STORE_MAX_BONDS)) return false;
-    for (int i = 0; i < count; ++i) {
-      const uint64_t key = addressKey(entries[i]);
-      if (!keep.contains(key) && ble_store_util_delete_peer(&entries[i]))
-        return false;
-    }
-    return true;
-  }
+  bool hasKeys(uint64_t peer) { return ops.hasKeys(peer); }
+  bool listBondedPeers(PeerSet &out) { return ops.listBondedPeers(out); }
+  bool keepOnly(const PeerSet &keep) { return ops.keepOnly(keep); }
 };
 
 Admission admission;
 Store store;
 Resolve resolveLink = nullptr;
 Commit commitProof = nullptr;
+ReadOwner readCurrentOwner = nullptr;
 ble_npl_event finishEvent;
 
 void allowBonding(bool allow) {
@@ -173,7 +221,7 @@ void finish(ble_npl_event *) {
     state.identity = addressKey(desc.peer_id_addr);
   }
   Owner currentOwner{};
-  if (!readOwner(currentOwner)) currentOwner = {};
+  if (!readCurrentOwner || !readCurrentOwner(currentOwner)) currentOwner = {};
   const auto result =
       admission.finish(store, link, state, currentOwner, millis());
   allowBonding(false);
@@ -181,18 +229,15 @@ void finish(ble_npl_event *) {
 }
 } // namespace
 
-void configure(Resolve resolve, Commit commit, bool maintenance,
-               bool ownershipReady) {
+void configure(Resolve resolve, Commit commit, ReadOwner readOwner,
+               bool maintenance, bool ownershipValid, const Owner &owner) {
   resolveLink = resolve;
   commitProof = commit;
+  readCurrentOwner = readOwner;
   ble_npl_event_init(&finishEvent, finish, nullptr);
   allowBonding(false);
-  Owner currentOwner{};
-  if (!ownershipReady || !readOwner(currentOwner)) {
-    admission.disable();
-    return;
-  }
-  admission.configure(store, currentOwner, maintenance);
+  (void)admission.configure(store, ownershipValid && readCurrentOwner != nullptr,
+                            owner, maintenance);
 }
 
 bool canPair(const Link &owner) { return admission.canPair(owner); }
@@ -200,7 +245,9 @@ bool canPair(const Link &owner) { return admission.canPair(owner); }
 bool request(const Link &owner, bool watchLeads) {
   if (admission.state() == State::Legacy && owner.encrypted) {
     Owner currentOwner{};
-    if (!readOwner(currentOwner)) return false;
+    if (!readCurrentOwner || !readCurrentOwner(currentOwner) ||
+        currentOwner == Owner{})
+      return false;
     if (!admission.promoteLegacy(store, owner, currentOwner, watchLeads))
       return false;
     if (commitProof) commitProof(owner, true);
@@ -291,7 +338,7 @@ extern "C" int __wrap_ble_store_write_peer_sec(const ble_store_value_sec *value)
       BLE_HS_EAUTHEN, [&] { return __real_ble_store_write_peer_sec(value); });
 }
 #else
-void configure(Resolve, Commit, bool, bool) {}
+void configure(Resolve, Commit, ReadOwner, bool, bool, const Owner &) {}
 bool canPair(const Link &) { return false; }
 bool request(const Link &, bool) { return false; }
 void expire(const Link &) {}

@@ -3598,6 +3598,16 @@ static void acceptMediaProof(const Link &link, bool accepted) {
                                                    : music_bond::Proof::None));
 }
 
+static bool readValidatedMusicOwner(music_bond::Owner &out) {
+  out = {};
+  if (!deviceOwnershipReady ||
+      !takeOwnershipMutex(pdMS_TO_TICKS(100), "music_bond_owner"))
+    return false;
+  const bool valid = deviceOwnership.validOwnerState(out);
+  xSemaphoreGive(deviceOwnershipMutex);
+  return valid;
+}
+
 static void updateLinkSecurity(ble_gap_event *event) {
   if (!event || event->type != BLE_GAP_EVENT_ENC_CHANGE) return;
   auto link = callbackLink(event->enc_change.conn_handle);
@@ -3627,9 +3637,12 @@ static void serviceMediaPolicy() {
   if (request.link.valid() && !ownerOperationBusy() &&
       takeOwnershipMutex(pdMS_TO_TICKS(100), "music_pair")) {
     const auto owner = ownerLink();
+    music_bond::Owner validatedOwner{};
     const bool permitted = owner.owns(request) &&
         owner.clientVersion >= device_capabilities_protocol::TWO_LINK_CLIENT_VERSION &&
         deviceOwnership.isOwnerSession(owner) &&
+        deviceOwnership.validOwnerState(validatedOwner) &&
+        validatedOwner != music_bond::Owner{} &&
         !deviceOwnership.watchLeads(millis());
     if (!permitted && owner.owns(request) && deviceOwnership.watchLeads(millis()))
       sendProtectedAuthLocked(owner, "ERROR|ride_active");
@@ -9121,6 +9134,8 @@ void BLENavigationServer::init(const char *deviceName) {
   std::string effectiveDeviceName = deviceName;
   std::string stableDeviceId;
   bool ownershipClaimed = true;
+  bool ownershipStateValid = false;
+  music_bond::Owner initialMusicOwner{};
   std::vector<uint8_t> manufacturerData;
   if (deviceOwnershipReady) {
     deviceOwnership.configureLeaseProtocol(
@@ -9133,6 +9148,7 @@ void BLENavigationServer::init(const char *deviceName) {
       effectiveDeviceName = deviceOwnership.advertisedName();
       stableDeviceId = deviceOwnership.deviceIdHex();
       ownershipClaimed = deviceOwnership.isClaimed();
+      ownershipStateValid = deviceOwnership.validOwnerState(initialMusicOwner);
       twoLinkAvailable.store(BICINO_TWO_LINK && ownershipClaimed && !maintenanceBoot);
       watchRegistered.store(deviceOwnership.hasWatchController());
       manufacturerData = deviceOwnership.advertisementManufacturerData();
@@ -9180,8 +9196,8 @@ void BLENavigationServer::init(const char *deviceName) {
   pServer = NimBLEDevice::createServer();
   pServer->advertiseOnDisconnect(false);
   ble_npl_event_init(&linkPolicyEvent, applyLinkPolicy, nullptr);
-  music_bond::configure(callbackLink, acceptMediaProof, maintenanceBoot,
-                        deviceOwnershipReady);
+  music_bond::configure(callbackLink, acceptMediaProof, readValidatedMusicOwner,
+                        maintenanceBoot, ownershipStateValid, initialMusicOwner);
   apple_media::configurePairRequest(requestMusicPairing);
   pServer->setCallbacks(new MyBLEServerCallbacks(this));
 

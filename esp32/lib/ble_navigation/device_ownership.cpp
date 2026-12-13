@@ -434,12 +434,16 @@ std::string hardwareDeviceIdHex() {
 }
 
 bool DeviceOwnership::begin() {
+  initialized_ = false;
+  deviceIdIntegrityValid_ = true;
   if (!loadOrCreateDeviceId()) {
     return false;
   }
   if (!loadOwner()) {
     // If ownership storage cannot be read, keep the device locked. Treating an
     // I/O failure as "unclaimed" would silently re-enable the shared v1 key.
+    ownerId_.fill(0);
+    ownerKey_.fill(0);
     claimed_ = true;
     ownerRecordValid_ = false;
     legacyAuthenticationAllowed_ = false;
@@ -448,6 +452,8 @@ bool DeviceOwnership::begin() {
     // Never bind an otherwise valid owner record to a newly minted identity.
     // Stay recoverably locked until the physical owner-reset action removes
     // the orphaned record.
+    ownerId_.fill(0);
+    ownerKey_.fill(0);
     claimed_ = true;
     ownerRecordValid_ = false;
     legacyAuthenticationAllowed_ = false;
@@ -485,6 +491,7 @@ bool DeviceOwnership::begin() {
   if (deviceName_.empty()) {
     deviceName_ = defaultDeviceName();
   }
+  initialized_ = true;
   return true;
 }
 
@@ -725,6 +732,8 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
       // durable revocation receipt belongs to the prior owner and must survive
       // every failed new-owner write boundary.
       if (!clearOwnerStorage(false, true)) {
+        ownerId_.fill(0);
+        ownerKey_.fill(0);
         claimed_ = true;
         ownerRecordValid_ = false;
         legacyAuthenticationAllowed_ = false;
@@ -1626,6 +1635,8 @@ bool DeviceOwnership::clearOwnerStorage(bool preserveSession,
   preferences.end();
   if (!watchControllerRemoved || !ownerIdRemoved || !ownerKeyRemoved ||
       !nameRemoved || !markerRemoved || !receiptRemoved) {
+    ownerId_.fill(0);
+    ownerKey_.fill(0);
     claimed_ = true;
     ownerRecordValid_ = false;
     legacyAuthenticationAllowed_ = false;

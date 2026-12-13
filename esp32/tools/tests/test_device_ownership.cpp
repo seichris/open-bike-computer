@@ -5,6 +5,7 @@
 #include "../../lib/ble_navigation/disconnected_shutdown_policy.hpp"
 #include "../../lib/ble_navigation/ownership_button_policy.hpp"
 #include "../../lib/ble_navigation/ownership_ui_dispatch_policy.hpp"
+#include "../../lib/apple_media/music_bond_policy.hpp"
 #include "../../lib/gui/src/preConnectionPresentation.hpp"
 #include "host_stubs/Preferences.h"
 
@@ -1167,6 +1168,9 @@ int main() {
       command));
   assert(storageFailure.handle(command, 214).response ==
          "ERROR|unpair_persistence_failed");
+  OwnerId revokedMusicOwner{1};
+  assert(!storageFailure.validOwnerState(revokedMusicOwner));
+  assert(revokedMusicOwner == OwnerId{});
   assert(storageFailure.isClaimed());
   assert(!storageFailure.isSessionAuthenticated());
   assert(!storageFailure.allowsLegacyAuthentication());
@@ -1333,6 +1337,249 @@ int main() {
          rideDecision.size() + AUTHENTICATED_FRAME_OVERHEAD);
   assert(static_cast<uint8_t>(notification[0]) == 'R');
   assert(static_cast<uint8_t>(notification[1]) == '2');
+
+  // MU-R1 regression: music_bond::configure must consume DeviceOwnership's
+  // validated owner state instead of raw bleOwner/ownerId. Locked, corrupt,
+  // device-ID-mismatched, or failed-unpair boards must fail closed without
+  // granting autonomous media or wiping NimBLE bond keys.
+  {
+    struct BondTestStore {
+      bool hasV2 = false;
+      std::array<uint8_t, music_bond::kRecordV2Size> v2{};
+      uint64_t keyPeer = 0;
+
+      music_bond::LoadStatus load(music_bond::Record &out) {
+        out = {};
+        if (!hasV2) return music_bond::LoadStatus::NotFound;
+        return music_bond::decodeV2(v2.data(), v2.size(), out)
+                   ? music_bond::LoadStatus::Found
+                   : music_bond::LoadStatus::Error;
+      }
+      bool save(const music_bond::Record &record) {
+        if (!music_bond::encodeV2(record, v2)) return false;
+        hasV2 = true;
+        return true;
+      }
+      bool readKeys(uint64_t peer, bool &present) const {
+        present = music_bond::validPeer(peer) && peer == keyPeer;
+        return true;
+      }
+      bool hasKeys(uint64_t peer) const {
+        bool present = false;
+        return readKeys(peer, present) && present;
+      }
+      bool listBondedPeers(music_bond::PeerSet &out) const {
+        out = {};
+        if (music_bond::validPeer(keyPeer)) assert(out.add(keyPeer));
+        return true;
+      }
+      bool keepOnly(const music_bond::PeerSet &keep) {
+        if (!keep.contains(keyPeer)) keyPeer = 0;
+        return true;
+      }
+    };
+
+    constexpr uint64_t kBondedPeer = 0x100000000901ULL;
+    const auto makeActiveStore = [&](const OwnerId &owner) {
+      BondTestStore s;
+      s.keyPeer = kBondedPeer;
+      assert(s.save(music_bond::Record::active(owner, kBondedPeer)));
+      return s;
+    };
+    const auto makeLink = [&]() {
+      ble_link_snapshot::Registry reg;
+      const auto key = reg.admit(1, 0, kBondedPeer, true);
+      return reg.find(key);
+    };
+
+    // Uninitialized and begin()-failed ownership fail closed.
+    preferences_test::reset();
+    OwnerId outOwner{};
+    DeviceOwnership uninitialized;
+    assert(!uninitialized.validOwnerState(outOwner) && outOwner == OwnerId{});
+    assert(!uninitialized.hasValidOwnerRecord());
+    preferences_test::failBegin = true;
+    DeviceOwnership beginFailed;
+    assert(!beginFailed.begin());
+    assert(!beginFailed.validOwnerState(outOwner) && outOwner == OwnerId{});
+    preferences_test::failBegin = false;
+
+    // Valid unclaimed board returns valid=true, Owner{} and wipes stray bonds.
+    preferences_test::reset();
+    DeviceOwnership unclaimed;
+    assert(unclaimed.begin());
+    assert(!unclaimed.isClaimed() && !unclaimed.hasValidOwnerRecord());
+    assert(unclaimed.validOwnerState(outOwner) && outOwner == OwnerId{});
+    {
+      BondTestStore s;
+      s.keyPeer = kBondedPeer;
+      music_bond::Admission admission;
+      assert(admission.configure(s, true, outOwner, false));
+      assert(admission.state() == music_bond::State::None && s.keyPeer == 0);
+    }
+
+    // Valid claimed board returns valid=true, ownerId and restores Active bond.
+    AppPairing bondApp(33);
+    const auto pairRes = unclaimed.handle(bondApp.command(), 5000);
+    const auto pairMat = bondApp.material(pairRes);
+    assert(unclaimed.armPairingConfirmation(unclaimed.pairingGeneration()));
+    assert(unclaimed.confirmPairingOnDevice());
+    assert(unclaimed.handle(bondApp.confirm(pairMat, "Music Bike"), 5001).event ==
+           Event::Paired);
+    const auto validClaimedStore = preferences_test::stores;
+
+    DeviceOwnership claimed;
+    assert(claimed.begin());
+    assert(claimed.isClaimed() && claimed.hasValidOwnerRecord());
+    assert(claimed.validOwnerState(outOwner) && outOwner == bondApp.ownerId);
+    {
+      auto s = makeActiveStore(bondApp.ownerId);
+      music_bond::Admission admission;
+      assert(admission.configure(s, true, outOwner, false));
+      assert(admission.state() == music_bond::State::Active);
+      auto link = makeLink();
+      admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
+      assert(admission.observe(s, link, true, kBondedPeer, 10) ==
+             music_bond::Proof::Restored);
+      admission.exitEncEvent();
+    }
+
+    // Corrupt partial owner WITH ownerId still in NVS: begin() returns true
+    // (locked), validOwnerState() returns false, no autonomous media, keys kept.
+    preferences_test::stores = validClaimedStore;
+    preferences_test::stores["bleOwner"].erase("ownerKey");
+    assert(preferences_test::stores["bleOwner"].count("ownerId") == 1);
+    DeviceOwnership corruptWithOwnerId;
+    assert(corruptWithOwnerId.begin());
+    assert(corruptWithOwnerId.isClaimed() &&
+           !corruptWithOwnerId.hasValidOwnerRecord());
+    const bool corruptWithIdValid = corruptWithOwnerId.validOwnerState(outOwner);
+    assert(!corruptWithIdValid && outOwner == OwnerId{});
+    {
+      auto s = makeActiveStore(bondApp.ownerId);
+      music_bond::Admission admission;
+      assert(!admission.configure(s, corruptWithIdValid, outOwner, false));
+      assert(!admission.enabled() &&
+             admission.state() == music_bond::State::None);
+      assert(s.keyPeer == kBondedPeer);
+      auto link = makeLink();
+      admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
+      assert(admission.observe(s, link, true, kBondedPeer, 10) ==
+             music_bond::Proof::Reject);
+      admission.exitEncEvent();
+    }
+
+    // Corrupt partial owner WITHOUT ownerId while other owner keys exist:
+    // validOwnerState() returns false so NimBLE bonds are NOT wiped.
+    preferences_test::stores = validClaimedStore;
+    preferences_test::stores["bleOwner"].erase("ownerId");
+    DeviceOwnership corruptWithoutOwnerId;
+    assert(corruptWithoutOwnerId.begin());
+    assert(corruptWithoutOwnerId.isClaimed() &&
+           !corruptWithoutOwnerId.hasValidOwnerRecord());
+    const bool corruptNoIdValid =
+        corruptWithoutOwnerId.validOwnerState(outOwner);
+    assert(!corruptNoIdValid && outOwner == OwnerId{});
+    {
+      auto s = makeActiveStore(bondApp.ownerId);
+      music_bond::Admission admission;
+      assert(!admission.configure(s, corruptNoIdValid, outOwner, false));
+      assert(!admission.enabled() && s.keyPeer == kBondedPeer);
+    }
+
+    // deviceIdIntegrityValid_ == false with valid owner keys + ownerId present:
+    // validOwnerState() returns false, no media granted, keys preserved.
+    preferences_test::stores = validClaimedStore;
+    preferences_test::put("bleOwner", "deviceId",
+                          preferences_test::Bytes(16, 0xEE));
+    DeviceOwnership badDeviceId;
+    assert(badDeviceId.begin());
+    assert(badDeviceId.isClaimed() && !badDeviceId.hasValidOwnerRecord());
+    const bool badDeviceIdValid = badDeviceId.validOwnerState(outOwner);
+    assert(!badDeviceIdValid && outOwner == OwnerId{});
+    {
+      auto s = makeActiveStore(bondApp.ownerId);
+      music_bond::Admission admission;
+      assert(!admission.configure(s, badDeviceIdValid, outOwner, false));
+      assert(!admission.enabled() && s.keyPeer == kBondedPeer);
+      auto link = makeLink();
+      admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
+      assert(admission.observe(s, link, true, kBondedPeer, 10) ==
+             music_bond::Proof::Reject);
+      admission.exitEncEvent();
+    }
+
+    // Interrupted UNPAIR tombstone: while cleanup fails, validOwnerState()
+    // returns false even though ownerId remains in NVS (no autonomous media).
+    // Once cleanup succeeds, validOwnerState() returns valid unclaimed and
+    // music_bond wipes the revoked owner's NimBLE bond.
+    // Reuse the signed receipt from the real UNPAIR exchange above.
+    preferences_test::stores = interruptedUnpairStore;
+    preferences_test::failRemoveKey = "ownerKey";
+    DeviceOwnership tombstoneBlocked;
+    assert(tombstoneBlocked.begin());
+    assert(tombstoneBlocked.isClaimed() &&
+           !tombstoneBlocked.hasValidOwnerRecord());
+    const bool tombstoneBlockedValid =
+        tombstoneBlocked.validOwnerState(outOwner);
+    assert(!tombstoneBlockedValid && outOwner == OwnerId{});
+    {
+      auto s = makeActiveStore(firstApp.ownerId);
+      music_bond::Admission admission;
+      assert(!admission.configure(s, tombstoneBlockedValid, outOwner, false));
+      assert(!admission.enabled() && s.keyPeer == kBondedPeer);
+      auto link = makeLink();
+      admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
+      assert(admission.observe(s, link, true, kBondedPeer, 10) ==
+             music_bond::Proof::Reject);
+      admission.exitEncEvent();
+    }
+
+    preferences_test::failRemoveKey.clear();
+    preferences_test::stores = interruptedUnpairStore;
+    DeviceOwnership tombstoneCleared;
+    assert(tombstoneCleared.begin());
+    assert(!tombstoneCleared.isClaimed());
+    const bool tombstoneClearedValid =
+        tombstoneCleared.validOwnerState(outOwner);
+    assert(tombstoneClearedValid && outOwner == OwnerId{});
+    {
+      auto s = makeActiveStore(firstApp.ownerId);
+      music_bond::Admission admission;
+      assert(admission.configure(s, tombstoneClearedValid, outOwner, false));
+      assert(admission.state() == music_bond::State::None && s.keyPeer == 0);
+    }
+
+    // CONFIRM persistence failure: failed rollback leaves ownerId in NVS and
+    // locks (validOwnerState=false); clean rollback restores valid unclaimed.
+    preferences_test::reset();
+    DeviceOwnership rollbackFail;
+    assert(rollbackFail.begin());
+    AppPairing failApp(34);
+    const auto failPair = rollbackFail.handle(failApp.command(), 7000);
+    const auto failMat = failApp.material(failPair);
+    assert(rollbackFail.armPairingConfirmation(rollbackFail.pairingGeneration()));
+    assert(rollbackFail.confirmPairingOnDevice());
+    preferences_test::failPutKey = "ownerKey";
+    preferences_test::failRemoveKey = "ownerId";
+    assert(rollbackFail.handle(failApp.confirm(failMat, "Fail Bike"), 7001)
+               .response == "ERROR|pairing_persistence_failed");
+    assert(preferences_test::stores["bleOwner"].count("ownerId") == 1);
+    assert(!rollbackFail.validOwnerState(outOwner) && outOwner == OwnerId{});
+
+    preferences_test::reset();
+    DeviceOwnership rollbackOk;
+    assert(rollbackOk.begin());
+    const auto okPair = rollbackOk.handle(failApp.command(), 7100);
+    const auto okMat = failApp.material(okPair);
+    assert(rollbackOk.armPairingConfirmation(rollbackOk.pairingGeneration()));
+    assert(rollbackOk.confirmPairingOnDevice());
+    preferences_test::failPutKey = "ownerKey";
+    assert(rollbackOk.handle(failApp.confirm(okMat, "Rollback Bike"), 7101)
+               .response == "ERROR|pairing_persistence_failed");
+    preferences_test::failPutKey.clear();
+    assert(rollbackOk.validOwnerState(outOwner) && outOwner == OwnerId{});
+  }
 
   std::cout << "device ownership state tests passed\n";
   return 0;
