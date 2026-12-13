@@ -357,9 +357,62 @@ Watch must then send protected `LEASE_CLAIM`. `LEASE_RENEW` and
 `LEASE_RELEASE` gives it up. The holder identity includes the full controller
 ID, a fresh non-zero authentication-session ID, and role. Every accepted ride
 write refreshes the lease. Disconnect, revocation, or timeout releases it.
-Owner sessions claim during authentication and may reclaim an expired lease on
+In released firmware, owner sessions claim during authentication and may reclaim an expired lease on
 their first ride write for compatibility with iPhone versions predating the
 lease commands. A scoped Watch never receives that compatibility bypass.
+
+#### Experimental explicit leases and Music
+
+These extensions are gated by the build and the client version. Keep the
+[physical acceptance gates](plans/two-link-ble-plan.md) open until measured.
+They reuse the existing authenticated channels and add no characteristic.
+
+| Client version | CAP2 extended bit | Meaning |
+| --- | --- | --- |
+| 41+ | 12 | Explicit owner leases and protected `SESSION_END` |
+| 42+ | 13 | Music pairing lifecycle on a compatible board |
+
+In this profile sign-in creates a control session. A new owner sends `CAPS`
+with its client version first. The owner mode becomes explicit on that
+request. Its ride queue waits for a valid reply and `LEASE_OK`. Old owners
+can take a free, unreserved lease with their first ride write. Position
+alone moves the map only when no other writer or reservation exists. In
+extended position packets an absent distance, elapsed time and Route Left
+are each encoded as little-endian `0xffffffff`. Only a writer supplies
+ride totals. Watch sessions always require a claim.
+
+The phone claims on ride demand, renews while leading and releases when
+drained. On unexpected Watch loss the reservation lasts a provisional 120 s.
+A new Watch attempt can reclaim it. An ordinary owner claim receives
+`ERROR|lease_reserved`. Only a rider choosing Continue on iPhone authorizes
+`LEASE_CLAIM|handback`. A live writer still wins with `ERROR|lease_busy`.
+A Watch receives `ERROR|owner_busy` during an incompatible owner operation.
+Settings remain available while yielded. Disruptive changes return
+`ERROR|ride_active`. `SESSION_END` releases only the caller and allows
+an independently encrypted media connection to remain.
+
+Each owner session reads a protected `LINK_STATUS|<nonce>` and repeats it
+before accepting a Watch prepare. A nonce is 1–16 lowercase hexadecimal
+characters. A prepare uses a leading `f` to request fast advertising.
+The protected reply is
+`LINK_STATUS|<nonce>|<connectedYield>|<bond>|<encrypted>|<watchLeads>`.
+Flags use 0 or 1. Bond states are `none`, `stored`, `encrypted`, `retiring`.
+A fresh positive status and a compatible Watch request allow connected
+yield. The phone stays silent for ride, position and renewal until release.
+A stale reply or timeout falls back to ending the session. Legacy peers use
+CoreBluetooth cancellation. WatchConnectivity carries optional
+`supportsConnectedYield` and `connectedYield` booleans, so older versions
+can omit both.
+
+Only a rider-initiated Pair opens the Music pairing window. `BOND_RETIRE`
+stops Music and keeps keys through restarts. The rider forgets the matching
+entry in iOS Bluetooth settings. `BOND_ERASE` removes keys only after
+encryption has ended. `BOND_CANCEL` resumes normal operation. Successful
+changes reply using the same status layout with `bond` in place of a nonce.
+A still-encrypted or failed change returns `ERROR|bond_encrypted` or
+`ERROR|bond_change_failed`.
+
+#### Watch selection and reconciliation
 
 The iPhone publishes the active ownership-v2 DeviceID to Watch in a versioned
 `applicationContext` field. Watch filters its device-local Keychain credentials
@@ -1225,7 +1278,7 @@ Current setting IDs:
 | `12` | Device brightness | Whole-number percent. Firmware clamps the signed value to `5...100`, saves the normalized value in NVS, and applies it from the display task. First boot defaults to `100`; the saved value is restored across reboot and display sleep/wake. |
 | `13` | Enabled main screens mask | bit 0 Map, bit 1 Navigation, bit 2 Ride Stats, bit 3 Map + Navigation, bit 4 Battery Status; optional bit 5 World Radio, bit 6 Elevation and bit 7 Nearby only in qualifying firmware. Invalid or empty masks fall back to the five ordinary screens, not the opt-in screens. Existing four-screen configurations enable Battery Status once during migration, after which it remains user-toggleable. |
 | `14` | Default main screen | `0` Map, `1` Navigation, `2` Ride Stats, `3` Map + Navigation, `4` Battery Status; optional `5` World Radio, `6` Elevation and `7` Nearby. Invalid or disabled defaults prefer Map + Navigation, then the first enabled fallback screen. |
-| `15` | Disconnected sleep timeout | seconds before deep sleep while not connected to the app: `60`, `120`, `300`, `600`; `0` disables automatic disconnected sleep. An unclaimed device waiting to be added applies a minimum 600-second registration grace period; `0` still disables automatic disconnected sleep. |
+| `15` | Automatic sleep timeout | Idle seconds before deep sleep. Values are `60`, `120` (default), `300`, `600` and `0` (Never). Unclaimed devices get at least 600 seconds unless set to Never. A connection alone no longer prevents sleep. Older firmware counts only disconnected time. See [whole-device sleep](firmware-power-management.md#automatic-sleep). |
 | `16` | Map + Navigation minimum polygon size | `0...50` |
 | `17` | Map + Navigation detail level | `0` low, `1` medium, `2` high |
 | `18` | Map + Navigation route line width | `2...48` |
@@ -1884,7 +1937,7 @@ Extended bit `4` requires exactly one TLV type `4`, length `8`:
 | 2 | UInt8 bitmask | bit 0 physical buttons, bit 1 touch |
 | 3–4 | UInt16LE | Logical display width |
 | 5–6 | UInt16LE | Logical display height |
-| 7 | UInt8 bitmask | bit 0 brightness, 1 display rotation, 2 tap-to-cycle, 3 continuous camera, 4 disconnected sleep |
+| 7 | UInt8 bitmask | bit 0 brightness, 1 display rotation, 2 tap-to-cycle, 3 continuous camera, 4 automatic sleep (setting 15, including older disconnect-only firmware) |
 
 The 3.97 board sends kind `2`, buttons `1`, dimensions `480 × 800`, settings
 `0`. AMOLED boards send kind `1`, buttons/touch `3`, their existing dimensions,
@@ -2492,6 +2545,13 @@ continues to use it. Otherwise `MSTC` responses fit the minimum BLE notification
 payload: ASCII `MSTC`, a one-byte transfer id, zero-based chunk index, chunk
 count, and up to 13 JSON bytes (20 bytes total). The app reassembles chunks by
 transfer id and accepts both forms.
+
+Map and device status, renderer diagnostics and screen snapshots leave the
+last of eight notification slots available for control replies, including
+ride acknowledgements. These streams resume as the queue drains. All frames
+stay in FIFO order so protected sequence numbers remain ordered. Another
+control reply can occupy the last slot. See the
+[acknowledgement retry diagnostics](diagnostics-v2.md) for that case.
 
 Generic device-transfer status uses the equivalent `DSTS{...}` direct response
 or `DSTC` chunk header. Firmware keeps an incomplete `DSTC` snapshot on the

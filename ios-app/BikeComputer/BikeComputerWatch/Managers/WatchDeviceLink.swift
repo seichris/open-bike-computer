@@ -1382,7 +1382,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 )) == .applied else { return }
                 requestCapabilities()
             }
-        case "ERROR|lease_busy":
+        case "ERROR|lease_busy", "ERROR|owner_busy", "ERROR|lease_reserved":
             _ = reduceTransport(.failed(
                 generation: transportStateMachine.generation,
                 reason: .leaseBusy

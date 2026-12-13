@@ -148,7 +148,11 @@ int main() {
   static_assert(ride_ble_protocol_generated::EXTENDED_FRIEND_MARKER_SCALE_V1_MINIMUM_CLIENT_VERSION == 31);
   static_assert(ride_ble_protocol_generated::EXTENDED_ROUTE_ELEVATION_V1_FEATURE == 4);
   static_assert(ride_ble_protocol_generated::EXTENDED_ROUTE_ELEVATION_V1_MINIMUM_CLIENT_VERSION == 32);
-  static_assert(ride_ble_protocol_generated::CURRENT_CLIENT_VERSION == 40);
+  static_assert(ride_ble_protocol_generated::CURRENT_CLIENT_VERSION == 42);
+  static_assert(device_capabilities_protocol::EXPLICIT_LEASE_CLIENT_VERSION == 41);
+  static_assert(device_capabilities_protocol::TWO_LINK_CLIENT_VERSION == 42);
+  static_assert(ride_ble_protocol_generated::EXTENDED_EXPLICIT_LEASE_FEATURE == 4096);
+  static_assert(ride_ble_protocol_generated::EXTENDED_MUSIC_LIFECYCLE_FEATURE == 8192);
   // The Map + Navigation street-name setting is extended bit 10 and rides on
   // screen configuration; both boards draw the street line.
   static_assert(ride_ble_protocol_generated::EXTENDED_MAP_NAVIGATION_STREET_NAME_FEATURE == 1024);

@@ -4,6 +4,7 @@
 
 #include <Arduino.h>
 #include <NimBLEDevice.h>
+#include <nimble/porting/nimble/include/nimble/nimble_port.h>
 
 #include <atomic>
 #include <cstring>
@@ -22,6 +23,27 @@ struct Characteristic {
 portMUX_TYPE stateMux = portMUX_INITIALIZER_UNLOCKED;
 NowPlaying current; // guarded by stateMux
 std::atomic<uint16_t> connection{BLE_HS_CONN_HANDLE_NONE};
+std::atomic<uint32_t> generation{0};
+std::atomic<bool> canPair{false};
+PairRequest pairRequest = nullptr;
+ble_npl_event mediaEvent;
+std::atomic<bool> eventPosted{false};
+std::atomic<uint32_t> queuedCommandGeneration{0};
+std::atomic<uint16_t> queuedCommand{0};
+uint32_t discoveryEpoch = 0;
+void *tag(bool command = false) {
+  return reinterpret_cast<void *>(static_cast<uintptr_t>((discoveryEpoch << 1) | command));
+}
+bool currentCallback(uint16_t handle, void *argument) {
+  return handle == connection.load() && generation.load() &&
+      (reinterpret_cast<uintptr_t>(argument) >> 1) == discoveryEpoch;
+}
+void tick(ble_npl_event *);
+void post() {
+  if (!eventPosted.exchange(true))
+    ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &mediaEvent);
+}
+
 std::atomic<bool> wanted{false};
 std::atomic<LinkState> state{LinkState::NoPhone};
 // Written by host-task callbacks, read for sendCommand from the UI task.
@@ -131,14 +153,14 @@ void subscribeNext(uint16_t handle) {
     return;
   }
   const int rc =
-      ble_gattc_write_flat(handle, attribute, data, length, onWritten, nullptr);
+      ble_gattc_write_flat(handle, attribute, data, length, onWritten, tag());
   if (rc != 0)
     fail(handle, "subscribe", rc);
 }
 
 int onWritten(uint16_t handle, const ble_gatt_error *error, ble_gatt_attr *,
-              void *) {
-  if (!isCurrent(handle))
+              void *argument) {
+  if (!currentCallback(handle, argument))
     return 0;
   if (error->status != 0) {
     fail(handle, "subscribe", error->status);
@@ -151,9 +173,9 @@ int onWritten(uint16_t handle, const ble_gatt_error *error, ble_gatt_attr *,
 
 int onDescriptor(uint16_t handle, const ble_gatt_error *error, uint16_t,
                  const ble_gatt_dsc *descriptor, void *argument) {
-  if (!isCurrent(handle))
-    return 0;
-  auto *characteristic = static_cast<Characteristic *>(argument);
+  if (!currentCallback(handle, argument)) return 0;
+  auto *characteristic = (reinterpret_cast<uintptr_t>(argument) & 1U)
+      ? &remoteCommand : &entityUpdate;
   if (error->status == 0 && descriptor != nullptr) {
     if (ble_uuid_u16(&descriptor->uuid.u) == kCccdUuid)
       characteristic->cccd = descriptor->handle;
@@ -167,7 +189,7 @@ int onDescriptor(uint16_t handle, const ble_gatt_error *error, uint16_t,
   if (characteristic == &entityUpdate) {
     const int rc = ble_gattc_disc_all_dscs(handle, remoteCommand.value,
                                            remoteCommand.end, onDescriptor,
-                                           &remoteCommand);
+                                           tag(true));
     if (rc != 0)
       fail(handle, "descriptor discovery", rc);
     return 0;
@@ -192,8 +214,8 @@ uint16_t endOf(const Characteristic &characteristic) {
 }
 
 int onCharacteristic(uint16_t handle, const ble_gatt_error *error,
-                     const ble_gatt_chr *found, void *) {
-  if (!isCurrent(handle))
+                     const ble_gatt_chr *found, void *argument) {
+  if (!currentCallback(handle, argument))
     return 0;
   if (error->status == 0 && found != nullptr) {
     static const ble_uuid128_t commandUuid = uuid128(REMOTE_COMMAND_UUID);
@@ -222,15 +244,15 @@ int onCharacteristic(uint16_t handle, const ble_gatt_error *error,
   entityUpdate.end = endOf(entityUpdate);
   const int rc = ble_gattc_disc_all_dscs(handle, entityUpdate.value,
                                          entityUpdate.end, onDescriptor,
-                                         &entityUpdate);
+                                         tag());
   if (rc != 0)
     fail(handle, "descriptor discovery", rc);
   return 0;
 }
 
 int onService(uint16_t handle, const ble_gatt_error *error,
-              const ble_gatt_svc *service, void *) {
-  if (!isCurrent(handle))
+              const ble_gatt_svc *service, void *argument) {
+  if (!currentCallback(handle, argument))
     return 0;
   if (error->status == 0 && service != nullptr) {
     serviceStart = service->start_handle;
@@ -248,7 +270,7 @@ int onService(uint16_t handle, const ble_gatt_error *error,
     return 0;
   }
   const int rc = ble_gattc_disc_all_chrs(handle, serviceStart, serviceEnd,
-                                         onCharacteristic, nullptr);
+                                         onCharacteristic, tag());
   if (rc != 0)
     fail(handle, "characteristic discovery", rc);
   return 0;
@@ -274,131 +296,83 @@ void discover(uint16_t handle) {
   resetDiscovery();
   retriesLeft.store(kDiscoveryRetries);
   const int rc =
-      ble_gattc_disc_svc_by_uuid(handle, &serviceUuid.u, onService, nullptr);
+      ble_gattc_disc_svc_by_uuid(handle, &serviceUuid.u, onService, tag());
   if (rc != 0)
     fail(handle, "service discovery", rc);
 }
 
-// Bonding is switched on only between a security request this client sent on
-// the owner's session and its result. At any other time a central that asks
-// to pair gets an unbonded pairing that stores nothing, as in firmware without
-// this screen, so it cannot fill the bond store or push the owner's bond out.
-void allowBonding(bool allow) {
-  portENTER_CRITICAL(&stateMux);
-  ble_hs_cfg.sm_bonding = allow ? 1 : 0;
-  ble_hs_cfg.sm_sc = allow ? 1 : 0;
-  portEXIT_CRITICAL(&stateMux);
-}
-
-int requestSecurity(uint16_t handle) {
-  allowBonding(true);
-  const int rc = ble_gap_security_initiate(handle);
-  if (rc != 0 && rc != BLE_HS_EALREADY)
-    allowBonding(false);
-  return rc;
-}
-
-bool hasBond(const ble_gap_conn_desc &description) {
-  ble_store_key_sec key{};
-  ble_store_value_sec value{};
-  key.peer_addr = description.peer_id_addr;
-  return ble_store_read_peer_sec(&key, &value) == 0 && value.ltk_present;
-}
-
-// Brings the link up as far as it can go without asking the rider anything:
-// a bonded iPhone re-encrypts silently, an unbonded one waits for a tap.
 void advance() {
   const uint16_t handle = connection.load();
-  if (handle == BLE_HS_CONN_HANDLE_NONE) {
-    setState(LinkState::NoPhone);
-    return;
+  if (handle == BLE_HS_CONN_HANDLE_NONE || !wanted.load()) return;
+  if (claimDiscovery()) discover(handle);
+}
+
+void tick(ble_npl_event *) {
+  eventPosted.store(false);
+  const uint16_t command = queuedCommand.exchange(0);
+  const uint16_t handle = connection.load();
+  if (!wanted.load() || handle == BLE_HS_CONN_HANDLE_NONE) return;
+  if (command && queuedCommandGeneration.load() == generation.load() &&
+      state.load() == LinkState::Ready) {
+    const uint8_t value = static_cast<uint8_t>(command - 1);
+    const int rc = ble_gattc_write_flat(handle, remoteCommandHandle.load(),
+                                        &value, 1, nullptr, nullptr);
+    if (rc != 0) Serial.printf("AMS: command failed rc=%d\n", rc);
   }
-  if (!wanted.load())
-    return;
-  const LinkState now = state.load();
-  if (now == LinkState::Pairing || now == LinkState::Connecting ||
-      now == LinkState::Ready)
-    return;
-  ble_gap_conn_desc description{};
-  if (ble_gap_conn_find(handle, &description) != 0)
-    return;
-  if (description.sec_state.encrypted) {
-    if (claimDiscovery())
-      discover(handle);
-    return;
-  }
-  if (!hasBond(description)) {
-    setState(LinkState::NeedsPairing);
-    return;
-  }
-  setState(LinkState::Pairing);
-  const int rc = requestSecurity(handle);
-  if (rc != 0 && rc != BLE_HS_EALREADY) {
-    Serial.printf("AMS: encryption request failed rc=%d\n", rc);
-    setState(LinkState::NeedsPairing);
+  const auto at = retryAtMs.load();
+  if (at && static_cast<int32_t>(millis() - at) >= 0 &&
+      state.load() == LinkState::Connecting) {
+    retryAtMs.store(0);
+    static const ble_uuid128_t serviceUuid = uuid128(SERVICE_UUID);
+    const int rc = ble_gattc_disc_svc_by_uuid(handle, &serviceUuid.u, onService, tag());
+    if (rc != 0) fail(handle, "service discovery", rc);
+  } else if (state.load() == LinkState::NeedsPairing) {
+    advance();
   }
 }
 
 } // namespace
 
 void configureSecurity() {
-  // Just Works: the panel has no keypad, and the owner credential still
-  // authenticates every session above the link. Bonding itself stays off
-  // until requestSecurity() opens it for one pairing; stored bonds are kept.
   NimBLEDevice::setSecurityAuth(false, false, false);
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
+  ble_npl_event_init(&mediaEvent, tick, nullptr);
 }
+
+void configurePairRequest(PairRequest request) { pairRequest = request; }
 
 void setWanted(bool value) {
-  if (wanted.exchange(value) == value)
-    return;
-  if (value)
-    advance();
+  if (wanted.exchange(value) != value && value && generation.load()) post();
 }
 
-void onSessionAuthenticated(uint16_t connHandle) {
-  connection.store(connHandle);
-  state.store(LinkState::NeedsPairing);
-  retryAtMs.store(0);
-  advance();
+void updateLinks(const ble_link_snapshot::Link &media, bool mayPair, bool pairing) {
+  canPair.store(mayPair);
+  if (media.generation != generation.load() || media.handle != connection.load()) {
+    generation.store(0);
+    ++discoveryEpoch;
+    discoveryEpoch &= 0x7fffffffU;
+    resetDiscovery();
+    queuedCommand.store(0);
+    retryAtMs.store(0);
+    clearTrack();
+    connection.store(media.handle);
+    generation.store(media.generation);
+    setState(media.connected ? LinkState::NeedsPairing : LinkState::NoPhone);
+    if (media.connected) advance();
+  }
+  if (!media.connected)
+    setState(pairing ? LinkState::Pairing :
+             mayPair ? LinkState::NeedsPairing : LinkState::NoPhone);
 }
 
-void onDisconnected() {
-  allowBonding(false);
-  connection.store(BLE_HS_CONN_HANDLE_NONE);
-  remoteCommandHandle.store(0);
-  retryAtMs.store(0);
-  clearTrack();
-  setState(LinkState::NoPhone);
+void linkClosed(ble_link_snapshot::Key link) {
+  if (link.generation == generation.load() && link.handle == connection.load())
+    updateLinks({}, false, false);
 }
 
 void onGapEvent(const ble_gap_event *event) {
-  if (event == nullptr)
-    return;
+  if (!event || !generation.load() || !wanted.load()) return;
   switch (event->type) {
-  case BLE_GAP_EVENT_ENC_CHANGE: {
-    const uint16_t handle = event->enc_change.conn_handle;
-    allowBonding(false);
-    if (!isCurrent(handle))
-      return;
-    if (event->enc_change.status != 0) {
-      // Declined on the iPhone, or one side no longer has the bond.
-      Serial.printf("AMS: encryption failed status=%d\n",
-                    event->enc_change.status);
-      setState(LinkState::NeedsPairing);
-      return;
-    }
-    if (!wanted.load()) {
-      // The Music screen was removed while iOS asked: leave "Confirm on
-      // iPhone" so a screen added later starts from the encrypted link.
-      LinkState pairing = LinkState::Pairing;
-      state.compare_exchange_strong(pairing, LinkState::NeedsPairing);
-      return;
-    }
-    if (claimDiscovery())
-      discover(handle);
-    return;
-  }
   case BLE_GAP_EVENT_NOTIFY_RX: {
     const uint16_t handle = event->notify_rx.conn_handle;
     if (!isCurrent(handle) || event->notify_rx.om == nullptr)
@@ -428,53 +402,25 @@ void onGapEvent(const ble_gap_event *event) {
 }
 
 void requestPairing() {
-  const uint16_t handle = connection.load();
-  if (handle == BLE_HS_CONN_HANDLE_NONE || !wanted.load() ||
-      state.load() != LinkState::NeedsPairing)
-    return;
-  setState(LinkState::Pairing);
-  const int rc = requestSecurity(handle);
-  if (rc != 0 && rc != BLE_HS_EALREADY) {
-    Serial.printf("AMS: pairing request failed rc=%d\n", rc);
-    setState(LinkState::NeedsPairing);
-  }
+  if (pairRequest && wanted.load() && canPair.load() &&
+      state.load() == LinkState::NeedsPairing)
+    pairRequest();
 }
 
 void poll(uint32_t nowMs) {
-  const uint32_t at = retryAtMs.load();
-  if (at == 0 || static_cast<int32_t>(nowMs - at) < 0)
-    return;
-  retryAtMs.store(0);
-  const uint16_t handle = connection.load();
-  if (handle == BLE_HS_CONN_HANDLE_NONE ||
-      state.load() != LinkState::Connecting)
-    return;
-  if (!wanted.load()) {
-    // No retry is pending any more, so leave Connecting: a screen added
-    // later starts over from the encrypted link.
-    LinkState connecting = LinkState::Connecting;
-    state.compare_exchange_strong(connecting, LinkState::NeedsPairing);
-    return;
-  }
-  static const ble_uuid128_t serviceUuid = uuid128(SERVICE_UUID);
-  const int rc =
-      ble_gattc_disc_svc_by_uuid(handle, &serviceUuid.u, onService, nullptr);
-  if (rc != 0)
-    fail(handle, "service discovery", rc);
+  const auto at = retryAtMs.load();
+  if (at && wanted.load() && static_cast<int32_t>(nowMs - at) >= 0) post();
 }
 
 bool sendCommand(Command command) {
-  const uint16_t handle = connection.load();
-  const uint16_t attribute = remoteCommandHandle.load();
-  if (handle == BLE_HS_CONN_HANDLE_NONE || attribute == 0 ||
-      state.load() != LinkState::Ready)
+  const auto epoch = generation.load();
+  if (!epoch || !wanted.load() || !remoteCommandHandle.load() ||
+      state.load() != LinkState::Ready || queuedCommand.load())
     return false;
-  const uint8_t value = static_cast<uint8_t>(command);
-  const int rc = ble_gattc_write_flat(handle, attribute, &value, 1, nullptr,
-                                      nullptr);
-  if (rc != 0)
-    Serial.printf("AMS: command %u failed rc=%d\n", unsigned(value), rc);
-  return rc == 0;
+  queuedCommandGeneration.store(epoch);
+  queuedCommand.store(static_cast<uint16_t>(command) + 1);
+  post();
+  return true;
 }
 
 LinkState linkState() { return state.load(); }
@@ -493,8 +439,9 @@ NowPlaying nowPlaying() {
 namespace apple_media {
 void configureSecurity() {}
 void setWanted(bool) {}
-void onSessionAuthenticated(uint16_t) {}
-void onDisconnected() {}
+void configurePairRequest(PairRequest) {}
+void updateLinks(const ble_link_snapshot::Link &, bool, bool) {}
+void linkClosed(ble_link_snapshot::Key) {}
 void onGapEvent(const ble_gap_event *) {}
 void requestPairing() {}
 void poll(uint32_t) {}

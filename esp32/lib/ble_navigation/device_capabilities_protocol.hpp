@@ -6,6 +6,11 @@
 #include <stdint.h>
 
 namespace device_capabilities_protocol {
+constexpr uint8_t EXPLICIT_LEASE_CLIENT_VERSION =
+    ride_ble_protocol_generated::EXTENDED_EXPLICIT_LEASE_MINIMUM_CLIENT_VERSION;
+constexpr uint8_t TWO_LINK_CLIENT_VERSION =
+    ride_ble_protocol_generated::EXTENDED_MUSIC_LIFECYCLE_MINIMUM_CLIENT_VERSION;
+
 
 constexpr uint8_t CAP2_CLIENT_VERSION =
     ride_ble_protocol_generated::STREET_LABELS_MINIMUM_CLIENT_VERSION;
@@ -200,10 +205,12 @@ constexpr uint32_t SUPPORTED_FEATURES =
     generated::SCREEN_CONFIGURATION_V1_FEATURE | generated::WORLD_RADIO_FEATURE |
     generated::WORKOUT_ZONES_V1_FEATURE | generated::TOPOGRAPHIC_CONTOURS_FEATURE;
 constexpr uint32_t UNSUPPORTED_EXTENDED_FEATURES =
+    generated::EXTENDED_MUSIC_LIFECYCLE_FEATURE |
     generated::EXTENDED_MAP_POIS_FEATURE |
     generated::EXTENDED_FINE_HILLSHADE_FEATURE |
     generated::EXTENDED_NAVIGATION_TERRAIN_3D_FEATURE;
 constexpr uint32_t SUPPORTED_EXTENDED_FEATURES =
+    generated::EXTENDED_EXPLICIT_LEASE_FEATURE |
     generated::EXTENDED_GROUP_RIDERS_V1_FEATURE |
     generated::EXTENDED_FRIEND_MARKER_SCALE_V1_FEATURE |
     generated::EXTENDED_ROUTE_ELEVATION_V1_FEATURE |

@@ -97,6 +97,15 @@ static std::atomic<uint16_t> activePeerMtu{185};
 static constexpr uint16_t BLE_HS_CONN_HANDLE_NONE = 0xffff;
 static uint16_t activeConnHandle = 1;
 static bool bleSessionAuthenticated = true;
+struct Recipient { uint64_t session = 0; };
+static Recipient pendingDeviceTransferStatusRecipient;
+struct TestLink {
+  Recipient recipient() const { return {1}; }
+  bool owns(Recipient r) const { return signedIn() && r.session == 1; }
+  uint16_t mtu;
+  bool signedIn() const { return activeConnHandle != BLE_HS_CONN_HANDLE_NONE; }
+};
+static TestLink ownerLink() { return {activePeerMtu.load()}; }
 static ble_transfer::PendingRequest pendingTransferControl;
 static std::string currentBody;
 static std::deque<std::string> transport;
@@ -112,7 +121,11 @@ void notify(WakeReason) {}
 }
 static std::string genericTransferStatusJson() { return currentBody; }
 static uint8_t deferredNotificationAvailableCapacity() { return capacity - transport.size(); }
-static bool notifyAuthenticatedNavigation(NimBLECharacteristic *, const uint8_t *data, size_t size) {
+enum class NotificationKind { Control, Bulk };
+static bool notifyAuthenticatedNavigation(NimBLECharacteristic *, const uint8_t *data,
+                                          size_t size, NotificationKind kind, Recipient recipient) {
+  assert(ownerLink().owns(recipient));
+  assert(kind == NotificationKind::Bulk);
   if (size + 22U + 3U > activePeerMtu.load() || size + 22U > kDeferredNotificationBytes)
     ++oversizedProtectionAttempts;
   if (!bleSessionAuthenticated || activeConnHandle == BLE_HS_CONN_HANDLE_NONE ||

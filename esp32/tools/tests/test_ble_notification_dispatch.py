@@ -101,7 +101,7 @@ class BLENotificationDispatchTests(unittest.TestCase):
             ),
         ):
             self.assertNotIn("getPeerMTU", producer)
-            self.assertIn("activePeerMtu.load", producer)
+            self.assertIn("ownerLink().mtu", producer)
 
     def test_arduino_loop_does_not_drain_deferred_transport(self):
         drain = function_body(
@@ -139,106 +139,58 @@ class BLENotificationDispatchTests(unittest.TestCase):
         self.assertIn("deferredNotificationEventScheduled.store(false", init)
 
     def test_deregistration_keeps_the_link_for_its_receipt(self):
-        # UNPAIRED2 is a deferred notification on the link that UNPAIR
-        # invalidates. process() used to schedule it and request the local
-        # disconnect in the same pass; the controller then dropped the unsent
-        # receipt and the phone reported a failed deregistration.
-        auth = function_body(
-            BLE_SOURCE, "static void handleAuthPayload(const std::string &frame) {"
-        )
-        compact = "".join(auth.split())
-        self.assertIn(
-            "requestOwnershipDisconnect("
-            "ble_disconnect_diagnostics::LocalCause::OwnershipInvalidated,"
-            "ownership_disconnect_policy::holdMs("
-            "ownershipResult.event==device_ownership::Event::Unpaired,"
-            "firmware_maintenance::active()));",
-            compact,
-        )
-        self.assertNotIn("ownershipDisconnectPending = true", auth)
-        self.assertLess(
-            auth.index("notifyAuthResponse(ownershipResult.response)"),
-            auth.index("requestOwnershipDisconnect("),
-        )
-
-        # The link is older than the unauthenticated-client window by the
-        # time it is deregistered. That deadline must not end the held link:
-        # the request is armed before the session is marked unauthenticated,
-        # and both deadline checks stand down while a request is pending.
-        invalidated = auth[
-            auth.index("if (bleSessionAuthenticated && !ownershipSessionAuthenticated) {"):
-        ]
-        self.assertLess(
-            invalidated.index("requestOwnershipDisconnect("),
-            invalidated.index("bleSessionAuthenticated = false;"),
-        )
-        process_source = "".join(
-            function_body(BLE_SOURCE, "void BLENavigationServer::process()").split()
-        )
-        self.assertEqual(
-            process_source.count(
-                "!unauthTimeoutDisconnectRequested&&"
-                "ownership_disconnect_policy::unauthenticatedDeadlineApplies("
-                "ownershipDisconnectPending)&&"
-                "ble_connection_policy::unauthenticatedDeadlinePassed("
-            ),
-            2,
-        )
-        self.assertEqual(
-            process_source.count("ble_connection_policy::unauthenticatedDeadlinePassed("),
-            2,
-        )
-
-        # Only the request helper arms the disconnect, and a request that is
-        # already pending keeps its deadline.
-        self.assertEqual(BLE_SOURCE.count("ownershipDisconnectPending = true"), 1)
-        request = function_body(BLE_SOURCE, "static void requestOwnershipDisconnect(")
-        self.assertLess(
-            request.index("ownership_disconnect_policy::acceptsRequest("),
-            request.index("ownershipDisconnectHoldMs.store("),
-        )
-        self.assertLess(
-            request.index("ownershipDisconnectRequestedMs.store("),
-            request.index("ownershipDisconnectPending = true"),
-        )
-        self.assertLess(
-            request.index("ownershipDisconnectHoldMs.store("),
-            request.index("ownershipDisconnectPending = true"),
-        )
-        self.assertIn("noteLocalDisconnectCause(cause)", request)
-
-        # Both process() branches (maintenance and normal) wait for the hold,
-        # and the restart after a deregistration uses the same delay.
-        process = function_body(BLE_SOURCE, "void BLENavigationServer::process()")
-        self.assertNotIn("connected && ownershipDisconnectPending", process)
-        self.assertEqual(
-            process.count("if (connected && ownershipDisconnectDue(millis())) {"), 2
-        )
+        owner = (Path(__file__).resolve().parents[2] / "lib" /
+                 "ble_navigation" / "device_ownership.cpp").read_text()
+        unpair = owner[owner.index('if (parts[0] == "UNPAIR"'):]
+        self.assertLess(unpair.index("protectAuthenticatedPayload("),
+                        unpair.index("receiptSink_(link, protectedResponse)"))
+        self.assertLess(unpair.index("receiptSink_(link, protectedResponse)"),
+                        unpair.index("clearOwnerStorage(false, true)"))
+        self.assertIn("notifyAuthResponse(lookupLink(key), receipt, true)", BLE_SOURCE)
+        publish = function_body(BLE_SOURCE, "static void publishSessionsLocked(")
+        self.assertIn("ownership_disconnect_policy::holdMs(", publish)
+        self.assertIn("slot.closeAt = now + hold", publish)
+        self.assertIn("deregistered || (ended && !s.media)", publish)
+        process = function_body(BLE_SOURCE, "void BLENavigationServer::process() {")
+        self.assertEqual(process.count("superviseLinks(deadlineStateRead"), 2)
         self.assertIn("ownership_disconnect_policy::restartDue(", process)
-        due = function_body(BLE_SOURCE, "static bool ownershipDisconnectDue(")
-        self.assertIn("ownership_disconnect_policy::due(", due)
+        supervisor = function_body(BLE_SOURCE, "static void superviseLinks(")
+        self.assertLess(supervisor.index("if (slot.closing)"),
+                        supervisor.index("unauthenticatedDeadlinePassed("))
+        self.assertIn("slot.signedIn() || slot.media", supervisor)
+        drop = function_body(BLE_SOURCE, "static void applyLinkPolicy(")
+        self.assertIn("now - link.closeAt", drop)
+        self.assertLess(drop.index("ble_link_snapshot::Scope::Session"),
+                        drop.index("server->disconnect(link.handle)"))
+        # Revoke transfer authorization on the owner boundary even while
+        # the caller link remains available to deliver the sealed receipt.
+        auth = function_body(BLE_SOURCE, "static void handleAuthPayload(")
+        self.assertLess(auth.index("endOwnerTransport(!nextOwner.signedIn())"),
+                        auth.index("ownershipRestartRequested.store(true)"))
+        end = function_body(BLE_SOURCE, "static void endOwnerTransport(bool requested) {")
+        self.assertIn("clearAuthenticatedBleSession()", end)
+        self.assertIn("DisableOnBleDisconnect", end)
 
-        # The link outlives the command, so transfer authorization ends with
-        # the deregistration itself, before the restart is scheduled.
-        unpaired = auth[auth.index("case device_ownership::Event::Unpaired:"):]
-        unpaired = unpaired[: unpaired.index("case device_ownership::Event::None:")]
-        self.assertLess(
-            unpaired.index("deviceTransferHttp.clearAuthenticatedBleSession()"),
-            unpaired.index("ownershipRestartRequested = true"),
-        )
-        self.assertLess(
-            unpaired.index("ble_transfer::Action::DisableOnBleDisconnect"),
-            unpaired.index("ownershipRestartRequested = true"),
-        )
+    def test_session_and_cccd_checked_on_recipient_before_transport(self):
+        send = function_body(BLE_SOURCE, "sendWireNotification(NimBLECharacteristic *characteristic")
+        self.assertIn("target.subscriptions & subscription", send)
+        self.assertLess(send.index("lookupLink(recipient.link).owns(recipient)"),
+                        send.index("ble_gatts_notify_custom("))
+        self.assertNotIn("getSubscribedCount()", send)
+        self.assertNotIn("characteristic->setValue(", send)
+        self.assertEqual(BLE_SOURCE.count(
+            "void onWrite(NimBLECharacteristic *pChar, ble_gap_conn_desc *desc) override"), 8)
+        self.assertEqual(BLE_SOURCE.count(
+            "const Link source = callbackLink(desc->conn_handle)"), 8)
 
     def test_host_callback_refreshes_peer_mtu_before_deferring_work(self):
-        callback = function_body(BLE_SOURCE, "ScopedNimbleCallback() {")
+        callback = function_body(BLE_SOURCE, "explicit ScopedNimbleCallback(ble_gap_conn_desc *desc) {")
         self.assertIn("NimBLEDevice::getServer()", callback)
         self.assertIn("server->getPeerMTU(connectionHandle)", callback)
-        self.assertIn("activePeerMtu.store(peerMtu", callback)
+        self.assertIn("s.mtu = peerMtu", callback)
         self.assertLess(
             callback.index("server->getPeerMTU(connectionHandle)"),
-            callback.index("activePeerMtu.store(peerMtu"),
+            callback.index("s.mtu = peerMtu"),
         )
 
     def test_host_liveness_probes_cover_callbacks_and_transport(self):
@@ -247,10 +199,10 @@ class BLENotificationDispatchTests(unittest.TestCase):
         # heartbeat stall names the site that held the host task and a slow
         # callback is recorded with its site.
         for signature in (
-            "  void onWrite(NimBLECharacteristic *pChar) override {",
+            "  void onWrite(NimBLECharacteristic *pChar, ble_gap_conn_desc *desc) override {",
             "  void onWrite(NimBLECharacteristic *) override {",
-            "  void onConnect(NimBLEServer *pServer, ble_gap_conn_desc *desc) override {",
-            "                    ble_gap_conn_desc *desc) override {",
+            "  void onConnect(NimBLEServer *stack, ble_gap_conn_desc *desc) override {",
+            "  void onDisconnect(NimBLEServer *, ble_gap_conn_desc *desc) override {",
         ):
             start = 0
             found = 0
@@ -401,57 +353,102 @@ class DeferredEpochTests(unittest.TestCase):
 #include <cassert>
 #include <cstring>
 #include <cstdint>
+#include "ble_link_outbox.hpp"
 #include "deferred_notification_dispatch_policy.hpp"
 #define portENTER_CRITICAL(x) ((void)0)
 #define portEXIT_CRITICAL(x) ((void)0)
 #define portMUX_TYPE int
 #define portMUX_INITIALIZER_UNLOCKED 0
+#define CONFIG_BT_NIMBLE_MAX_CONNECTIONS 2
 template<class T> struct StartupConstructed { T value{}; };
 struct { void printf(const char *, ...) {} } Serial;
 namespace ui_scheduler { enum class WakeReason { Ble }; void notify(WakeReason) {} }
 struct NimBLECharacteristic {};
-constexpr uint16_t BLE_HS_CONN_HANDLE_NONE = 65535;
+using Link = ble_link_snapshot::Link;
+using LinkKey = ble_link_snapshot::Key;
+using Recipient = ble_link_snapshot::Recipient;
+constexpr uint16_t kAuthSubscription = 1;
+constexpr uint16_t kNavigationSubscription = 2;
+constexpr uint16_t kScreenSubscription = 4;
+constexpr uint16_t kAutomationSubscription = 8;
+NimBLECharacteristic authCh, *authCharacteristic = &authCh;
+NimBLECharacteristic *mapTransferStatusCharacteristic = nullptr;
+NimBLECharacteristic *screenConfigurationCharacteristic = nullptr;
+ble_link_snapshot::Registry registry;
+Link ownerLink() { return registry.byRole(ble_link_snapshot::Role::Owner); }
 std::atomic<bool> deferredNotificationEventReady{true}, deferredNotificationEventPending{false};
 std::atomic<uint32_t> deferredNotificationDrops{0};
-""" + extract("constexpr uint8_t kDeferredNotificationCapacity", "static struct ble_npl_event deferredNotificationEvent;") + extract(
-            "static bool enqueueDeferredNotification(", "static uint8_t deferredNotificationAvailableCapacity("
+""" + extract("// BEGIN deferred notification queue", "static struct ble_npl_event deferredNotificationEvent;") + extract(
+            "// BEGIN deferred notification enqueue", "// END deferred notification enqueue"
         ) + r"""
 using ble_notification_dispatch_policy::TransportResult;
-NimBLECharacteristic ch;
 uint8_t fresh = 42;
 int calls = 0;
-TransportResult sendWireNotification(NimBLECharacteristic *, uint16_t handle,
-                  const uint8_t *data, size_t, const char *, uint32_t epoch) {
-  assert(handle == 7 && epoch == notificationLinkEpoch);
+Link activeLink{};
+TransportResult sendWireNotification(NimBLECharacteristic *, Recipient recipient,
+                  uint16_t, const uint8_t *data, size_t, const char *) {
+  assert(recipient.link.handle == 7 && registry.owns(recipient));
   if (++calls == 1) return TransportResult::Retry;
   assert(*data == fresh);
   if (calls == 2) {
-    // Even a reset between dispatch and pop must preserve the new head.
-    retireDeferredNotifications();
-    assert(enqueueDeferredNotification(&ch, 7, &fresh, 1));
+    // Even a disconnect/retire and handle reuse between dispatch and complete
+    // must preserve the replacement link's new head.
+    registry.remove(activeLink);
+    retireLinkNotifications(activeLink);
+    activeLink = registry.admit(7, 3, 100, true);
+    assert(registry.setSession(activeLink, ble_link_snapshot::Role::Owner, 30, 3));
+    activeLink = registry.find(activeLink);
+    assert(enqueueDeferredNotification(&authCh, activeLink, &fresh, 1));
   }
   return TransportResult::Sent;
 }
 """ + extract("static void processDeferredNotifications() {", "static void deferredNotificationEventHandler(") + r"""
 int main() {
   uint8_t old = 1;
-  for (int i=0; i<8; ++i) assert(enqueueDeferredNotification(&ch, 7, &old, 1));
+  activeLink = registry.admit(7, 1, 100, true);
+  assert(registry.setSession(activeLink, ble_link_snapshot::Role::Owner, 10, 1));
+  activeLink = registry.find(activeLink);
+  for (int i = 0; i < ble_link_outbox::capacity; ++i) {
+    assert(enqueueDeferredNotification(&authCh, activeLink, &old, 1));
+  }
   processDeferredNotifications();
-  assert(deferredNotificationCount == 8);
-  auto epoch = notificationLinkEpoch;
-  retireDeferredNotifications();
-  assert(deferredNotificationCount == 0 && epoch != notificationLinkEpoch);
+  assert(deferredNotificationDepth() == ble_link_outbox::capacity);
+  const Link retired = activeLink;
+  registry.remove(retired);
+  retireLinkNotifications(retired);
+  assert(deferredNotificationDepth() == 0);
   processDeferredNotifications();
   assert(calls == 1);
-  assert(enqueueDeferredNotification(&ch, 7, &fresh, 1));
+  activeLink = registry.admit(7, 2, 100, true);
+  assert(retired != activeLink && !activeLink.owns(retired.recipient()));
+  assert(registry.setSession(activeLink, ble_link_snapshot::Role::Owner, 20, 2));
+  activeLink = registry.find(activeLink);
+  assert(enqueueDeferredNotification(&authCh, activeLink, &fresh, 1));
   processDeferredNotifications();
-  assert(deferredNotificationCount == 1);
+  assert(deferredNotificationDepth() == 1);
   processDeferredNotifications();
-  assert(calls == 3 && deferredNotificationCount == 0);
+  assert(calls == 3 && deferredNotificationDepth() == 0);
 }
 """
-        self.assertIn("linkEpoch != notificationLinkEpoch", source)
-        self.assertIn("retireDeferredNotifications();\n  deviceOwnership.resetConnection()", source)
+        disconnect = function_body(
+            source,
+            "void onDisconnect(NimBLEServer *, ble_gap_conn_desc *desc) override {",
+        )
+        self.assertLess(
+            disconnect.index("deviceOwnership.closeLink(link, now);"),
+            disconnect.index("retireLinkNotifications(link);"),
+        )
+        self.assertLess(
+            disconnect.index("retireLinkNotifications(link);"),
+            disconnect.index("xSemaphoreGive(deviceOwnershipMutex);"),
+        )
+        confirm = function_body(
+            source, "bool BLENavigationServer::confirmOwnershipPairing() {"
+        )
+        self.assertLess(
+            confirm.index("notifyAuthResponse("),
+            confirm.index("xSemaphoreGive(deviceOwnershipMutex);"),
+        )
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "epoch"
             subprocess.run(["c++", "-std=c++17", "-I", str(library), "-x", "c++",
