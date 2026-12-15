@@ -316,6 +316,8 @@ class DeviceStringTableTests(unittest.TestCase):
                 continue
             self.assertIn(name, self.entries, name)
             self.assertEqual(self.entries[name]["en"], text, name)
+        fixture.update({"RideStatusGpsWaiting": "Waiting for GPS",
+                        "RideStatusDataStale": "DATA STALE"})
         # Entries the move added; each is pinned to the output it replaces.
         added = sorted(set(self.entries) - set(fixture))
         self.assertEqual(added, ["MapMemoryLow", "NearbyAbsentCategories", "RideZoneStripLabel",

@@ -25,6 +25,18 @@ enum class ConnectionProfile : uint8_t {
   Transfer = 3,
 };
 
+// Production starts with the central's defaults. NimBLE cannot restore those
+// defaults mid-link. As after a transfer, keep Navigation until disconnect.
+constexpr ConnectionProfile nextLinkProfile(ConnectionProfile requested,
+                                            bool signedIn, bool transferOwner,
+                                            bool workoutWriter) {
+  if (!signedIn) return requested;
+  if (transferOwner) return ConnectionProfile::Transfer;
+  if (workoutWriter || requested == ConnectionProfile::Transfer)
+    return ConnectionProfile::Navigation;
+  return requested;
+}
+
 struct IntervalRange {
   uint16_t minimumUnits;
   uint16_t maximumUnits;

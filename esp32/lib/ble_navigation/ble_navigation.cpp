@@ -694,14 +694,6 @@ static void startHostHeartbeat() {
   }
 }
 
-#if !BLE_RADIO_CHARACTERIZATION
-static uint16_t transferProfileHandle = BLE_HS_CONN_HANDLE_NONE;
-// NimBLE reuses connection handles, so the handle alone cannot tell a new
-// link from the one that last carried a profile request; the link's connect
-// time distinguishes them.
-static uint32_t transferProfileLinkStartMs = 0;
-static bool transferProfileApplied = false;
-#endif
 // Start of the unauthenticated client's window (ble_connection_policy): set
 // when a link is accepted, and under the ownership lock when CONFIRM registers
 // ownership on it, in the same critical section that clears the pairing.
@@ -9815,47 +9807,41 @@ void BLENavigationServer::syncTransferConnectionProfile() {
   const bool sessionEnabled = deviceTransferHttp.isSessionEnabled();
   observeTransferWindow(sessionEnabled);
 #if !BLE_RADIO_CHARACTERIZATION
-  const Link transferOwner = ownerLink();
-  const uint16_t handle = transferOwner.handle;
-  if (pServer == nullptr || !connected || handle == BLE_HS_CONN_HANDLE_NONE) {
-    transferProfileHandle = BLE_HS_CONN_HANDLE_NONE;
-    transferProfileLinkStartMs = 0;
-    transferProfileApplied = false;
-    return;
+  using ble_radio_policy::ConnectionProfile;
+  // Only the update task changes the requests. Each physical link starts
+  // independently, even if NimBLE recycled its predecessor's handle.
+  struct Request {
+    LinkKey key{};
+    ConnectionProfile profile = ConnectionProfile::Unset;
+  };
+  static std::array<Request, ble_link_snapshot::kMaxLinks> requests{};
+  if (pServer == nullptr || !connected) return;
+  Registry::Slots links{};
+  withLinkRegistry(portMAX_DELAY, [&](Registry &r) { links = r.slots(); });
+  const bool workout = workout_telemetry_runtime::isCurrentWorkoutActive();
+  for (const Link &link : links) {
+    if (!link.connected || link.closing || !link.signedIn()) continue;
+    Request &request = requests[link.slot];
+    if (request.key != link) request = {link, ConnectionProfile::Unset};
+    const auto next = ble_radio_policy::nextLinkProfile(
+        request.profile, link.signedIn(),
+        sessionEnabled && link.role == LinkRole::Owner, workout && link.writer);
+    if (next == request.profile) continue;
+    const auto current = lookupLink(link);
+    if (!current.owns(link.recipient()) || current.writer != link.writer ||
+        current.role != link.role) continue;
+    const auto &params = ble_radio_policy::connectionParameters(next);
+    pServer->updateConnParams(link.handle, params.minimumIntervalUnits,
+                              params.maximumIntervalUnits, params.latency,
+                              params.supervisionTimeoutUnits);
+    request.profile = next;
+    // Records the request, not acceptance by the central.
+    (void)ride_diagnostics::record(
+        ride_diagnostics::Level::Info, "ble", "connection_profile",
+        next == ConnectionProfile::Transfer ? "{\"state\":\"transfer\"}"
+        : link.role == LinkRole::Watch ? "{\"state\":\"navigation\",\"role\":\"watch\"}"
+                                      : "{\"state\":\"navigation\",\"role\":\"owner\"}");
   }
-  const uint32_t linkStartMs = transferOwner.generation;
-  if (handle != transferProfileHandle ||
-      linkStartMs != transferProfileLinkStartMs) {
-    // A new link starts from the phone's defaults; request again if needed.
-    transferProfileHandle = handle;
-    transferProfileLinkStartMs = linkStartMs;
-    transferProfileApplied = false;
-  }
-  // Only the authenticated owner link gets the transfer profile: a link that
-  // has yet to authenticate keeps the phone's own parameters, so the AUTH
-  // exchange of the owner's reconnect during a transfer is not slowed by the
-  // relaxed interval and latency.
-  const bool transferActive = sessionEnabled && transferOwner.signedIn();
-  if (transferActive == transferProfileApplied)
-    return;
-  // During a transfer the Wi-Fi radio, TLS and SD hashing compete with BLE;
-  // the transfer profile's six-second supervision timeout keeps the owner
-  // link alive through that, and its zero latency keeps every connection
-  // event a chance to answer the phone. The navigation profile returns when
-  // the session ends on the same link.
-  const ble_radio_policy::ConnectionParameters &parameters =
-      ble_radio_policy::connectionParameters(
-          transferActive ? ble_radio_policy::ConnectionProfile::Transfer
-                         : ble_radio_policy::ConnectionProfile::Navigation);
-  pServer->updateConnParams(handle, parameters.minimumIntervalUnits,
-                            parameters.maximumIntervalUnits,
-                            parameters.latency,
-                            parameters.supervisionTimeoutUnits);
-  transferProfileApplied = transferActive;
-  (void)ride_diagnostics::record(
-      ride_diagnostics::Level::Info, "ble", "connection_profile",
-      transferActive ? "{\"state\":\"transfer\"}"
-                     : "{\"state\":\"navigation\"}");
 #endif
 }
 
@@ -9908,6 +9894,10 @@ BLEDebugStats BLENavigationServer::getDebugStats() const {
       radioDebugSnapshot.requestedConnectionProfile;
   portEXIT_CRITICAL(&radioDebugMux);
   return stats;
+}
+
+bool BLENavigationServer::hasRideWriter() const {
+  return writerLink().signedIn();
 }
 
 bool BLENavigationServer::isAuthenticated() const {
