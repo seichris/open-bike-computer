@@ -9008,8 +9008,7 @@ extension NavigationProtocolTests {
         assert(manager.transactionDisplay(for: otherBLE) == nil,
                "another connected device never displays device-a's active transaction")
 
-        // Let prepareFirmwareMaintenance observe the disconnect before reconnecting.
-        try? await Task.sleep(nanoseconds: 600_000_000)
+        // Reconnect synchronously, before the maintenance task can sample the outage.
 
         // 3. Reconnect device-a in maintenance mode; offer stays cleared while active display continues.
         packets.removeAll()
@@ -9417,7 +9416,7 @@ extension NavigationProtocolTests {
                "disconnected active transaction disables device actions")
 
         // Reconnect in maintenance mode and fail post-prepare to enter pending state.
-        try? await Task.sleep(nanoseconds: 600_000_000)
+        // Reconnect synchronously, before the maintenance task can sample the outage.
         packetsA.removeAll()
         dstsReplyA = maintenanceReady
         connectA(build: 1)

@@ -2176,14 +2176,16 @@ final class DeviceTransferManager {
             let result = try await performPrepareFirmwareMaintenance(
                 bleManager: bleManager, expectedDeviceID: expectedDeviceID,
                 progress: progress, status: status)
-            guard let lease = operationLease, bleManager.connectedDeviceID == lease.deviceID else {
+            guard let lease = operationLease, bleManager.isNavigationReady,
+                  bleManager.connectedDeviceID == lease.deviceID,
+                  bleManager.transferConnectionEpoch == result.epoch else {
                 throw DeviceOperationCoordinator.Failure.staleOwner
             }
             // The specialized OTA handshake above validates the maintenance
             // correlation and exact device before permitting this epoch change.
-            operationLease = try coordinator.rebindAfterMaintenance(lease, epoch: bleManager.transferConnectionEpoch)
+            operationLease = try coordinator.rebindAfterMaintenance(lease, epoch: result.epoch)
             firmwareMaintenancePrepared = true
-            return result
+            return result.correlation
         } catch {
             _ = await cleanupOperation(bleManager: bleManager)
             throw error
@@ -2195,7 +2197,7 @@ final class DeviceTransferManager {
         expectedDeviceID: String,
         progress: @MainActor (FirmwarePreparationEvent) -> Void,
         status: @escaping @MainActor (String) -> Void
-    ) async throws -> UInt32 {
+    ) async throws -> (correlation: UInt32, epoch: UInt64) {
         guard bleManager.isNavigationReady else {
             throw FirmwareUpdateError.deviceNotReady
         }
@@ -2251,24 +2253,34 @@ final class DeviceTransferManager {
 
         progress(.rebootPending(expectedCorrelation))
         status(String(localized: "waiting for firmware maintenance"))
-        var sawDisconnect = !bleManager.isNavigationReady
+        // A complete disconnect and reconnect can occur between polls. The
+        // connection epoch survives the gap, unlike a sample of readiness.
+        var probe: (epoch: UInt64, revision: UInt64)?
         for attempt in 0..<120 {
+            let currentEpoch = bleManager.transferConnectionEpoch
             if !bleManager.isNavigationReady {
-                sawDisconnect = true
                 if attempt % 8 == 0 {
                     bleManager.reconnectToLastDevice()
                 }
-            } else if sawDisconnect,
+            } else if currentEpoch != epoch,
                       bleManager.connectedDeviceID == expectedDeviceID {
-                _ = bleManager.requestDeviceTransferStatus(
-                    forMaintenanceReconnect: true
-                )
+                let revision = bleManager.deviceTransferStatusRevision
+                if bleManager.requestDeviceTransferStatus(forMaintenanceReconnect: true),
+                   probe?.epoch != currentEpoch {
+                    // Keep the first request's baseline so a slow reply can
+                    // still satisfy a later poll on the same connection.
+                    probe = (currentEpoch, revision)
+                }
                 try await Task.sleep(nanoseconds: 250_000_000)
-                if bleManager.firmwareMaintenanceActive,
-                   bleManager.firmwareMaintenanceCorrelation ==
-                    expectedCorrelation {
+                if let probe, probe.epoch == currentEpoch,
+                   bleManager.isNavigationReady,
+                   bleManager.transferConnectionEpoch == currentEpoch,
+                   bleManager.connectedDeviceID == expectedDeviceID,
+                   bleManager.deviceTransferStatusRevision != probe.revision,
+                   bleManager.firmwareMaintenanceActive,
+                   bleManager.firmwareMaintenanceCorrelation == expectedCorrelation {
                     status(String(localized: "firmware maintenance ready"))
-                    return expectedCorrelation
+                    return (expectedCorrelation, currentEpoch)
                 }
             }
             try await Task.sleep(nanoseconds: 500_000_000)

@@ -8142,14 +8142,38 @@ extension NavigationProtocolTests {
         assertEqual(observedCorrelation, 42, "correlation is recorded before reconnect")
         assert(waitingForMaintenanceReconnect,
                "firmware preparation accepts the reboot correlation")
+        bleManager.clearConnectionStateForTesting()
+        bleManager.setConnectedDeviceIDForTesting("device-a")
+        bleManager.isConnected = true
+        bleManager.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+            maximumWriteLength: 96,
+            canSend: { true },
+            write: { sentPackets.append($0) }
+        ))
+        assert(bleManager.transferConnectionEpoch != expectedEpoch, "reboot changes connection epoch")
+        sentPackets.removeAll()
         bleManager.isNavigationReady = true
         let maintenanceStatus = """
         {"enabled":false,"mode":"","capabilities":{"firmwareMaintenanceV1":true},"maintenance":{"supported":true,"active":true,"stage":"awaiting_authentication","correlation":42},"firmware":{"otaEligible":true,"eligibilityCode":"eligible"}}
         """
-        _ = bleManager.handleDeviceTransferStatusNotification(
-            Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) +
-                Data(maintenanceStatus.utf8)
-        )
+        func reportMaintenance(_ value: String) {
+            _ = bleManager.handleDeviceTransferStatusNotification(
+                Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) + Data(value.utf8)
+            )
+        }
+        func waitForProbe(_ count: Int) async {
+            for _ in 0..<500 {
+                if sentPackets.filter({ $0 == Data("DSTS".utf8) }).count >= count { return }
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            assert(false, "expected maintenance status request number \(count)")
+        }
+        // A status cached before the first probe cannot authorize a transfer.
+        reportMaintenance(maintenanceStatus)
+        await waitForProbe(2)
+        reportMaintenance(maintenanceStatus.replacingOccurrences(of: "42", with: "43"))
+        await waitForProbe(3)
+        reportMaintenance(maintenanceStatus)
         do {
             try await preparation.value
         } catch {
