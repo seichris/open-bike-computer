@@ -301,6 +301,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         let canRetainReadySession = transportStateMachine.isReady &&
             incoming.deviceID != nil && credential?.deviceID == incoming.deviceID
         if !canRetainReadySession {
+            if state == .scanning { central.stopScan() }
             reconnectTask?.cancel()
             reconnectTask = nil
             operationTimeoutTask?.cancel()

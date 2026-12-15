@@ -121,6 +121,20 @@ enum Tests {
             expect(f.prepares.count == 1 && f.link.testDemand.navigationActive,
                    "same-device repair resumes navigation without a workout update")
         }
+        await run("an explicit clear stops discovery of the legacy device") {
+            let f = Fixture(); defer { f.close() }
+            let link = WatchDeviceLink(credentialStore: WatchControllerCredentialStore(),
+                                       defaults: f.defaults, sleep: { try await f.clock.sleep($0) })
+            defer { link.testDispose() }
+            link.setWorkoutDemand(true)
+            expect(link.testCentral.isScanning, "legacy single credential can start a scan")
+            let cleared = WatchSelectedBikeComputerV1(revision: 1, deviceID: nil)
+            link.receiveApplicationContext([
+                WatchSelectedBikeComputerV1.applicationContextKey: try! JSONEncoder().encode(cleared)
+            ])
+            expect(!link.testCentral.isScanning && link.state == .notEnrolled,
+                   "clearing the selection also retires the active scan")
+        }
         await run("a first explicit clear revokes the single-credential fallback") {
             let f = Fixture(); defer { f.close() }
             f.link.testUseLegacySelection()
