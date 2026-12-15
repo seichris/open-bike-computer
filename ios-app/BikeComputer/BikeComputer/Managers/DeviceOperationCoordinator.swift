@@ -12,9 +12,10 @@ final class DeviceOperationCoordinator {
         let connectionEpoch: UInt64
     }
     enum Failure: LocalizedError {
-        case busy, cleanupUnresolved, staleOwner
+        case busy, cleanupUnresolved, staleOwner, wifiPending
         var errorDescription: String? {
             switch self {
+            case .wifiPending: return String(localized: "Finish the previous Wi-Fi request on your iPhone, then try again.")
             case .busy: return String(localized: "Another device operation still owns the transfer session.")
             case .cleanupUnresolved: return String(localized: "Reconnect to the previous device and confirm its transfer mode has ended before starting another operation.")
             case .staleOwner: return String(localized: "The transfer device or connection changed. Reconnect before retrying.")
@@ -123,6 +124,8 @@ final class DeviceOperationCoordinator {
         transferGeneration = nil
         defaults.removeObject(forKey: key)
     }
+    var hasPendingApply: Bool { !pendingApplies.isEmpty }
+
     var isCleanupComplete: Bool {
         lease == nil && unresolved == nil && !unreadableCleanupRecord &&
             claims.isEmpty && pendingApplies.isEmpty
@@ -206,6 +209,7 @@ final class DeviceOperationCoordinator {
         return retain(operationID: operationID)
     }
     func acquire(deviceID: String, mode: String, epoch: UInt64) throws -> Lease {
+        guard !hasPendingApply else { throw Failure.wifiPending }
         guard lease == nil else { throw Failure.busy }
         guard unresolved == nil, !unreadableCleanupRecord else { throw Failure.cleanupUnresolved }
         let value = Lease(id: UUID(), deviceID: deviceID, mode: mode, connectionEpoch: epoch)
@@ -250,7 +254,8 @@ final class DeviceOperationCoordinator {
         removeConfiguration(ssid)
     }
     func beginApply(_ value: Lease) throws -> UUID {
-        guard owns(value), pendingApplies.isEmpty else { throw Failure.busy }
+        guard owns(value), claims.contains(value.id) else { throw Failure.staleOwner }
+        guard !hasPendingApply else { throw Failure.wifiPending }
         let id = UUID()
         pendingApplies.insert(id)
         return id

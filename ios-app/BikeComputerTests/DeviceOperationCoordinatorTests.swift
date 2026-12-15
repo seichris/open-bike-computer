@@ -19,10 +19,19 @@ struct DeviceOperationCoordinatorTests {
             fatalError("cross-board same-SSID contention admitted")
         } catch DeviceOperationCoordinator.Failure.busy { }
         let pending = try owner.beginApply(first)
+        do {
+            _ = try owner.beginApply(first)
+            fatalError("overlapping Wi-Fi prompt admitted")
+        } catch DeviceOperationCoordinator.Failure.wifiPending { }
         owner.finish(first, remoteClear: true)
+        precondition(owner.hasPendingApply)
+        do {
+            _ = try owner.acquire(deviceID: "board-A", mode: "diagnostics", epoch: 1)
+            fatalError("new download admitted before late callback")
+        } catch DeviceOperationCoordinator.Failure.wifiPending { }
         precondition(owner.lease == first && removals.isEmpty, "pending apply owns the generation")
         owner.finishApply(pending, for: first)
-        precondition(removals == ["BikeComputer-Transfer"])
+        precondition(!owner.hasPendingApply && removals == ["BikeComputer-Transfer"])
         let next = try owner.acquire(deviceID: "board-B", mode: "debug", epoch: 2)
         try owner.configure("BikeComputer-Transfer", for: next)
         owner.release(upload)

@@ -81,6 +81,46 @@
         }
       }
     },
+    "Finish the previous Wi-Fi request on your iPhone, then try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schließe die vorherige WLAN-Anfrage auf deinem iPhone ab und versuche es erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Responde a la solicitud de Wi-Fi anterior en tu iPhone y vuelve a intentarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Répondez à la demande Wi-Fi précédente sur votre iPhone, puis réessayez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rispondi alla richiesta Wi-Fi precedente sull’iPhone, poi riprova."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先在 iPhone 上处理上一次的无线局域网请求，然后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先在 iPhone 上處理上一次的 Wi-Fi 要求，然後再試一次。"
+          }
+        }
+      }
+    },
     "In Settings > Bluetooth, forget only this Bicino. If unsure which device it is, cancel." : {
       "localizations" : {
         "de" : {
@@ -49965,6 +50005,46 @@
         }
       }
     },
+    "Preparing Bicino for the download…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino wird auf den Download vorbereitet…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparando Bicino para la descarga…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Préparation de Bicino pour le téléchargement…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparazione di Bicino per il download…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在准备从 Bicino 下载…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在準備從 Bicino 下載…"
+          }
+        }
+      }
+    },
     "Preparing Support Bundle…" : {
       "localizations" : {
         "de" : {
@@ -54327,6 +54407,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在解析邊界建築關係"
+          }
+        }
+      }
+    },
+    "Restarting Bicino’s Wi-Fi. Tap Join again when asked." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das WLAN von Bicino wird neu gestartet. Tippe bei Aufforderung erneut auf „Verbinden“."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reiniciando la red Wi-Fi de Bicino. Vuelve a tocar «Conectar» cuando se te solicite."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redémarrage du Wi-Fi de Bicino. Touchez à nouveau « Rejoindre » à l’invite."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riavvio del Wi-Fi di Bicino. Tocca di nuovo «Accedi» quando richiesto."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在重启 Bicino 的无线局域网。出现提示时，请再次轻点“加入”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在重新啟動 Bicino 的 Wi-Fi。出現提示時，請再次點一下「加入」。"
           }
         }
       }
@@ -66630,6 +66750,46 @@
         }
       }
     },
+    "Tap Join when your iPhone asks to connect to Bicino." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tippe auf „Verbinden“, wenn dein iPhone die Verbindung mit Bicino anfragt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toca «Conectar» cuando el iPhone te pregunte si quieres conectarte a Bicino."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touchez « Rejoindre » lorsque votre iPhone propose de se connecter à Bicino."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tocca «Accedi» quando l’iPhone chiede di connettersi a Bicino."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当 iPhone 询问是否加入 Bicino 网络时，请轻点“加入”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "當 iPhone 詢問是否加入 Bicino 網路時，請點一下「加入」。"
+          }
+        }
+      }
+    },
     "Tap to Switch Screens" : {
       "localizations" : {
         "de" : {
@@ -78180,6 +78340,46 @@
         }
       }
     },
+    "Verifying the connection to Bicino…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verbindung mit Bicino wird überprüft…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificando la conexión con Bicino…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérification de la connexion à Bicino…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifica della connessione a Bicino…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在验证与 Bicino 的连接…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在驗證與 Bicino 的連線…"
+          }
+        }
+      }
+    },
     "Verifying topographic contours…" : {
       "localizations" : {
         "de" : {
@@ -82662,6 +82862,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的團體騎行已準備就緒。由於無法產生路線預覽，邀請將使用標準連結。"
+          }
+        }
+      }
+    },
+    "Your iPhone stayed on another Wi-Fi network. Keep Bicino nearby and try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein iPhone blieb mit einem anderen WLAN verbunden. Lass Bicino in der Nähe und versuche es erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu iPhone sigue conectado a otra red Wi-Fi. Mantén Bicino cerca y vuelve a intentarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre iPhone est resté connecté à un autre réseau Wi-Fi. Gardez Bicino à proximité et réessayez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il tuo iPhone è rimasto connesso a un’altra rete Wi-Fi. Tieni Bicino vicino e riprova."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 iPhone 仍连接着其他无线局域网。请将 Bicino 放在附近并重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 iPhone 仍連接其他 Wi-Fi 網路。請將 Bicino 放在附近並再試一次。"
           }
         }
       }

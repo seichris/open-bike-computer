@@ -996,6 +996,8 @@ struct NavigationProtocolTests {
         testSecureRendererBenchmarkProtocol()
         testRendererCrossRunRetainedMemoryPolicy()
         testDeviceNetworkJoinTimeoutPolicy()
+        await testDeviceNetworkApplyGate()
+        await testDiagnosticsHotspotRestart()
         await testDeviceNetworkStaleAssociationPolicy()
         testDeviceTransferLinkRebindPolicy()
         testSecureRendererBenchmarkReadiness()
