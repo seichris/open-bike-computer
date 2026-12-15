@@ -8679,7 +8679,11 @@ extension NavigationProtocolTests {
                 session.invalidateAndCancel()
                 FirmwarePausedDownloadProtocol.onStart = nil
             }
-            let manager = FirmwareUpdateManager(defaults: defaults, session: session)
+            // Isolate persistent transfer ownership as well as the pending update.
+            let manager = FirmwareUpdateManager(
+                defaults: defaults, session: session,
+                operationCoordinator: DeviceOperationCoordinator(defaults: defaults)
+            )
             let image = Data("abc".utf8)
             let manifest = FirmwareReleaseManifest(
                 schemaVersion: 1, target: "WAVESHARE_AMOLED_175", version: "0.4.0",
@@ -8885,7 +8889,10 @@ extension NavigationProtocolTests {
             session.invalidateAndCancel()
             FirmwarePausedDownloadProtocol.onStart = nil
         }
-        let manager = FirmwareUpdateManager(defaults: defaults, session: session)
+        let manager = FirmwareUpdateManager(
+            defaults: defaults, session: session,
+            operationCoordinator: DeviceOperationCoordinator(defaults: defaults)
+        )
         let image = Data("abc".utf8)
         let manifest = FirmwareReleaseManifest(
             schemaVersion: 1,
@@ -9129,7 +9136,10 @@ extension NavigationProtocolTests {
             FirmwarePausedDownloadProtocol.onStart = nil
         }
 
-        let manager = FirmwareUpdateManager(defaults: defaults, session: session)
+        let manager = FirmwareUpdateManager(
+            defaults: defaults, session: session,
+            operationCoordinator: DeviceOperationCoordinator(defaults: defaults)
+        )
         let image = Data("abc".utf8)
         let manifest = FirmwareReleaseManifest(
             schemaVersion: 1,

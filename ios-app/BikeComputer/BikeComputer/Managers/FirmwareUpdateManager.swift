@@ -515,7 +515,7 @@ final class FirmwareUpdateManager: ObservableObject {
 
     private let defaults: UserDefaults
     private let session: URLSession
-    private let deviceTransferManager = DeviceTransferManager()
+    private let deviceTransferManager: DeviceTransferManager
     private struct OfferContext: Equatable {
         let deviceID: String
         let epoch: UInt64
@@ -568,7 +568,12 @@ final class FirmwareUpdateManager: ObservableObject {
     @Published private var statusDeviceID: String?
     @Published private var busyDeviceID: String?
 
-    init(defaults: UserDefaults = .standard, session: URLSession = .shared) {
+    init(
+        defaults: UserDefaults = .standard,
+        session: URLSession = .shared,
+        operationCoordinator: DeviceOperationCoordinator? = nil
+    ) {
+        self.deviceTransferManager = DeviceTransferManager(coordinator: operationCoordinator)
         self.defaults = defaults
         self.session = session
         self.manifestBaseURLString = defaults.string(forKey: Defaults.manifestBaseURLKey) ?? Defaults.defaultManifestBaseURL
