@@ -1,3 +1,4 @@
+#include "maps/src/mapProbeDiagnostics.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cassert>
@@ -18,6 +19,7 @@
 static bool failNextAllocation=false, failFilename=false;
 static bool failBuffer=false, failBinary=false, failValidation=false, cancelled=false;
 static bool failReplacementOnCancel=false, failPoiReplacement=false;
+static bool failGrid=false, failOffset=false;
 static bool rejectPoi=false, throwPoi=false, gridSucceeds=false;
 static unsigned poiCalls=0;
 static unsigned liveBlocks=0, liveBuffers=0;
@@ -52,7 +54,7 @@ struct Box { Point16 min,max; };
 struct Polygon { uint16_t color=0; uint8_t maxZoom=0,typeId=0; Box bbox; std::vector<Point16> points; };
 struct Polyline:Polygon { uint8_t width=1; };
 namespace map_byte_order {
-uint16_t readLe16(const uint8_t *p) { return p[0] | (p[1] << 8); }
+uint16_t readLe16(const uint8_t *p) { if(failOffset){failNextAllocation=true; return 1;} return p[0] | (p[1] << 8); }
 int16_t readLeI16(const uint8_t *p) { return static_cast<int16_t>(readLe16(p)); }
 }
 // Validation and layer decoding are fault-injection boundaries in this harness.
@@ -101,6 +103,8 @@ class Maps {
 public:
   using MapFile = std::unique_ptr<char, decltype(&free)>;
   struct MapBlock {
+    map_probe_diagnostics::Code readCode = map_probe_diagnostics::Code::BlockInvalid;
+    size_t retainedFileBytes=0;
     bool inView=false;
     uint8_t formatVersion=1;
     int labelData=0, contourData=0;
@@ -132,7 +136,10 @@ public:
   void parseStrUntil(char *,char,char *) {}
   int16_t parseInt16(char *) { return 0; }
   bool parseCoords(char *,std::vector<Point16> &) { return false; }
-  bool buildPolygonGrid(MapBlock *) { return gridSucceeds; }
+  bool buildPolygonGrid(MapBlock *) {
+    if(failGrid) throw std::bad_alloc();
+    return gridSucceeds;
+  }
 };
 // PRODUCTION_READER
 #undef free
@@ -153,15 +160,26 @@ int main(int argc,char **argv) {
     rejectPoi=fault=="poi-reject" || fault=="poi-replacement";
     throwPoi=fault=="poi-allocation";
     failPoiReplacement=fault=="poi-replacement";
-    assert(rejectPoi || throwPoi || fault=="poi-success");
+    failOffset=fault=="offset";
+    failGrid=fault=="grid";
+    assert(rejectPoi || throwPoi || failGrid || failOffset || fault=="poi-success");
   }
   auto *owned = static_cast<char *>(heap_caps_malloc(sizeof(bytes), MALLOC_CAP_SPIRAM));
   assert(owned);
   std::memcpy(owned, bytes, sizeof(bytes));
-  Maps::MapBlock *block=maps.readMapBlockBinary(Maps::MapFile(owned, &trackedFree), sizeof(bytes));
+  Maps::MapBlock *block=nullptr;
+  try {
+    block=maps.readMapBlockBinary(Maps::MapFile(owned, &trackedFree), sizeof(bytes));
+  } catch (const std::bad_alloc &) {
+    assert(fault=="poi-allocation" || fault=="poi-replacement" ||
+           fault=="replacement" || fault=="offset" || fault=="grid");
+    assert(!liveBuffers && !liveBlocks);
+    return 0;
+  }
+  assert(fault=="poi-reject" || fault=="poi-success");
   assert(binaryValidations == 1);
   const bool success=fault=="poi-success";
-  assert(maps.isMapFound==success);
+  assert((block->readCode==map_probe_diagnostics::Code::Ok)==success);
   assert(block->formatVersion==(success ? 6:1));
   assert(block->poiData.records.size()==(success ? 1U:0U));
   assert(bool(block->binaryFile)==success);
@@ -177,10 +195,13 @@ int main(int argc,char **argv) {
   failBuffer=fault=="buffer";
   cancelled=fault=="cancel";
   if (fault=="missing") path += "-missing";
-  const bool expectException=failFilename || failBinary || failValidation;
+  const bool expectException=failFilename || failBinary || failValidation || failBuffer;
   bool threw=false;
   Maps maps;
-  try { delete maps.readMapBlock(path); }
+  try {
+    std::unique_ptr<Maps::MapBlock> block(maps.readMapBlock(path));
+    if (fault=="missing") assert(block->readCode==map_probe_diagnostics::Code::BlockNotFound);
+  }
   catch (const std::bad_alloc &) { threw=true; }
   assert(threw==expectException);
 #endif

@@ -32,6 +32,17 @@ int main() {
   assert(nextAdvertisingMode(AdvertisingMode::Slow, 0, true) ==
          AdvertisingMode::Fast);
 
+  using Profile = ConnectionProfile;
+  // Each new link starts at Unset. Neither a pending auth nor Music alone
+  // should change it. A paused workout still has an active writer.
+  static_assert(nextLinkProfile(Profile::Unset, false, true, true) == Profile::Unset);
+  static_assert(nextLinkProfile(Profile::Unset, true, false, false) == Profile::Unset);
+  static_assert(nextLinkProfile(Profile::Unset, true, false, true) == Profile::Navigation);
+  static_assert(nextLinkProfile(Profile::Navigation, true, false, true) == Profile::Navigation);
+  static_assert(nextLinkProfile(Profile::Navigation, true, false, false) == Profile::Navigation);
+  static_assert(nextLinkProfile(Profile::Navigation, true, true, true) == Profile::Transfer);
+  static_assert(nextLinkProfile(Profile::Transfer, true, false, false) == Profile::Navigation);
+
   assert(connectionProfile(true) == ConnectionProfile::Navigation);
   assert(connectionProfile(false) == ConnectionProfile::Idle);
   assert(connectionParameters(ConnectionProfile::Navigation).latency == 0);

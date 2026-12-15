@@ -809,6 +809,7 @@ struct WatchDeviceMetadataV1: Codable, Equatable, Sendable {
 struct WatchSelectedBikeComputerV1: Codable, Equatable, Sendable {
     static let schemaVersion = 1
     static let applicationContextKey = "watchSelectedBikeComputerV1"
+    static let receiptContextKey = "watchAcceptedBikeComputerV1"
 
     let schema: Int
     let revision: UInt64
@@ -847,8 +848,74 @@ struct WatchSelectedBikeComputerV1: Codable, Equatable, Sendable {
         try PropertyListDecoder().decode(Self.self, from: data).validated()
     }
 
+    /// The paired Watch reports the selection it actually retained, including
+    /// an explicit clear. Only the phone chooses a device. A restored phone can
+    /// have a lower counter, or reuse a revision for a different selection.
+    static func phoneSelection(
+        deviceID: String?,
+        current: Self?,
+        watchReceipt: Data?
+    ) throws -> Self {
+        let receipt = watchReceipt.flatMap { try? decode($0) }
+        let floor = max(current?.revision ?? 0, receipt?.revision ?? 0)
+        if let current, current.deviceID == deviceID?.lowercased(),
+           current.revision == floor,
+           receipt?.revision != floor || receipt == current {
+            return current
+        }
+        guard floor < UInt64.max else {
+            throw WatchControllerContractError.invalidEnvelope
+        }
+        return try Self(revision: floor + 1, deviceID: deviceID)
+    }
+
     func selects(_ credential: WatchControllerCredentialV1) -> Bool {
         deviceID == credential.deviceID
+    }
+}
+
+/// A cached outgoing WCSession context is not proof a restored phone still
+/// has it. Send a distinct update once per disagreement, even when the Watch
+/// kept its selection. Repeated stale contexts from older phones must settle.
+struct WatchSelectionReceiptPublisherV1 {
+    private enum Mismatch: Equatable {
+        case invalid
+        case staleOrConflicting(WatchSelectedBikeComputerV1)
+    }
+
+    private var lastMismatch: Mismatch?
+
+    mutating func publish(
+        selection: WatchSelectedBikeComputerV1,
+        received: [String: Any],
+        outgoing: [String: Any],
+        update: ([String: Any]) throws -> Void
+    ) throws {
+        typealias Selection = WatchSelectedBikeComputerV1
+        let mismatch: Mismatch?
+        if let value = received[Selection.applicationContextKey] {
+            if let data = value as? Data, let incoming = try? Selection.decode(data) {
+                mismatch = incoming == selection ? nil : .staleOrConflicting(incoming)
+            } else {
+                mismatch = .invalid
+            }
+        } else {
+            mismatch = nil
+        }
+        let existing = (outgoing[Selection.receiptContextKey] as? Data)
+            .flatMap { try? Selection.decode($0) }
+        let needsReplay = mismatch != nil && mismatch != lastMismatch
+        if existing != selection || needsReplay {
+            var context = outgoing
+            context[Selection.receiptContextKey] = try selection.encoded()
+            if needsReplay {
+                // A repeated payload can be coalesced by WatchConnectivity.
+                context["watchSelectionReplayV1"] = UUID().uuidString
+            }
+            try update(context)
+        }
+        // Only suppress duplicates after WCSession accepts the update.
+        lastMismatch = mismatch
     }
 }
 

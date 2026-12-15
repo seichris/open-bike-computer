@@ -85,6 +85,68 @@ enum Tests {
         }.map(\.data)
     }
     static func main() async {
+        await run("a retained clear rejects a stale phone until selection reconciliation") {
+            let f = Fixture(); defer { f.close() }
+            @MainActor func deliver(_ revision: Int, _ id: String?) {
+                let selection = WatchSelectedBikeComputerV1(revision: revision, deviceID: id)
+                f.link.receiveApplicationContext([
+                    WatchSelectedBikeComputerV1.applicationContextKey: try! JSONEncoder().encode(selection)
+                ])
+            }
+            deliver(23, nil)
+            deliver(11, device)
+            f.link.setWorkoutDemand(true)
+            expect(f.link.state == .notEnrolled && f.prepares.isEmpty,
+                   "a retained clear blocks even a single stored credential")
+            expect(f.link.selectedBikeComputerEnvelope?.revision == 23,
+                   "receipt reports the retained clear, never the stale incoming revision")
+            deliver(24, device)
+            expect(f.prepares.count == 1 && f.link.testDemand.workoutActive,
+                   "new selection resumes the original demand")
+            deliver(23, nil)
+            deliver(24, device)
+            expect(f.prepares.count == 1 && f.link.selectedBikeComputerEnvelope?.deviceID == device,
+                   "reordered and duplicate contexts cannot restart or undo the repair")
+        }
+        await run("a corrected same-bike selection restores navigation after a conflict") {
+            let f = Fixture(); defer { f.close() }
+            let key = WatchSelectedBikeComputerV1.applicationContextKey
+            let conflict = WatchSelectedBikeComputerV1(revision: 1, deviceID: String(repeating: "0", count: 32))
+            f.link.receiveApplicationContext([key: try! JSONEncoder().encode(conflict)])
+            expect(f.releases == [f.id], "conflicting selection releases the direct writer")
+            f.link.setNavigationDemand(true)
+            expect(f.prepares.isEmpty, "repeated demand cannot bypass a conflict")
+            let repaired = WatchSelectedBikeComputerV1(revision: 3, deviceID: device)
+            f.link.receiveApplicationContext([key: try! JSONEncoder().encode(repaired)])
+            expect(f.prepares.count == 1 && f.link.testDemand.navigationActive,
+                   "same-device repair resumes navigation without a workout update")
+        }
+        await run("an explicit clear stops discovery of the legacy device") {
+            let f = Fixture(); defer { f.close() }
+            let link = WatchDeviceLink(credentialStore: WatchControllerCredentialStore(),
+                                       defaults: f.defaults, sleep: { try await f.clock.sleep($0) })
+            defer { link.testDispose() }
+            link.setWorkoutDemand(true)
+            expect(link.testCentral.isScanning, "legacy single credential can start a scan")
+            let cleared = WatchSelectedBikeComputerV1(revision: 1, deviceID: nil)
+            link.receiveApplicationContext([
+                WatchSelectedBikeComputerV1.applicationContextKey: try! JSONEncoder().encode(cleared)
+            ])
+            expect(!link.testCentral.isScanning && link.state == .notEnrolled,
+                   "clearing the selection also retires the active scan")
+        }
+        await run("a first explicit clear revokes the single-credential fallback") {
+            let f = Fixture(); defer { f.close() }
+            f.link.testUseLegacySelection()
+            let cleared = WatchSelectedBikeComputerV1(revision: 1, deviceID: nil)
+            f.link.receiveApplicationContext([
+                WatchSelectedBikeComputerV1.applicationContextKey: try! JSONEncoder().encode(cleared)
+            ])
+            expect(f.link.testCentral.cancellations.contains(f.peer.identifier),
+                   "an explicit clear disconnects the legacy writer")
+            expect(f.releases == [f.id] && f.link.state == .notEnrolled && f.prepares.isEmpty,
+                   "no implicit fallback survives an explicit clear")
+        }
         await run("ineligible Watch never prepares and releases terminal demand locally") {
             for wrongDevice in [false, true] {
                 let f = Fixture(); defer { f.close() }
@@ -1247,6 +1309,54 @@ enum Tests {
                 expect(f.prepares.count == asks,
                        "ask \(asks) waits only for its \(delay) s backoff, not the reconnect timer too")
             }
+        }
+        await run("only repeated silence suspends the phone navigation hold") {
+            let f = Fixture(); defer { f.close() }
+            f.link.completeInitialDemandRestoration()
+            f.link.setDemand(navigation: false, workout: true)
+            handBack(f)
+            guard let id = f.prepares.first else {
+                expect(false, "missing successor preparation")
+                return
+            }
+            var recoveries: [String] = []
+            f.link.onTransportDiagnostic = { event in
+                if event.kind == .recovery, let reason = event.reason { recoveries.append(reason) }
+            }
+            let old = f.link.testRequest(id)
+            await settle(); f.clock.advance(by: .seconds(5)); await settle()
+            f.clock.advance(by: .seconds(1)); await settle()
+            expect(f.prepares.count == 2 && f.link.testCentral.connections.isEmpty,
+                   "one timeout retries without taking over")
+            f.link.directRidePreparationDidRespond(request: old,
+                response: .init(requestID: old.requestID, accepted: true))
+            expect(f.link.testCentral.connections.isEmpty, "stale grant ignored")
+            f.clock.advance(by: .seconds(5)); await settle()
+            f.clock.advance(by: .seconds(2)); await settle()
+            expect(f.link.testCentral.connections.count == 1 && !f.link.state.isReady,
+                   "repeated silence permits a connection attempt but grants no lease")
+            expect(recoveries == ["phonePreparationTimeout"], "one diagnostic on suspension")
+        }
+        await run("phone navigation reply resets unanswered preparation count") {
+            let f = Fixture(); defer { f.close() }
+            f.link.completeInitialDemandRestoration()
+            f.link.setDemand(navigation: false, workout: true)
+            handBack(f)
+            guard let id = f.prepares.first else {
+                expect(false, "missing successor preparation")
+                return
+            }
+            await settle(); f.clock.advance(by: .seconds(5)); await settle()
+            f.clock.advance(by: .seconds(1)); await settle()
+            let current = f.link.testRequest(id)
+            f.link.directRidePreparationDidRespond(request: current,
+                response: .init(requestID: current.requestID, accepted: false,
+                                errorCode: "phone_navigation_active"))
+            await settle(); f.clock.advance(by: .seconds(2)); await settle()
+            f.clock.advance(by: .seconds(5)); await settle()
+            f.clock.advance(by: .seconds(4)); await settle()
+            expect(f.prepares.count == 4 && f.link.testCentral.connections.isEmpty,
+                   "timeouts separated by a current rejection do not allow takeover")
         }
         await run("a held ride notices at once that the phone became unreachable") {
             let f = Fixture(); defer { f.close() }

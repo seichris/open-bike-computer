@@ -659,6 +659,41 @@
         "source": "mapAvailabilityMessage.hpp Message::update, LV_ALIGN_TOP_MID at 18% of the screen height, 8 px padding, 29 px title and 4 px row gap. See map-availability renders."
       }
     },
+    "MapMemoryLow": {
+      "round466": {
+        "font": 18,
+        "x": 53,
+        "y": 222,
+        "width": 360,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "derived",
+        "source": "mainScr.cpp createMainScr centres mapMemoryNotice on mainScreen at width 360 with Montserrat 18."
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 25,
+        "y": 240,
+        "width": 360,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "derived",
+        "source": "mainScr.cpp createMainScr centres mapMemoryNotice on mainScreen at width 360 with Montserrat 18."
+      },
+      "epaper480x800": {
+        "font": 18,
+        "x": 60,
+        "y": 389,
+        "width": 360,
+        "lines": 1,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "derived",
+        "source": "mainScr.cpp createMainScr centres mapMemoryNotice on mainScreen at width 360 with Montserrat 18."
+      }
+    },
     "MapShutdownDeferred": {
       "round466": {
         "font": 14,
@@ -2873,6 +2908,36 @@
       }
     },
     {
+      "name": "RideStatusGpsWaiting",
+      "group": "RideStats",
+      "en": "Waiting for GPS",
+      "note": "Waiting for initial position data from a connected writer.",
+      "label": "RideStatus",
+      "translations": {
+        "de": "Warte auf GPS",
+        "es": "Buscando GPS",
+        "fr": "Attente GPS",
+        "it": "Attesa GPS",
+        "zh-Hans": "等待 GPS",
+        "zh-Hant": "等待 GPS"
+      }
+    },
+    {
+      "name": "RideStatusDataStale",
+      "group": "RideStats",
+      "en": "DATA STALE",
+      "note": "A workout writer holds the lease but current workout data is unavailable.",
+      "label": "RideStatus",
+      "translations": {
+        "de": "DATEN ALT",
+        "es": "SIN DATOS",
+        "fr": "EN ATTENTE",
+        "it": "DATI VECCHI",
+        "zh-Hans": "等待数据",
+        "zh-Hant": "等待資料"
+      }
+    },
+    {
       "name": "RideStatusLinkLost",
       "group": "RideStats",
       "en": "LINK LOST",
@@ -4416,6 +4481,21 @@
         "it": "Spegnimento rinviato\n\nLascia il dispositivo acceso",
         "zh-Hans": "已推迟关机\n\n请保持设备开启",
         "zh-Hant": "已延後關機\n\n請保持裝置開啟"
+      }
+    },
+    {
+      "name": "MapMemoryLow",
+      "group": "MapMessages",
+      "en": "Map memory low - retrying",
+      "note": "Map screen. Not enough working memory to show the map. The device will try again automatically.",
+      "label": "MapMemoryLow",
+      "translations": {
+        "de": "Karte: wenig Speicher. Neuer Versuch",
+        "es": "Mapa: poca memoria. Reintentando",
+        "fr": "Carte : mémoire faible. Nouvel essai",
+        "it": "Mappa: poca memoria. Riprovo",
+        "zh-Hans": "地图内存不足，正在重试",
+        "zh-Hant": "地圖記憶體不足，正在重試"
       }
     },
     {

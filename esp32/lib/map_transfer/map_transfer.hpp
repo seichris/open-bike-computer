@@ -282,6 +282,7 @@ public:
   // map's stream_settle_cleanup: moving the pointer would push that root out.
   InstallStatus settleSelectionStreamMaps() const;
   bool hasInterruptedActivation() const;
+  bool hasPendingSelectionActivation(const ActiveMapSelection &selection) const;
   InstallStatus readActiveMap(ActiveMapSelection &selection) const;
   // Signed streams persist their manifest receipt in the active pointer.
   // Legacy archives predate that pointer field, so use the bounded canonical
@@ -470,7 +471,9 @@ private:
   }
   bool dirExists(const std::string &path) const;
   bool fileSize(const std::string &path, uint64_t &size) const;
-  bool fileSha256Hex(const std::string &path, std::string &hex) const;
+  enum class HashSource { Metadata, Payload };
+  bool fileSha256Hex(const std::string &path, std::string &hex,
+                     HashSource source) const;
   bool writeTextFile(const std::string &path, const std::string &text) const;
   bool readTextFile(const std::string &path, std::string &text,
                     size_t maxBytes) const;

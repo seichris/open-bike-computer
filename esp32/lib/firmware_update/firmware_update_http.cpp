@@ -1,3 +1,4 @@
+#include "../device_transfer/snapshot_lock.hpp"
 #include "firmware_metadata_compatibility.hpp"
 #include "firmware_update_http.hpp"
 #include "firmware_update_policy.hpp"
@@ -331,6 +332,7 @@ FirmwareUpdateStatus FirmwareUpdateHttpServer::status() const {
   const esp_partition_t *inactive = partitions.inactive;
 
   lockState();
+  device_transfer::SnapshotLock stateLock([this] { unlockState(); });
   FirmwareUpdateStatus snapshot;
   snapshot.status = status_;
   snapshot.target = firmware_metadata::target();
@@ -352,7 +354,7 @@ FirmwareUpdateStatus FirmwareUpdateHttpServer::status() const {
   snapshot.sha256 = actualSha256_.empty() ? expectedSha256_ : actualSha256_;
   snapshot.errorCode = errorCode_;
   snapshot.errorMessage = errorMessage_;
-  unlockState();
+  stateLock.release();
   return snapshot;
 }
 

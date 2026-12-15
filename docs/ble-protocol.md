@@ -258,6 +258,23 @@ deadline policy applies when an attempt moves between foreground and background.
 | Disconnecting | Wait for a real boundary under the five-second cancellation warning policy. |
 | Disconnected | Require a fresh advertisement before connecting. |
 
+When cancelling a pending attempt, the deadline alone never proves a disconnect.
+After the cancellation deadline, a never-connected attempt with no ATT writes
+or authenticated session may settle if the peripheral is disconnected and any
+retrieved handle agrees. A late connection revokes that eligibility. A previously
+connected or disconnecting restored link still needs a real teardown.
+
+An iPhone can hold an adopted pending request in `.disconnecting` indefinitely.
+If both handles report this state at the deadline, the app can retire the
+Bluetooth manager once for a restored attempt that never connected. This requires
+the same trusted target, automatic reconnect, and no pairing, device operation
+or Watch handoff. The old delegates detach and the app ignores their callbacks.
+The new manager waits for powered-on readiness, then uses normal trusted
+reconnection and owner authentication. During trusted scanning, a bounded
+periodic check also covers a bonded peer that iOS connects without an
+advertisement. It can only request a connection to the selected identifier.
+Discovery still requires a connection callback from the current manager.
+
 1. iOS writes `OWNER|<OwnerID>|<ClientNonce>`.
 2. ESP32 notifies
    `SERVER2|<DeviceID>|<ClientNonce>|<ServerNonce>|<HMAC-SHA256(OwnerKey, "server2|<DeviceID>|<OwnerID>|<ClientNonce>|<ServerNonce>")>`.
@@ -453,6 +470,34 @@ changes reply using the same status layout with `bond` in place of a nonce.
 A still-encrypted or failed change returns `ERROR|bond_encrypted` or
 `ERROR|bond_change_failed`.
 
+Two-link firmware stores Music bond state in `bleOwner/amsBondV2` and migrates
+existing `amsBondV1` records. On a claimed board with no record of either
+version, it preserves existing NimBLE peers as `Legacy` for the current owner.
+This lets iOS restore encryption before the app signs in. Deleting the board's
+keys during upgrade can prevent reconnection with CoreBluetooth error 14
+(`Peer removed pairing information`).
+
+Restored `Legacy` and `LegacyRetiring` links carry encrypted traffic. The
+client still has 12 seconds to authenticate. Encryption alone grants no
+ownership, reserved slot, ride control or Music access. The device rejects
+fresh pairing outside an authorized window.
+
+- With one historical peer, tapping Pair on the device promotes that peer to
+  `Active` only when the authenticated owner link proves it restored the
+  same key. An unencrypted owner link can start fresh pairing.
+- With several historical peers, direct Pair is unavailable. Use
+  `BOND_RETIRE`, forget the accessory in iOS and complete `BOND_ERASE`.
+  Cancelling retirement returns `LegacyRetiring` to `Legacy`.
+- `LINK_STATUS` reports `Legacy` as `encrypted` on the restored owner link
+  and `stored` otherwise. Both `LegacyRetiring` and `Erasing` report
+  `retiring`. Any connected link using an active or historical key blocks
+  `BOND_ERASE`.
+
+The board saves `Active` before pruning replaced keys. Guided erasure saves
+`Erasing` before deleting keys and writes an explicit `None` on completion.
+This distinguishes interrupted cleanup from a first upgrade. A failed read
+disables pairing until storage can be reconciled.
+
 #### Watch selection and reconciliation
 
 The iPhone publishes the active ownership-v2 DeviceID to Watch in a versioned
@@ -460,6 +505,18 @@ The iPhone publishes the active ownership-v2 DeviceID to Watch in a versioned
 to that exact DeviceID; if the field has not arrived, only a single
 unambiguous credential may be used. Changing or clearing the iPhone selection
 disconnects any different direct session before another credential is tried.
+
+The Watch echoes its retained selection, including an explicit clear, in
+`watchAcceptedBikeComputerV1` in its application context. The phone uses this
+only to advance its revision if behind or in conflict at the same revision.
+It republishes its own selection above both counters. A matching receipt or
+older duplicate is stable. A distinct mismatch gets one fresh Watch reply
+even if the previous outgoing context already contained the receipt. A
+`watchSelectionReplayV1` nonce distinguishes this delivery. Repeated stale
+contexts from an old phone do not trigger a reply loop. A first explicit
+clear retires a legacy single-credential session. This repairs divergent counters after restoration
+without accepting stale phone messages, importing Watch choices or changing
+credentials. Older peers can omit or ignore the receipt.
 
 With a matching active credential, Watch requests a direct ride over interactive
 WatchConnectivity. The request binds a random preparation ID, the selected
@@ -497,8 +554,11 @@ The handback ends when iPhone accepts a later preparation, when ride demand ends
 or when the selected Bicino changes. It survives a Watch app relaunch; restoring
 no ride demand clears it. A preparation request that cannot be delivered, a
 failed reply or an unreachable iPhone suspends the hold so the ride is not
-stranded. A five-second response timeout only retries, a Watch session that is
-still activating waits for activation, and a reachability change asks at once.
+stranded. One five-second response timeout retries. Two unanswered submissions
+in the same preparation suspend the hold on the retry backoff. A matching
+answer resets that count. Watch must still authenticate and obtain the writer
+lease. A Watch session still activating waits for activation, and a reachability
+change asks at once.
 Before ride restoration a relaunched Watch keeps a newly authenticated link it
 already holds because iPhone may be answering for its own workout recovery. iPhone's next
 `phone_navigation_active` answer during the same handback restores the hold and
@@ -1491,16 +1551,12 @@ document: the device is a GATT client of the iPhone's own Apple Media Service
   (a title with nothing drawable shows "Now playing").
 - Bond lifetime. iOS encrypts every later connection to a bonded accessory
   and refuses to connect ("Peer removed pairing information") once the
-  accessory's half is missing. Music firmware therefore never erases bonds,
-  not even when the owner is cleared; a bond alone grants nothing, because the
-  media service is read only on the owner's session. Every other profile still
-  erases bonds at boot, as before: after a board paired for Music is flashed
-  with such a profile, that iPhone must forget the Bicino in Settings >
-  Bluetooth before it can connect. Erasing the device's settings storage
-  removes the bonds together with the advertised identity, so the phone then
-  sees a new accessory. The store holds three bonds and 24 subscription
-  records in all (one phone uses up to six); a fourth phone replaces the
-  oldest bond.
+  accessory's half is missing. Older one-link Music firmware kept bonds
+  across restarts. Two-link diagnostic firmware migrates them as described
+  above. Profiles without Music, including production one-link firmware,
+  clear bonds at boot. After switching to such a profile, forget the
+  corresponding accessory in iOS Settings > Bluetooth to reconnect. Erasing
+  settings also removes the advertised identity, so iOS sees a new accessory.
 - Changed attribute table. iOS keeps the attribute table of a bonded accessory
   between connections and reads it again only after a Service Changed
   indication (`2A05` in the Generic Attribute service, which the stack
@@ -2776,7 +2832,8 @@ positions apply otherwise); `uptimeMs` is the device's uptime when the report
 was built. `gnssFitted` says whether the firmware carries an
 onboard receiver; for one, the object adds `module` (`lc76g`), `transport`
 (`uart` or `i2c`), `present` (the receiver answered its latest poll or opened
-its port), `locked` (checksum-valid sentences arrived), `fixValid`,
+its port), `readerStarted` (reader task created), `startFailures` (task
+creation failures since boot), `locked` (checksum-valid sentences arrived), `fixValid`,
 `satellites` (used in the fix), `fixes` (parser intervals delivered),
 `sentences` and `invalid` (checksum-valid and invalid sentence counts),
 `lastFixAgeMs` (present only after a valid fix) and `resetPulses`. The object

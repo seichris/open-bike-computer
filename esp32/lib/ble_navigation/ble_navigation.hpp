@@ -309,10 +309,12 @@ public:
   /**
    * @brief Check if a client is connected
    */
+  bool ready() const { return initialized.load(std::memory_order_acquire); }
   bool isConnected() const { return connected; }
 
   /** True when the current BLE connection completed owner authentication. */
   bool isAuthenticated() const;
+  bool hasRideWriter() const;
 
   // Callback runs under the ownership lock; it must defer transport responses
   // and flash writes until the lock is released.

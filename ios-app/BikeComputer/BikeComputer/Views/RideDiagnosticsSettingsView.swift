@@ -200,8 +200,10 @@ struct RideDiagnosticsSettingsView: View {
                     .foregroundStyle(.secondary)
                 if let manifest = collection.manifest {
                     LabeledContent("Collection requested", value: manifest.createdAt.formatted(date: .abbreviated, time: .shortened))
-                    LabeledContent("Verified chunks", value: "\(manifest.verified.count) / \(manifest.expected.count)")
-                    LabeledContent("Delivery", value: manifest.deliveryComplete ? String(localized: "Complete") : String(localized: "Incomplete"))
+                    if manifest.indexData != nil {
+                        LabeledContent("Verified chunks", value: "\(manifest.verified.count) / \(manifest.expected.count)")
+                        LabeledContent("Delivery", value: manifest.deliveryComplete ? String(localized: "Complete") : String(localized: "Incomplete"))
+                    }
                     firmwareEvidenceRows(manifest)
                     Text("Recording coverage is evaluated separately by the host validator.")
                         .font(.footnote)

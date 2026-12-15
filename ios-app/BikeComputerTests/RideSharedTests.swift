@@ -328,6 +328,25 @@ enum RideSharedTests {
                     transport.leaseGeneration == nil,
                 "\(role.rawValue) discards connection-scoped authority on disconnect"
             )
+            expect(
+                transport.reduce(.beginConnection) == .applied &&
+                    transport.generation == 3 &&
+                    transport.phase == .connecting &&
+                    !transport.isLinkConnected &&
+                    transport.reduce(.failed(generation: 3, reason: .connectionFailed)) == .applied &&
+                    transport.phase == .recovering &&
+                    !transport.isLinkConnected &&
+                    transport.reduce(.recoveryCancellationRequested(generation: 3)) == .applied &&
+                    transport.recoveryPhase == .cancelling &&
+                    transport.reduce(.recoveryCancellationTimedOut(generation: 3)) == .applied &&
+                    transport.recoveryPhase == .cancellationTimedOut &&
+                    !transport.isLinkConnected &&
+                    transport.reduce(.disconnected(generation: 3)) == .applied &&
+                    transport.generation == 4 &&
+                    transport.phase == .idle &&
+                    transport.recoveryPhase == nil,
+                "\(role.rawValue) keeps never-connected recovery distinct from connected links and advances generation on disconnect"
+            )
         }
 
         var stopping = RideBLETransportStateMachineV1(role: .scopedWatch)
@@ -1923,6 +1942,67 @@ enum RideSharedTests {
             !clearedSelection.selects(credential),
             "an explicit cleared selection is a fail-closed tombstone"
         )
+        let phone = try WatchSelectedBikeComputerV1(revision: 11, deviceID: deviceID)
+        let watchClear = try WatchSelectedBikeComputerV1(revision: 23, deviceID: nil)
+        var publisher = WatchSelectionReceiptPublisherV1()
+        let receiptKey = WatchSelectedBikeComputerV1.receiptContextKey
+        let selectionKey = WatchSelectedBikeComputerV1.applicationContextKey
+        var outgoing: [String: Any] = [receiptKey: try watchClear.encoded(), "other": 7]
+        let stale = [selectionKey: try phone.encoded()]
+        var sends = 0
+        func sendReceipt(_ context: [String: Any]) throws {
+            try publisher.publish(selection: watchClear, received: context, outgoing: outgoing) {
+                outgoing = $0
+                sends += 1
+            }
+        }
+        expectThrows(WatchControllerContractError.invalidEnvelope, "failed receipt remains retryable") {
+            try publisher.publish(selection: watchClear, received: stale, outgoing: outgoing) { _ in
+                throw WatchControllerContractError.invalidEnvelope
+            }
+        }
+        try sendReceipt(stale)
+        try sendReceipt(stale)
+        expect(sends == 1 && outgoing["other"] as? Int == 7 &&
+               outgoing["watchSelectionReplayV1"] is String,
+               "already published receipt replays once for a restored phone and preserves other fields")
+        try sendReceipt([selectionKey: try WatchSelectedBikeComputerV1(
+            revision: 23, deviceID: deviceID).encoded()])
+        expect(sends == 2, "equal revision conflict gets its own reply")
+        try sendReceipt([selectionKey: try watchClear.encoded()])
+        expect(sends == 2, "matching selection stops replay")
+        try sendReceipt(stale)
+        expect(sends == 3, "another rollback after convergence can recover")
+        let repaired = try WatchSelectedBikeComputerV1.phoneSelection(
+            deviceID: deviceID, current: phone, watchReceipt: watchClear.encoded())
+        expect(repaired.revision == 24 && repaired.selects(credential),
+               "a retained Watch clear cannot permanently suppress the phone choice")
+        for receipt in [try watchClear.encoded(), try repaired.encoded(),
+                        Data([0xff]), nil] {
+            try expect(try WatchSelectedBikeComputerV1.phoneSelection(
+                deviceID: deviceID.uppercased(), current: repaired, watchReceipt: receipt
+            ) == repaired, "stale, equal, invalid and legacy receipts cause no churn")
+        }
+        let conflict = try WatchSelectedBikeComputerV1(
+            revision: 24, deviceID: otherCredential.deviceID)
+        let resolved = try WatchSelectedBikeComputerV1.phoneSelection(
+            deviceID: deviceID, current: repaired, watchReceipt: conflict.encoded())
+        expect(resolved.revision == 25 && resolved.selects(credential),
+               "same revision conflict keeps the phone authoritative")
+        let cleared = try WatchSelectedBikeComputerV1.phoneSelection(
+            deviceID: nil, current: nil, watchReceipt: conflict.encoded())
+        expect(cleared.revision == 25 && cleared.deviceID == nil,
+               "fresh phone cannot import a remembered Watch choice")
+        let changed = try WatchSelectedBikeComputerV1.phoneSelection(
+            deviceID: otherCredential.deviceID, current: resolved, watchReceipt: nil)
+        expect(changed.revision == 26 && changed.selects(otherCredential),
+               "a changed phone selection advances even with a legacy Watch")
+        expectThrows(WatchControllerContractError.invalidEnvelope,
+                     "revision exhaustion cannot wrap") {
+            _ = try WatchSelectedBikeComputerV1.phoneSelection(
+                deviceID: nil, current: .init(revision: .max, deviceID: deviceID),
+                watchReceipt: nil)
+        }
         let preparationRequest = try WatchDirectRidePreparationRequestV1(
             requestID: UUID(
                 uuidString: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"

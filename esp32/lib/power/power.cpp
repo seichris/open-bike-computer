@@ -9,12 +9,14 @@
 #include "power.hpp"
 #include <SPI.h>
 #include <WiFi.h>
-#include <Wire.h>
+#include "../waveshare_board/i2c_bus.hpp"
 #include <driver/rtc_io.h>
+#include <esp_attr.h>
 #include <esp_bt.h>
 #ifndef CONFIG_BT_NIMBLE_ENABLED
 #include <esp_bt_main.h>
 #endif
+#include <esp_system.h>
 #include <esp_wifi.h>
 #include "../gui/src/globalGuiDef.h"
 #include "lvgl.h"
@@ -34,6 +36,9 @@
 #include "../speaker/speaker.hpp"
 
 void Power::begin() {
+  if (esp_reset_reason() != ESP_RST_SW) {
+    shutdown_barrier::resetBusRecoveryState(retainedBusRecovery_);
+  }
   sleep_audit::begin();
   // Radio shutdown touches Arduino/IDF subsystems and must not run from the
   // global Power object's constructor before framework initialization.
@@ -116,7 +121,23 @@ void Power::powerOffPeripherals() {
   // Last use of the PMIC before the bus goes away: only a PWR press from here
   // on may wake the board.
   pwr_key_wake::prepareBeforeBusRelease();
-  Wire.end();
+  bool busReleased = false;
+  for (uint8_t attempt = 0; attempt < shutdown_barrier::kBusReleaseAttempts;
+       ++attempt) {
+    if (waveshare_board::i2c::closeForShutdown()) {
+      busReleased = true;
+      break;
+    }
+    if (attempt + 1U < shutdown_barrier::kBusReleaseAttempts) {
+      delay(shutdown_barrier::kBusReleaseRetryDelayMs);
+    }
+  }
+  if (!busReleased) {
+    shutdownBarrier_.failBusRelease();
+    Serial.println("POWER_BARRIER: bus release failed, sleep inhibited");
+    return;
+  }
+  shutdown_barrier::resetBusRecoveryState(retainedBusRecovery_);
   sleep_audit::peripheralsReturned();
 }
 
@@ -142,6 +163,11 @@ void Power::deviceRestart() {
   deviceShutdown();
 }
 
+void Power::deviceStartupAbortRestart() {
+  startupAbortRestart_.store(true, std::memory_order_release);
+  deviceRestart();
+}
+
 void Power::configureShutdown(bool (*begin)(), bool (*drain)(),
                               bool (*renderer)(), bool (*accepted)(),
                               bool (*storage)(), uint64_t (*progress)()) {
@@ -152,6 +178,11 @@ void Power::configureShutdown(bool (*begin)(), bool (*drain)(),
   stopStorage_ = storage;
   progress_ = progress;
 }
+
+#if defined(ESP_PLATFORM)
+RTC_NOINIT_ATTR
+#endif
+shutdown_barrier::BusRecoveryState Power::retainedBusRecovery_;
 
 bool Power::processShutdown() {
   if (!shutdownRequested_.load(std::memory_order_acquire)) return false;
@@ -189,8 +220,16 @@ bool Power::processShutdown() {
     sealed = ride_diagnostics::pollShutdownQuiescence();
   if (stage == Stage::Storage && stopStorage_ != nullptr)
     storageStopped = stopStorage_();
-  shutdownBarrier_.poll(millis(), drained, renderer, sealed, storageStopped,
-                       acceptedWork_ != nullptr && acceptedWork_());
+  const bool accepted = acceptedWork_ != nullptr && acceptedWork_();
+  const uint32_t now = millis();
+  if (stage == Stage::Deferred &&
+      shutdownBarrier_.failedStage() == Stage::Drain &&
+      drained && !accepted &&
+      startupAbortRestart_.load(std::memory_order_acquire)) {
+    shutdownBarrier_.resumeDeferredDrain(now);
+  }
+  shutdownBarrier_.poll(now, drained, renderer, sealed, storageStopped,
+                       accepted);
   if (shutdownBarrier_.stage() == Stage::Deferred && stage != Stage::Deferred) {
     ride_diagnostics::noteShutdownDeferred(
         static_cast<uint8_t>(shutdownBarrier_.failedStage()));
@@ -204,6 +243,25 @@ bool Power::processShutdown() {
     if (restartRequested_.load(std::memory_order_acquire)) ESP.restart();
     powerOffPeripherals();
     powerDeepSleep();
+    if (shutdownBarrier_.takeBusReleaseRecoveryRestart()) {
+      ride_diagnostics::noteShutdownDeferred(
+          static_cast<uint8_t>(shutdownBarrier_.failedStage()));
+      if (shutdown_barrier::allowBusRecoveryRestart(retainedBusRecovery_,
+                                                    true)) {
+        Serial.printf(
+            "POWER_BARRIER: bus release failed after drain; controlled restart "
+            "(%u/%u)\n",
+            static_cast<unsigned>(retainedBusRecovery_.consecutiveRestarts),
+            static_cast<unsigned>(
+                shutdown_barrier::kMaxConsecutiveBusRecoveryRestarts));
+        delay(shutdown_barrier::kBusRecoveryRestartDelayMs);
+        ESP.restart();
+      } else {
+        Serial.println(
+            "POWER_BARRIER: bus release restart limit reached; sleep "
+            "inhibited");
+      }
+    }
   }
   // Drain must keep servicing renderer/rollback mailboxes. Once stopped, do
   // not let ordinary UI work start readers or new storage commands again.

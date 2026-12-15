@@ -8,6 +8,7 @@
 
 #include "mainScr.hpp"
 #include "../../battery/battery.hpp"
+#include "../../power/power.hpp"
 #include "../../gps/gps.hpp"
 #include "../../tft/tft.hpp"
 #include "mainScreenRegistry.hpp"
@@ -60,6 +61,7 @@ uint8_t activeTile = 0;       // Current active tile
 
 extern Gps gps;
 extern Battery battery;
+extern Power power;
 
 
 lv_obj_t *navTile;
@@ -73,6 +75,7 @@ lv_obj_t *worldRadioTile;
 lv_obj_t *elevationTile;
 lv_obj_t *mapTile;
 
+static lv_obj_t *mapMemoryNotice;
 static lv_obj_t *mapGuidanceOverlay;
 static lv_obj_t *mapGuidanceStreet;
 static lv_obj_t *mapGuidanceArrow;
@@ -81,6 +84,7 @@ static lv_obj_t *mapGuidanceDistance;
 static bool mapGuidanceStreetShown = true;
 static uint8_t mapGuidanceSize = map_guidance_layout::kDefaultSize;
 static map_tile_transition::State mapTileTransition;
+static bool mapTileHiddenForMemoryPressure = false;
 static uint32_t mapTileTransitionStartedMs = 0;
 static bool mapTileTransitionUsedRenderAhead = false;
 static bool mapRenderAheadPending = false;
@@ -175,6 +179,7 @@ uint64_t gpsSignature(uint32_t nowMs) {
   hashScalar(hash, isGpsFixed);
   hashScalar(hash, gps.gpsData.altitude);
   hashScalar(hash, gps.gpsData.speed);
+  hashScalar(hash, gps.presentationSample.source);
   hashScalar(hash, sourceSample.speedTenthsKmh);
   hashScalar(hash, gps.gpsData.distanceTraveled);
   hashScalar(hash, gps.gpsData.elapsedSeconds);
@@ -196,6 +201,8 @@ uint64_t workoutSignature(uint32_t nowMs) {
       workout_telemetry_runtime::snapshot(nowMs);
   const workout_telemetry::State &state = snapshot.state;
   uint64_t hash = FNV_OFFSET;
+  // A lease change can change Ride Stats while the last sample stays put.
+  hashScalar(hash, bleNavServer.hasRideWriter());
   hashScalar(hash, state.sessionState);
   hashScalar(hash, state.sessionToken);
   hashScalar(hash, state.lastCoreReceivedAtMs);
@@ -928,16 +935,76 @@ static void updateMapGuidanceOverlay() {
   setImageAngleIfChanged(mapGuidanceArrow, arrowAngle);
   setNavigationDistanceLabel(mapGuidanceDistance, navData.distance);
   if (activeTile == MAP_GUIDANCE && !mapTileTransition.pending && mapTile &&
-      !lv_obj_has_flag(mapTile, LV_OBJ_FLAG_HIDDEN)) {
+      (!lv_obj_has_flag(mapTile, LV_OBJ_FLAG_HIDDEN) ||
+       mapTileHiddenForMemoryPressure)) {
     setHiddenIfChanged(mapGuidanceOverlay, false);
     lv_obj_move_foreground(mapGuidanceOverlay);
   }
 }
 
+static void showMapMemoryNotice(bool visible) {
+  if (!mapMemoryNotice ||
+      visible != lv_obj_has_flag(mapMemoryNotice, LV_OBJ_FLAG_HIDDEN))
+    return;
+  if (visible) {
+    lv_obj_move_foreground(mapMemoryNotice);
+    lv_obj_clear_flag(mapMemoryNotice, LV_OBJ_FLAG_HIDDEN);
+  } else {
+    lv_obj_add_flag(mapMemoryNotice, LV_OBJ_FLAG_HIDDEN);
+  }
+}
+
+static void applyMapMemoryPresentation(bool waiting, bool blockPressure,
+                                       bool persistentPressure) {
+  const bool mapActive =
+      isMapBackedTile(activeTile) && !power.shutdownPending();
+  const bool guidanceActive = activeTile == MAP_GUIDANCE;
+  const bool hasGuidanceOverlay =
+      guidanceActive &&
+      navigation_content_mode::showsMapGuidanceOverlay(
+          hasCurrentNavigationData());
+  const auto presentation = map_tile_transition::evaluateMemoryPressure(
+      mapActive, guidanceActive, hasGuidanceOverlay, waiting,
+      mapTileTransition.pending, mapView.hasPublishedMapFrame(),
+      blockPressure, persistentPressure);
+  if (presentation.concealStaleMapTile) {
+    if (mapTile && !lv_obj_has_flag(mapTile, LV_OBJ_FLAG_HIDDEN)) {
+      isScrollingMap = false;
+      mapView.cancelDragPreview();
+      mapView.resetViewPresentation();
+      lv_obj_add_flag(mapTile, LV_OBJ_FLAG_HIDDEN);
+    }
+    mapTileHiddenForMemoryPressure = true;
+    if (presentation.keepGuidanceOverlay && mapGuidanceOverlay) {
+      setHiddenIfChanged(mapGuidanceOverlay, false);
+      lv_obj_move_foreground(mapGuidanceOverlay);
+    }
+  } else if (mapTileHiddenForMemoryPressure) {
+    mapTileHiddenForMemoryPressure = false;
+    if (mapActive && !mapTileTransition.pending && mapTile &&
+        mapView.hasPublishedMapFrame()) {
+      lv_obj_clear_flag(mapTile, LV_OBJ_FLAG_HIDDEN);
+      if (presentation.keepGuidanceOverlay && mapGuidanceOverlay) {
+        setHiddenIfChanged(mapGuidanceOverlay, false);
+        lv_obj_move_foreground(mapGuidanceOverlay);
+      }
+    }
+  }
+  showMapMemoryNotice(presentation.showNotice);
+}
+
 static bool prepareVisibleMapUpdate(uint32_t nowMs) {
-  if (!isMapBackedTile(activeTile) || !mapView.hasMapCanvas()) {
+  if (!isMapBackedTile(activeTile) || power.shutdownPending()) {
+    mapTileHiddenForMemoryPressure = false;
+    showMapMemoryNotice(false);
     return false;
   }
+  if (!mapView.hasMapCanvas() || mapView.surfaceRetryPending())
+    mapView.createMapScrSprites();
+  const bool waiting = !mapView.hasMapCanvas() || mapView.surfaceRetryPending();
+  applyMapMemoryPresentation(waiting, mapView.blockMemoryPressure(),
+                             mapView.persistentBlockMemoryPressure());
+  if (waiting) return false;
 
   applyMapRotationForTile(static_cast<tileName>(activeTile));
 
@@ -948,9 +1015,15 @@ static bool prepareVisibleMapUpdate(uint32_t nowMs) {
   mapView.updatePositionOverlay();
   if (framePublished) {
     acceptPublishedMapFrame(nowMs);
+    applyMapMemoryPresentation(false, mapView.blockMemoryPressure(),
+                               mapView.persistentBlockMemoryPressure());
   }
   if (mapView.takeRenderFailure()) {
     map_scheduler::markInterrupted();
+    mapView.isPosMoved = true;
+    mapView.redrawMap = true;
+  } else if (mapView.blockMemoryPressure() && !mapView.isPosMoved &&
+             !mapView.hasPendingRenderForCurrentScreen()) {
     mapView.isPosMoved = true;
     mapView.redrawMap = true;
   }
@@ -1130,6 +1203,8 @@ void updateMainScreen(lv_timer_t *t) {
   static auto drawnLanguage = i18n::Language::English;
   if (const auto language = i18n::activeLanguage(); language != drawnLanguage) {
     drawnLanguage = language;
+    if (mapMemoryNotice)
+      lv_label_set_text_static(mapMemoryNotice, tr(Text::MapMemoryLow));
     uiChangeTracker.mark(ui_update_policy::Source::Navigation);
     uiChangeTracker.mark(ui_update_policy::Source::Workout);
     uiChangeTracker.mark(ui_update_policy::Source::DeviceBattery);
@@ -1677,6 +1752,7 @@ static void showMainTile(tileName tile) {
     // a frame built for the destination profile. Otherwise the source
     // profile remains visible briefly while the replacement renders.
     lv_obj_add_flag(mapTile, LV_OBJ_FLAG_HIDDEN);
+    mapTileHiddenForMemoryPressure = false;
     mapTileTransition.begin();
     mapView.setScreenEntryPending(true);
     mapTileTransitionStartedMs = millis();
@@ -1722,6 +1798,8 @@ static void showMainTile(tileName tile) {
       requestMapRender(map_render_policy::Reason::Screen);
     }
   } else {
+    mapTileHiddenForMemoryPressure = false;
+    showMapMemoryNotice(false);
     mapTileTransition.cancel();
     mapView.setScreenEntryPending(false);
     mapTileTransitionStartedMs = 0;
@@ -2216,6 +2294,21 @@ void createMainScr() {
 #if MAP_POIS_RUNTIME_ENABLED
   nearby_screen::createNearbyScreen();
 #endif
+
+  // Reserve the failure message before PSRAM is under pressure. It must
+  // remain visible even while the destination tile awaits its first frame.
+  mapMemoryNotice = lv_label_create(mainScreen);
+  if (mapMemoryNotice) {
+    lv_obj_set_style_text_font(mapMemoryNotice, &lv_font_montserrat_18, 0);
+    lv_obj_set_style_text_color(mapMemoryNotice, lv_color_white(), 0);
+    lv_obj_set_style_bg_color(mapMemoryNotice, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(mapMemoryNotice, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_align(mapMemoryNotice, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_width(mapMemoryNotice, 360);
+    lv_label_set_text_static(mapMemoryNotice, tr(Text::MapMemoryLow));
+    lv_obj_center(mapMemoryNotice);
+    lv_obj_add_flag(mapMemoryNotice, LV_OBJ_FLAG_HIDDEN);
+  }
 
   // Map Tile Events
   lv_obj_add_event_cb(mapTile, updateMap, LV_EVENT_VALUE_CHANGED, NULL);

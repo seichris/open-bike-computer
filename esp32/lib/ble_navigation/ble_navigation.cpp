@@ -694,14 +694,6 @@ static void startHostHeartbeat() {
   }
 }
 
-#if !BLE_RADIO_CHARACTERIZATION
-static uint16_t transferProfileHandle = BLE_HS_CONN_HANDLE_NONE;
-// NimBLE reuses connection handles, so the handle alone cannot tell a new
-// link from the one that last carried a profile request; the link's connect
-// time distinguishes them.
-static uint32_t transferProfileLinkStartMs = 0;
-static bool transferProfileApplied = false;
-#endif
 // Start of the unauthenticated client's window (ble_connection_policy): set
 // when a link is accepted, and under the ownership lock when CONFIRM registers
 // ownership on it, in the same critical section that clears the pairing.
@@ -754,6 +746,7 @@ static Link representativeLink() {
 }
 
 static std::atomic<bool> twoLinkAvailable{false};
+static std::atomic<bool> ownershipStateValidSnapshot{false};
 static std::atomic<bool> watchRegistered{false};
 static std::atomic<uint32_t> fastRecoveryStartedMs{0};
 static std::atomic<bool> advertisingChanged{false};
@@ -987,6 +980,7 @@ static void scheduleDeferredNotificationEvent();
 static void deferredNotificationEventHandler(struct ble_npl_event *event);
 static void pumpPendingMapTransferStatusChunks();
 static void pumpPendingDeviceTransferStatusChunks();
+static void resetPendingDeviceTransferStatusChunks();
 static void queueTransferControl(ble_transfer::Action action,
                                  uint8_t notifications);
 static void pumpPendingRendererDiagnosticsChunks();
@@ -1593,6 +1587,7 @@ struct PendingRouteRideDelivery {
     return value;
   }
 };
+static StaticSemaphore_t pendingMapInputMutexStorage;
 static SemaphoreHandle_t pendingMapInputMutex = nullptr;
 static PendingMapInput pendingRouteInput;
 static PendingRouteRideDelivery pendingRouteRideDelivery;
@@ -2282,13 +2277,18 @@ static void writerChanged(WriterChange change) {
   workout_telemetry_runtime::beginAuthenticatedResynchronization();
 }
 
-static void publishSessionsLocked(uint32_t now, bool deregistered = false) {
+static void publishSessionsLocked(uint32_t now, bool deregistered = false,
+                                  bool holdForReceipt = false) {
   const bool claimed = deviceOwnership.isClaimed();
-  const bool acceptsTwo = BICINO_TWO_LINK && claimed && !firmware_maintenance::active();
+  device_ownership::OwnerId validOwner{};
+  const bool ownershipValid = deviceOwnership.validOwnerState(validOwner);
+  ownershipStateValidSnapshot.store(ownershipValid, std::memory_order_release);
+  const bool acceptsTwo = BICINO_TWO_LINK && claimed && ownershipValid &&
+                          !firmware_maintenance::active();
   twoLinkAvailable.store(acceptsTwo);
   watchRegistered.store(deviceOwnership.hasWatchController());
   const uint32_t hold = ownership_disconnect_policy::holdMs(
-      deregistered, firmware_maintenance::active());
+      deregistered || holdForReceipt, firmware_maintenance::active());
   bool authenticated = false;
   withLinkRegistry(portMAX_DELAY, [&](Registry &r) {
     for (const Link &s : r.slots()) {
@@ -2300,12 +2300,21 @@ static void publishSessionsLocked(uint32_t now, bool deregistered = false) {
       if (s.session != id || s.role != role)
         r.setSession(s, role, id, now);
       authenticated |= id != 0;
-      if (deregistered || (ended && !s.media)) {
+      if (deregistered || (ended && !s.media) ||
+          (!ownershipValid &&
+           (ended || s.media || s.bondProven || s.legacyBond))) {
         r.update(s, [&](Link &slot) {
-          slot.closing = true;
-          slot.closeAt = now + hold;
-          slot.localCause = static_cast<uint8_t>(
-              ble_disconnect_diagnostics::LocalCause::OwnershipInvalidated);
+          if (!ownershipValid || deregistered) {
+            slot.media = false;
+            slot.bondProven = false;
+            slot.legacyBond = false;
+          }
+          if (ownership_disconnect_policy::acceptsRequest(slot.closing)) {
+            slot.closing = true;
+            slot.closeAt = now + hold;
+            slot.localCause = static_cast<uint8_t>(
+                ble_disconnect_diagnostics::LocalCause::OwnershipInvalidated);
+          }
         });
       }
     }
@@ -2807,6 +2816,9 @@ static AuthenticatedNotifyResult notifyAuthenticatedPayloadResult(
           pdTRUE) {
     return AuthenticatedNotifyResult::Unavailable;
   }
+  struct ReleaseOwnership {
+    ~ReleaseOwnership() { xSemaphoreGive(deviceOwnershipMutex); }
+  } release;
   // The fence runs under the same lock that admits the notification, so a
   // session or lease replaced at any earlier moment is seen here.
   const Link link = target.link.valid() ? lookupLink(target.link)
@@ -2814,7 +2826,6 @@ static AuthenticatedNotifyResult notifyAuthenticatedPayloadResult(
   if (!link.signedIn() || link.closing || (target.link.valid() && !link.owns(target)) ||
       (expected.sessionGeneration != 0 && !link.writer) ||
       deviceOwnership.sessionId(link) != link.session) {
-    xSemaphoreGive(deviceOwnershipMutex);
     return AuthenticatedNotifyResult::Fenced;
   }
   if (expected.sessionGeneration != 0 &&
@@ -2822,13 +2833,11 @@ static AuthenticatedNotifyResult notifyAuthenticatedPayloadResult(
           expected, {ridePayloadGeneration.load(std::memory_order_acquire),
                      deviceOwnership.authenticatedRideLeaseGeneration(millis(), link)},
           deviceOwnership.isSessionAuthenticated(link))) {
-    xSemaphoreGive(deviceOwnershipMutex);
     return AuthenticatedNotifyResult::Fenced;
   }
   // Avoid spending a sequence number if a concurrent reply took space.
   if (kind == NotificationKind::Bulk &&
       deferredNotificationAvailableCapacity(link, kind) == 0) {
-    xSemaphoreGive(deviceOwnershipMutex);
     return AuthenticatedNotifyResult::Unavailable;
   }
   std::string frame;
@@ -2836,7 +2845,6 @@ static AuthenticatedNotifyResult notifyAuthenticatedPayloadResult(
   const bool protectedPayload = deviceOwnership.protectAuthenticatedPayload(
       channel, payload, frame, link);
   if (!protectedPayload) {
-    xSemaphoreGive(deviceOwnershipMutex);
     return AuthenticatedNotifyResult::Unavailable;
   }
   const uint8_t *frameData =
@@ -2846,7 +2854,6 @@ static AuthenticatedNotifyResult notifyAuthenticatedPayloadResult(
   // task. The event queue also serializes every outbound NimBLE call.
   const bool sent = enqueueDeferredNotification(
       characteristic, link, frameData, frame.size(), kind);
-  xSemaphoreGive(deviceOwnershipMutex);
   return sent ? AuthenticatedNotifyResult::Queued
               : AuthenticatedNotifyResult::Unavailable;
 }
@@ -3507,7 +3514,19 @@ static void logAuthPayloadPreview(const std::string &value) {
 static void scheduleLinkPolicy();
 static void publishMedia();
 static std::atomic<bool> forgetMusicPending{false};
+static std::atomic<bool> disableMusicPending{false};
 static std::atomic<bool> pairingWindowOpen{false};
+
+// Host task only. Lock-free so publishMedia() can run under deviceOwnershipMutex.
+static void syncMusicBondInvalidation() {
+  if (forgetMusicPending.exchange(false, std::memory_order_acq_rel)) {
+    disableMusicPending.store(false, std::memory_order_release);
+    music_bond::forget();
+  } else if (disableMusicPending.exchange(false, std::memory_order_acq_rel) ||
+             !ownershipStateValidSnapshot.load(std::memory_order_acquire)) {
+    music_bond::disable();
+  }
+}
 static Recipient pairRequest;
 static portMUX_TYPE pairRequestMux = portMUX_INITIALIZER_UNLOCKED;
 
@@ -3531,12 +3550,17 @@ static bool ownerOperationBusy() {
 }
 
 // Host task only. An active bond can carry media even with no app session.
-// A retiring one proves encryption for the erase check but carries no media.
+// A retiring or legacy bond proves encryption for the erase check but carries
+// no media.
 static void publishMedia() {
   if (!BICINO_TWO_LINK) return;
+  syncMusicBondInvalidation();
   const auto owner = ownerLink();
   music_bond::expire(owner);
-  const bool active = music_bond::state() == music_bond::State::Active &&
+  const bool ownershipValid =
+      ownershipStateValidSnapshot.load(std::memory_order_acquire);
+  const bool active = ownershipValid &&
+                      music_bond::state() == music_bond::State::Active &&
                       !firmware_maintenance::active();
   Link media;
   withLinkRegistry(portMAX_DELAY, [&](Registry &r) {
@@ -3548,36 +3572,64 @@ static void publishMedia() {
     media = r.media();
   });
   pairingWindowOpen.store(music_bond::pairing());
-  const bool pairable = !firmware_maintenance::active() && owner.signedIn() &&
+  const bool pairable = ownershipValid && !firmware_maintenance::active() &&
+      owner.signedIn() &&
       owner.clientVersion >= device_capabilities_protocol::TWO_LINK_CLIENT_VERSION &&
-      music_bond::state() != music_bond::State::Retiring;
+      music_bond::canPair(owner);
   apple_media::updateLinks(media, pairable, music_bond::pairing());
 }
 
-static void acceptMediaProof(const Link &link, bool accepted) {
+static void applyMediaProof(const Link &link, music_bond::Proof proof) {
+  const bool proven = proof == music_bond::Proof::Restored;
+  const bool legacy = proof == music_bond::Proof::LegacyRestored;
   Link replace;
   withLinkRegistry(portMAX_DELAY, [&](Registry &r) {
-    if (!r.find(link).connected) return;
+    const auto existing = r.find(link);
+    if (!existing.connected) return;
     for (const auto &slot : r.slots()) {
-      if (slot.connected && slot != link && accepted && slot.bondProven) {
+      if (slot.connected && slot != link && proven &&
+          (slot.bondProven || slot.legacyBond)) {
         replace = slot;
-        r.update(slot, [](Link &s) { s.media = false; });
+        r.update(slot, [](Link &s) {
+          s.media = false;
+          s.bondProven = false;
+          s.legacyBond = false;
+        });
       }
     }
+    const bool hadMedia = existing.bondProven || existing.media;
     r.update(link, [&](Link &slot) {
       slot.peerKey = link.peerKey;
       slot.encrypted = link.encrypted;
-      slot.bondProven = accepted;
+      slot.bondProven = proven;
+      slot.legacyBond = legacy;
+      if (!proven) slot.media = false;
     });
-    if (!accepted) r.restartWindow(link, millis());
+    if (!proven && hadMedia) r.restartWindow(link, millis());
   });
   if (replace.connected)
     requestOwnershipDisconnect(replace, ble_disconnect_diagnostics::LocalCause::OwnershipLost);
-  if (link.encrypted && !accepted)
+  if (link.encrypted && !proven && !legacy)
     requestOwnershipDisconnect(link, ble_disconnect_diagnostics::LocalCause::OwnershipLost);
   publishMedia();
   advertisingChanged.store(true);
   ui_scheduler::notify(ui_scheduler::WakeReason::Ble);
+}
+
+static void acceptMediaProof(const Link &link, bool accepted) {
+  applyMediaProof(link, accepted ? music_bond::Proof::Restored
+                                 : (link.encrypted ? music_bond::Proof::Reject
+                                                   : music_bond::Proof::None));
+}
+
+static bool readValidatedMusicOwner(music_bond::Owner &out) {
+  out = {};
+  if (!deviceOwnershipReady ||
+      !takeOwnershipMutex(pdMS_TO_TICKS(100), "music_bond_owner"))
+    return false;
+  const bool valid = deviceOwnership.validOwnerState(out);
+  xSemaphoreGive(deviceOwnershipMutex);
+  return valid;
 }
 
 static void updateLinkSecurity(ble_gap_event *event) {
@@ -3594,14 +3646,17 @@ static void updateLinkSecurity(ble_gap_event *event) {
     });
     return;
   }
-  const auto proof = music_bond::observe(link, link.encrypted, link.peerKey);
+  syncMusicBondInvalidation();
+  const auto proof = music_bond::observe(
+      link, link.encrypted, link.peerKey,
+      ownershipStateValidSnapshot.load(std::memory_order_acquire));
   if (proof == music_bond::Proof::AwaitKeys) return;
-  acceptMediaProof(link, proof == music_bond::Proof::Restored);
+  applyMediaProof(link, proof);
 }
 
 static void serviceMediaPolicy() {
   if (!BICINO_TWO_LINK) return;
-  if (forgetMusicPending.exchange(false)) music_bond::forget();
+  syncMusicBondInvalidation();
   portENTER_CRITICAL(&pairRequestMux);
   const auto request = pairRequest;
   pairRequest = {};
@@ -3609,9 +3664,12 @@ static void serviceMediaPolicy() {
   if (request.link.valid() && !ownerOperationBusy() &&
       takeOwnershipMutex(pdMS_TO_TICKS(100), "music_pair")) {
     const auto owner = ownerLink();
+    music_bond::Owner validatedOwner{};
     const bool permitted = owner.owns(request) &&
         owner.clientVersion >= device_capabilities_protocol::TWO_LINK_CLIENT_VERSION &&
         deviceOwnership.isOwnerSession(owner) &&
+        deviceOwnership.validOwnerState(validatedOwner) &&
+        validatedOwner != music_bond::Owner{} &&
         !deviceOwnership.watchLeads(millis());
     if (!permitted && owner.owns(request) && deviceOwnership.watchLeads(millis()))
       sendProtectedAuthLocked(owner, "ERROR|ride_active");
@@ -3634,10 +3692,15 @@ static std::string ownerLinkCommand(const Link &source, const std::string &comma
       command.find_first_not_of("0123456789abcdef", 12) != std::string::npos))
     return "ERROR|bad_request";
   bool anyEncrypted = false;
+  bool sourceEncrypted = false;
   bool couldAdmit = false;
   withLinkRegistry(portMAX_DELAY, [&](const Registry &r) {
-    for (const auto &s : r.slots())
-      anyEncrypted |= s.connected && s.encrypted && s.bondProven;
+    for (const auto &s : r.slots()) {
+      const bool enc =
+          s.connected && s.encrypted && (s.bondProven || s.legacyBond);
+      anyEncrypted |= enc;
+      if (s == source) sourceEncrypted = enc;
+    }
     couldAdmit = twoLinkAvailable.load() &&
         (r.count() < ble_link_snapshot::kMaxLinks || r.byRole(LinkRole::Watch).connected);
   });
@@ -3654,13 +3717,15 @@ static std::string ownerLinkCommand(const Link &source, const std::string &comma
     publishMedia();
   }
   const auto state = music_bond::state();
+  const bool reportEncrypted = state != State::None && anyEncrypted;
   const char *name = state == State::None ? "none" :
-      state == State::Retiring ? "retiring" :
-      source.bondProven && source.encrypted ? "encrypted" : "stored";
+      (state == State::Retiring || state == State::LegacyRetiring ||
+       state == State::Erasing) ? "retiring" :
+      sourceEncrypted ? "encrypted" : "stored";
   if (status && couldAdmit && command.size() > 13 && command[12] == 'f')
     fastRecoveryStartedMs.store(now ? now : 1);
   return std::string("LINK_STATUS|") + (status ? command.substr(12) : "bond") +
-         (couldAdmit ? "|1|" : "|0|") + name + (anyEncrypted ? "|1" : "|0") +
+         (couldAdmit ? "|1|" : "|0|") + name + (reportEncrypted ? "|1" : "|0") +
          (watchLeads ? "|1" : "|0");
 }
 
@@ -3699,6 +3764,9 @@ static void handleAuthPayload(const Link &source, const std::string &frame) {
     using device_ownership::Event;
     const auto now = millis();
     const auto priorOwner = ownerLink();
+    device_ownership::OwnerId priorValidOwner{};
+    const bool wasOwnershipValid =
+        deviceOwnership.validOwnerState(priorValidOwner);
     const bool protectedCommand = source.signedIn() && !signedInTakeover;
     // Capability and lifecycle requests are authenticated with the very same
     // S2 frame path as other commands. A plaintext INFO cannot reach them.
@@ -3715,15 +3783,18 @@ static void handleAuthPayload(const Link &source, const std::string &frame) {
     }
     const auto event = ownershipResult.event;
     const bool deregistered = event == Event::Unpaired;
+    const bool holdForReceipt = deregistered || ownershipResult.receiptQueued;
+    device_ownership::OwnerId validOwner{};
+    const bool ownershipValid = deviceOwnership.validOwnerState(validOwner);
     if (ownershipResult.response == "LEASE_OK")
       rideLeaseRenewedAtMs.store(now ? now : 1, std::memory_order_release);
     if (event == Event::Paired)
       withLinkRegistry(portMAX_DELAY, [&](Registry &r) { r.restartWindow(source, now); });
-    publishSessionsLocked(now, deregistered);
+    publishSessionsLocked(now, deregistered, holdForReceipt);
     const auto changed = publishWriterLocked(now, event == Event::LeaseReleased);
     const auto current = lookupLink(source);
     const auto nextOwner = ownerLink();
-    if (!ownershipResult.response.empty() && !deregistered) {
+    if (!ownershipResult.response.empty() && !holdForReceipt) {
       const auto &answer = ownershipResult.response;
       if (protectedCommand) {
         // GET_NAME returns its own sealed result. Never send an unsealed
@@ -3745,6 +3816,14 @@ static void handleAuthPayload(const Link &source, const std::string &frame) {
       if (priorOwner.signedIn())
         endOwnerTransport(!nextOwner.signedIn());
       resetOwnerCapabilities();
+    }
+    if (!ownershipValid && !deregistered) {
+      music_bond::disable();
+      publishMedia();
+      if (wasOwnershipValid) {
+        ownershipAdvertisingDirty = true;
+        scheduleLinkPolicy();
+      }
     }
     if (ownership_ui_dispatch_policy::dispatchMatchedCommand(
             ownershipResult.matched, event, [&](Event update) {
@@ -4574,6 +4653,8 @@ static std::string genericTransferStatusJson() {
       status_json::appendStringField(body, "module", position_source::moduleName());
       status_json::appendStringField(body, "transport",
                                      position_source::transportName());
+      status_json::appendBoolField(body, "readerStarted", gnss.readerStarted);
+      status_json::appendUnsignedField(body, "startFailures", gnss.startFailures);
       status_json::appendBoolField(body, "present", gnss.portOpen);
       status_json::appendBoolField(body, "locked", gnss.probeLocked);
       status_json::appendBoolField(body, "fixValid", gnss.fixValid);
@@ -4789,7 +4870,7 @@ static void pumpPendingMapTransferStatusChunks() {
   }
 }
 
-static void notifyGenericTransferStatus(NimBLECharacteristic *pChar) {
+static void sendGenericTransferStatus(NimBLECharacteristic *pChar) {
   const auto recipient = ownerLink().recipient();
   if (!recipient.session) return;
   if (pChar == nullptr) {
@@ -4846,7 +4927,21 @@ static void notifyGenericTransferStatus(NimBLECharacteristic *pChar) {
 }
 
 // BEGIN device transfer status pump
-static void pumpPendingDeviceTransferStatusChunks() {
+static void resetPendingDeviceTransferStatusChunks() {
+  pendingDeviceTransferStatusChunks.discardStable();
+  pendingDeviceTransferStatusRefresh = false;
+  pendingDeviceTransferStatusContinuation.store(false,
+                                                std::memory_order_release);
+}
+
+static void rejectDeviceStatusAllocation() {
+  // Drop retained plaintext, including partial transfers. The next
+  // authorized request gets a new stream ID. Never spin on allocation.
+  resetPendingDeviceTransferStatusChunks();
+  Serial.println("BLE DSTS: insufficient memory, status dropped");
+}
+
+static void sendPendingDeviceTransferStatusChunks() {
   if (!pendingDeviceTransferStatusChunks.active()) {
     pendingDeviceTransferStatusContinuation.store(false,
                                                   std::memory_order_release);
@@ -4898,13 +4993,22 @@ static void pumpPendingDeviceTransferStatusChunks() {
     }
   }
 }
+
+static void pumpPendingDeviceTransferStatusChunks() {
+  try {
+    sendPendingDeviceTransferStatusChunks();
+  } catch (const std::bad_alloc &) {
+    rejectDeviceStatusAllocation();
+  }
+}
 // END device transfer status pump
 
-static void resetPendingDeviceTransferStatusChunks() {
-  pendingDeviceTransferStatusChunks.discardStable();
-  pendingDeviceTransferStatusRefresh = false;
-  pendingDeviceTransferStatusContinuation.store(false,
-                                                std::memory_order_release);
+static void notifyGenericTransferStatus(NimBLECharacteristic *pChar) {
+  try {
+    sendGenericTransferStatus(pChar);
+  } catch (const std::bad_alloc &) {
+    rejectDeviceStatusAllocation();
+  }
 }
 
 static void notifyRendererDiagnosticsStatus(NimBLECharacteristic *pChar) {
@@ -8029,6 +8133,7 @@ public:
       endOwnerTransport(link.localCause != 0);
       resetOwnerCapabilities();
     }
+    music_bond::linkClosed(link);
     apple_media::linkClosed(link);
     publishMedia();
     if (!server->connected) {
@@ -9023,7 +9128,7 @@ static void loadSettingsFromNVS() {
                     mapRenderSettings.disconnectedSleepTimeoutSeconds);
 }
 
-void BLENavigationServer::init(const char *deviceName) {
+void BLENavigationServer::init(const char *deviceName) try {
   if (initialized) {
     Serial.println("BLE: Already initialized");
     return;
@@ -9055,9 +9160,11 @@ void BLENavigationServer::init(const char *deviceName) {
     }
 
     if (pendingMapInputMutex == nullptr) {
-      pendingMapInputMutex = xSemaphoreCreateMutex();
+      pendingMapInputMutex = xSemaphoreCreateMutexStatic(
+          &pendingMapInputMutexStorage);
       if (pendingMapInputMutex == nullptr) {
         Serial.println("BLE: failed to create serialized map input mailbox");
+        return;
       }
     }
   }
@@ -9088,15 +9195,19 @@ void BLENavigationServer::init(const char *deviceName) {
         xSemaphoreCreateMutexStatic(&diagnosticsSessionMutexStorage);
   }
 
-  deviceOwnershipReady = deviceOwnershipMutex != nullptr &&
-                         notificationTransportMutex != nullptr &&
-                         xSemaphoreTake(deviceOwnershipMutex,
-                                        pdMS_TO_TICKS(250)) == pdTRUE;
   std::string effectiveDeviceName = deviceName;
   std::string stableDeviceId;
   bool ownershipClaimed = true;
+  bool ownershipStateValid = false;
+  music_bond::Owner initialMusicOwner{};
   std::vector<uint8_t> manufacturerData;
-  if (deviceOwnershipReady) {
+  if (!deviceOwnershipMutex || !linkRegistryMutex || !notificationTransportMutex ||
+      xSemaphoreTake(deviceOwnershipMutex, pdMS_TO_TICKS(250)) != pdTRUE)
+    return;
+  {
+    struct ReleaseOwnership {
+      ~ReleaseOwnership() { xSemaphoreGive(deviceOwnershipMutex); }
+    } release;
     deviceOwnership.configureLeaseProtocol(
         BICINO_EXPLICIT_LEASE, !maintenanceBoot, ble_session_policy::kWatchReservationMs);
     deviceOwnership.setReceiptSink([](LinkKey key, const std::string &receipt) {
@@ -9107,11 +9218,16 @@ void BLENavigationServer::init(const char *deviceName) {
       effectiveDeviceName = deviceOwnership.advertisedName();
       stableDeviceId = deviceOwnership.deviceIdHex();
       ownershipClaimed = deviceOwnership.isClaimed();
-      twoLinkAvailable.store(BICINO_TWO_LINK && ownershipClaimed && !maintenanceBoot);
+      ownershipStateValid = deviceOwnership.validOwnerState(initialMusicOwner);
+      twoLinkAvailable.store(BICINO_TWO_LINK && ownershipClaimed &&
+                             ownershipStateValid && !maintenanceBoot);
       watchRegistered.store(deviceOwnership.hasWatchController());
       manufacturerData = deviceOwnership.advertisementManufacturerData();
     }
-    xSemaphoreGive(deviceOwnershipMutex);
+    ownershipStateValidSnapshot.store(ownershipStateValid,
+                                      std::memory_order_release);
+    forgetMusicPending.store(false, std::memory_order_release);
+    disableMusicPending.store(false, std::memory_order_release);
   }
   if (deviceOwnershipReady) {
     mapTransferHttp.setOperationDeviceID(stableDeviceId);
@@ -9152,14 +9268,18 @@ void BLENavigationServer::init(const char *deviceName) {
 
   // Create server
   pServer = NimBLEDevice::createServer();
+  if (!pServer) return;
   pServer->advertiseOnDisconnect(false);
   ble_npl_event_init(&linkPolicyEvent, applyLinkPolicy, nullptr);
-  music_bond::configure(callbackLink, acceptMediaProof, maintenanceBoot);
+  music_bond::configure(callbackLink, acceptMediaProof, readValidatedMusicOwner,
+                        maintenanceBoot, ownershipStateValid, initialMusicOwner);
   apple_media::configurePairRequest(requestMusicPairing);
   pServer->setCallbacks(new MyBLEServerCallbacks(this));
 
   // Create BikeComputer Navigation Service.
   NimBLEService *pService = pServer->createService(SERVICE_UUID);
+
+  if (!pService) return;
 
   // Create Navigation Instruction Characteristic (UUID 2A6E)
   pNavCharacteristic = pService->createCharacteristic(
@@ -9167,6 +9287,7 @@ void BLENavigationServer::init(const char *deviceName) {
       NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR |
           NIMBLE_PROPERTY::NOTIFY // Added NOTIFY support just in case
   );
+  if (!pNavCharacteristic) return;
   mapTransferStatusCharacteristic = pNavCharacteristic;
   pNavCharacteristic->setCallbacks(new MyNavCharacteristicCallbacks());
 
@@ -9176,6 +9297,7 @@ void BLENavigationServer::init(const char *deviceName) {
       AUTH_CHAR_UUID,
       NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR |
           NIMBLE_PROPERTY::NOTIFY);
+  if (!pAuthCharacteristic) return;
   pAuthCharacteristic->setCallbacks(new MyAuthCharacteristicCallbacks());
   pAuthCharacteristic->setValue("LOCKED");
   authCharacteristic = pAuthCharacteristic;
@@ -9188,6 +9310,7 @@ void BLENavigationServer::init(const char *deviceName) {
       ROUTE_CHAR_UUID,
       NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR |
           NIMBLE_PROPERTY::NOTIFY);
+  if (!pRouteCharacteristic) return;
   if (maintenanceBoot) {
     pRouteCharacteristic->setCallbacks(
         new MyMaintenanceRejectedCharacteristicCallbacks());
@@ -9198,6 +9321,7 @@ void BLENavigationServer::init(const char *deviceName) {
   // Create GPS Position Characteristic (UUID 2A72)
   NimBLECharacteristic *pGPSCharacteristic = pService->createCharacteristic(
       GPS_CHAR_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+  if (!pGPSCharacteristic) return;
   if (maintenanceBoot) {
     pGPSCharacteristic->setCallbacks(
         new MyMaintenanceRejectedCharacteristicCallbacks());
@@ -9212,6 +9336,7 @@ void BLENavigationServer::init(const char *deviceName) {
       pService->createCharacteristic(
           SETTINGS_CHAR_UUID,
           NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+  if (!pSettingsCharacteristic) return;
   pSettingsCharacteristic->setCallbacks(new MySettingsCharacteristicCallbacks());
 
   if (!maintenanceBoot) {
@@ -9220,6 +9345,7 @@ void BLENavigationServer::init(const char *deviceName) {
     pWorkoutTelemetryCharacteristic = pService->createCharacteristic(
         WORKOUT_TELEMETRY_CHAR_UUID,
         NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+    if (!pWorkoutTelemetryCharacteristic) return;
     pWorkoutTelemetryCharacteristic->setCallbacks(
         new MyWorkoutTelemetryCharacteristicCallbacks());
 
@@ -9227,6 +9353,7 @@ void BLENavigationServer::init(const char *deviceName) {
         RIDE_AUTOMATION_CHAR_UUID,
         NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR |
             NIMBLE_PROPERTY::NOTIFY);
+    if (!pRideAutomationCharacteristic) return;
     pRideAutomationCharacteristic->setCallbacks(
         new MyRideAutomationCharacteristicCallbacks());
 
@@ -9234,6 +9361,7 @@ void BLENavigationServer::init(const char *deviceName) {
       pScreenConfigurationCharacteristic = pService->createCharacteristic(
           SCREEN_CONFIGURATION_CHAR_UUID,
           NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY);
+      if (!pScreenConfigurationCharacteristic) return;
       pScreenConfigurationCharacteristic->setCallbacks(
           new MyScreenConfigurationCharacteristicCallbacks());
       screenConfigurationCharacteristic = pScreenConfigurationCharacteristic;
@@ -9241,10 +9369,11 @@ void BLENavigationServer::init(const char *deviceName) {
   }
 
   // Start service
-  pService->start();
+  if (!pService->start()) return;
 
   // Start advertising
   NimBLEAdvertising *pAdvertising = NimBLEDevice::getAdvertising();
+  if (!pAdvertising) return;
   pAdvertising->addServiceUUID(SERVICE_UUID);
   if (deviceOwnershipReady) {
     pAdvertising->setName(effectiveDeviceName);
@@ -9262,7 +9391,7 @@ void BLENavigationServer::init(const char *deviceName) {
     pServer->start();
     apple_media::announceGattTableChange();
   }
-  pAdvertising->start();
+  if (!pAdvertising->start()) return;
 
   initialized = true;
   bleDebugStats.update([this](BLEDebugStats &stats) {
@@ -9272,6 +9401,11 @@ void BLENavigationServer::init(const char *deviceName) {
   });
   Serial.printf("BLE: Server started, advertising as '%s'\n",
                 effectiveDeviceName.c_str());
+} catch (const std::bad_alloc &) {
+  // The caller restarts through boot recovery. Never retry a partial GATT
+  // registration in place or confirm a pending OTA image.
+  initialized = false;
+  Serial.println("BLE: startup allocation failed");
 }
 
 static void superviseLinks(bool stateRead, bool pairing) {
@@ -9673,47 +9807,41 @@ void BLENavigationServer::syncTransferConnectionProfile() {
   const bool sessionEnabled = deviceTransferHttp.isSessionEnabled();
   observeTransferWindow(sessionEnabled);
 #if !BLE_RADIO_CHARACTERIZATION
-  const Link transferOwner = ownerLink();
-  const uint16_t handle = transferOwner.handle;
-  if (pServer == nullptr || !connected || handle == BLE_HS_CONN_HANDLE_NONE) {
-    transferProfileHandle = BLE_HS_CONN_HANDLE_NONE;
-    transferProfileLinkStartMs = 0;
-    transferProfileApplied = false;
-    return;
+  using ble_radio_policy::ConnectionProfile;
+  // Only the update task changes the requests. Each physical link starts
+  // independently, even if NimBLE recycled its predecessor's handle.
+  struct Request {
+    LinkKey key{};
+    ConnectionProfile profile = ConnectionProfile::Unset;
+  };
+  static std::array<Request, ble_link_snapshot::kMaxLinks> requests{};
+  if (pServer == nullptr || !connected) return;
+  Registry::Slots links{};
+  withLinkRegistry(portMAX_DELAY, [&](Registry &r) { links = r.slots(); });
+  const bool workout = workout_telemetry_runtime::isCurrentWorkoutActive();
+  for (const Link &link : links) {
+    if (!link.connected || link.closing || !link.signedIn()) continue;
+    Request &request = requests[link.slot];
+    if (request.key != link) request = {link, ConnectionProfile::Unset};
+    const auto next = ble_radio_policy::nextLinkProfile(
+        request.profile, link.signedIn(),
+        sessionEnabled && link.role == LinkRole::Owner, workout && link.writer);
+    if (next == request.profile) continue;
+    const auto current = lookupLink(link);
+    if (!current.owns(link.recipient()) || current.writer != link.writer ||
+        current.role != link.role) continue;
+    const auto &params = ble_radio_policy::connectionParameters(next);
+    pServer->updateConnParams(link.handle, params.minimumIntervalUnits,
+                              params.maximumIntervalUnits, params.latency,
+                              params.supervisionTimeoutUnits);
+    request.profile = next;
+    // Records the request, not acceptance by the central.
+    (void)ride_diagnostics::record(
+        ride_diagnostics::Level::Info, "ble", "connection_profile",
+        next == ConnectionProfile::Transfer ? "{\"state\":\"transfer\"}"
+        : link.role == LinkRole::Watch ? "{\"state\":\"navigation\",\"role\":\"watch\"}"
+                                      : "{\"state\":\"navigation\",\"role\":\"owner\"}");
   }
-  const uint32_t linkStartMs = transferOwner.generation;
-  if (handle != transferProfileHandle ||
-      linkStartMs != transferProfileLinkStartMs) {
-    // A new link starts from the phone's defaults; request again if needed.
-    transferProfileHandle = handle;
-    transferProfileLinkStartMs = linkStartMs;
-    transferProfileApplied = false;
-  }
-  // Only the authenticated owner link gets the transfer profile: a link that
-  // has yet to authenticate keeps the phone's own parameters, so the AUTH
-  // exchange of the owner's reconnect during a transfer is not slowed by the
-  // relaxed interval and latency.
-  const bool transferActive = sessionEnabled && transferOwner.signedIn();
-  if (transferActive == transferProfileApplied)
-    return;
-  // During a transfer the Wi-Fi radio, TLS and SD hashing compete with BLE;
-  // the transfer profile's six-second supervision timeout keeps the owner
-  // link alive through that, and its zero latency keeps every connection
-  // event a chance to answer the phone. The navigation profile returns when
-  // the session ends on the same link.
-  const ble_radio_policy::ConnectionParameters &parameters =
-      ble_radio_policy::connectionParameters(
-          transferActive ? ble_radio_policy::ConnectionProfile::Transfer
-                         : ble_radio_policy::ConnectionProfile::Navigation);
-  pServer->updateConnParams(handle, parameters.minimumIntervalUnits,
-                            parameters.maximumIntervalUnits,
-                            parameters.latency,
-                            parameters.supervisionTimeoutUnits);
-  transferProfileApplied = transferActive;
-  (void)ride_diagnostics::record(
-      ride_diagnostics::Level::Info, "ble", "connection_profile",
-      transferActive ? "{\"state\":\"transfer\"}"
-                     : "{\"state\":\"navigation\"}");
 #endif
 }
 
@@ -9768,6 +9896,10 @@ BLEDebugStats BLENavigationServer::getDebugStats() const {
   return stats;
 }
 
+bool BLENavigationServer::hasRideWriter() const {
+  return writerLink().signedIn();
+}
+
 bool BLENavigationServer::isAuthenticated() const {
   return bleSessionAuthenticated.load(std::memory_order_acquire);
 }
@@ -9795,19 +9927,31 @@ bool BLENavigationServer::takeRendererBenchmarkWindowRequest(
 
 bool BLENavigationServer::forgetOwner() {
   bool cleared = false;
+  bool invalidated = false;
   if (deviceOwnershipReady && deviceOwnershipMutex != nullptr &&
       xSemaphoreTake(deviceOwnershipMutex, pdMS_TO_TICKS(250)) == pdTRUE) {
-    cleared = deviceOwnership.isClaimed() && deviceOwnership.clearOwner();
-    if (cleared) {
-      publishSessionsLocked(millis(), true);
-      publishWriterLocked(millis());
+    const bool wasClaimed = deviceOwnership.isClaimed();
+    device_ownership::OwnerId beforeOwner{};
+    const bool wasValid = deviceOwnership.validOwnerState(beforeOwner);
+    cleared = wasClaimed && deviceOwnership.clearOwner();
+    device_ownership::OwnerId afterOwner{};
+    const bool isValidAfter = deviceOwnership.validOwnerState(afterOwner);
+    invalidated = wasClaimed && !cleared && wasValid && !isValidAfter;
+    if (cleared || invalidated) {
+      const uint32_t now = millis();
+      publishSessionsLocked(now, cleared);
+      publishWriterLocked(now);
+      if (cleared) {
+        forgetMusicPending.store(true, std::memory_order_release);
+      } else {
+        disableMusicPending.store(true, std::memory_order_release);
+      }
     }
     xSemaphoreGive(deviceOwnershipMutex);
   }
-  if (!cleared) {
+  if (!cleared && !invalidated) {
     return false;
   }
-  forgetMusicPending.store(true);
   scheduleLinkPolicy();
   writerChanged(WriterChange::Session);
   resetOwnerCapabilities();
@@ -9817,6 +9961,10 @@ bool BLENavigationServer::forgetOwner() {
   stopActiveDeviceTransfer();
   ownershipAdvertisingDirty = true;
   queueOwnershipUiUpdate();
+  if (!cleared) {
+    Serial.println("BLE: Physical owner clear failed after invalidation; locked");
+    return false;
+  }
   ownershipRestartRequestedMs.store(millis());
   ownershipRestartRequested.store(true);
   Serial.println("BLE: Owner cleared by physical recovery action");

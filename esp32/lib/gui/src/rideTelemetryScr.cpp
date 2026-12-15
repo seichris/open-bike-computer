@@ -1002,6 +1002,7 @@ ride_telemetry_presenter::ViewModel currentRideViewModel() {
       workout_telemetry_runtime::snapshot(millis());
   const auto gpsSource = gps_input_freshness::presentationSample(
       gps.presentationSample, bleNavServer.getDebugStats().gpsSource);
+  const bool writer = bleNavServer.hasRideWriter();
   const ride_telemetry_presenter::LegacyRideTelemetry legacy{
       gpsSource.speedTenthsKmh,
       gps.gpsData.altitude,
@@ -1012,6 +1013,10 @@ ride_telemetry_presenter::ViewModel currentRideViewModel() {
       gpsSource.fresh(millis()),
       gpsSource.speedAvailable,
       phoneRideTotalsFresh(millis()),
+      writer,
+      // A previous BLE fix invalidated by lease loss is unavailable, even
+      // though the synchronized BLE slot has already been cleared.
+      writer && gps.presentationSample.source == RidePositionSource::None,
   };
   return ride_telemetry_presenter::makeViewModel(workout, legacy);
 }

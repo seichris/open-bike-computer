@@ -19500,7 +19500,7 @@
    "state": "workout-stale",
    "panel": "epaper480x800",
    "language": "de",
-   "sha256": "4c8b8afe532495f0fe3cccae3ec553c071b200125cfec4cc84162d5118b0959d",
+   "sha256": "5ba1360f7426d9a946fcb6794358b665167354970c48002bddcfb75f10d14fa7",
    "violations": []
   },
   {
@@ -19508,7 +19508,7 @@
    "state": "workout-stale",
    "panel": "epaper480x800",
    "language": "en",
-   "sha256": "d88582701e087996ede43a2c119359388cda55b05d2c7e26ca7a71bbf5e63a55",
+   "sha256": "1946d2705e61f1ab792644d9288c6faaa1f9c4872796fbad72078b7dffa81d0f",
    "violations": []
   },
   {
@@ -19516,7 +19516,7 @@
    "state": "workout-stale",
    "panel": "epaper480x800",
    "language": "es",
-   "sha256": "1110dc339e5db798f09ecddcd1d088fc9db8eac6dfb953a66ad26268c93309bf",
+   "sha256": "bb978f8038d457d0e0528d01c1bbce46e9a1099140538de7999f71cd9e16bb9a",
    "violations": []
   },
   {
@@ -19524,7 +19524,7 @@
    "state": "workout-stale",
    "panel": "epaper480x800",
    "language": "fr",
-   "sha256": "f37f7d5de0c9f68bfb1b8902169bb4547476d0098ed4aabfd63b703274dc5c6f",
+   "sha256": "93f2325c2a9779d96d2d01786617fa1e8f2df10c72ec6ca775a2fd82321fc3a3",
    "violations": []
   },
   {
@@ -19532,7 +19532,7 @@
    "state": "workout-stale",
    "panel": "epaper480x800",
    "language": "it",
-   "sha256": "a417dc1fbd70d3f4dbcaecbc5f4416710ac9899f8e471e039a066a9b51b95b2c",
+   "sha256": "9e73143601560bef53791a8394627c3f914153e25f8a80188407cc12f90f9d0d",
    "violations": []
   },
   {
@@ -19540,7 +19540,7 @@
    "state": "workout-stale",
    "panel": "rect410x502",
    "language": "de",
-   "sha256": "66d3741e15b0db58b7b5f70f529eba5f13c75a3b531e78070cceec4ed36bff4e",
+   "sha256": "dbdb98567c26f189e55aee1fab7e9e858d703bc9217a81cbeeb7baa8daaecad1",
    "violations": []
   },
   {
@@ -19548,7 +19548,7 @@
    "state": "workout-stale",
    "panel": "rect410x502",
    "language": "en",
-   "sha256": "418c5b57cf7561bacd33ae6a2e60af86985d2e2c1fd7b5d9f2d7efa6c8cfa670",
+   "sha256": "0b2293e63c6f89e9a9ad11842867297387fcbe008dd24c76cf97f3a2570afa7f",
    "violations": []
   },
   {
@@ -19556,7 +19556,7 @@
    "state": "workout-stale",
    "panel": "rect410x502",
    "language": "es",
-   "sha256": "7b33c3a5e1b90f5761cbebbd1eb91373f0b61f1443f07bda5fc31177629d474c",
+   "sha256": "a75945a5de8add84c02b357b9ad7505e878b13e09bb5cc2a529efce64d9c4622",
    "violations": []
   },
   {
@@ -19564,7 +19564,7 @@
    "state": "workout-stale",
    "panel": "rect410x502",
    "language": "fr",
-   "sha256": "0ea1f1a42782cde12dd0bd65ab32001f4f2e72a29da45f7801fbd41ffea5803d",
+   "sha256": "77bfd4a0e65ca6c7ba7b6f9c402b9c6e50812daa0ae0bcc05265977efaf01b38",
    "violations": []
   },
   {
@@ -19572,7 +19572,7 @@
    "state": "workout-stale",
    "panel": "rect410x502",
    "language": "it",
-   "sha256": "8c3c1962967c46369827543e65f70298b80332e5eff50aa14bdec8d782d66da6",
+   "sha256": "ad271c6716e3dc3541b0358d79f22d36a465645dde59e3b5081f36679e371b68",
    "violations": []
   },
   {
@@ -19580,7 +19580,7 @@
    "state": "workout-stale",
    "panel": "rect410x502",
    "language": "zh-Hans",
-   "sha256": "4f4d31116579c31120d309b107d2bde446600b3b775e5141db40c6a9f094e1fe",
+   "sha256": "1946f1b7a1728b8a1570a81c796f2ade7e86c9a560d1e8d3cea4bec6d3030eb8",
    "violations": []
   },
   {
@@ -19588,7 +19588,7 @@
    "state": "workout-stale",
    "panel": "rect410x502",
    "language": "zh-Hant",
-   "sha256": "0a36a9689183e77aba4b5628f45182aaebce8c5c554d3863dd66b2f21c30940f",
+   "sha256": "c881865d6bba771b7c666627685a6366a395049f3f7c68636d6c9f5329f7ba40",
    "violations": []
   },
   {
@@ -19596,7 +19596,7 @@
    "state": "workout-stale",
    "panel": "round466",
    "language": "de",
-   "sha256": "d9a2411ff842aebf0ed98774768b8b6c95a9534384dfa003e3bf70df64f6abd8",
+   "sha256": "acdbd55a2320d3d445a555e0149515fad8f6ed0b6308dc7ef831cf388bd5a56c",
    "violations": []
   },
   {
@@ -19604,7 +19604,7 @@
    "state": "workout-stale",
    "panel": "round466",
    "language": "en",
-   "sha256": "1514f1703038b592c9ea71563c99b74c51d64776644abee98a882bdb0ac9328d",
+   "sha256": "dd44e290ec8343433edd4d30a4ce381780a78e252e98a012fcd7215bbcbc7b87",
    "violations": []
   },
   {
@@ -19612,7 +19612,7 @@
    "state": "workout-stale",
    "panel": "round466",
    "language": "es",
-   "sha256": "65bdb1a13b02954eb8409c70587deeacfaf6967466aecb44b4d5f28a47268288",
+   "sha256": "f3ef887f27f12737a83e20046b2887f939793dcc2b4f4740cecef7362a6f0611",
    "violations": []
   },
   {
@@ -19620,7 +19620,7 @@
    "state": "workout-stale",
    "panel": "round466",
    "language": "fr",
-   "sha256": "3c685bce310156b07431a5dc8b98469378aef678386e7067ff189f22d4438bee",
+   "sha256": "45a54db651399fb0f16e07a318465ebdd3f5dc681a161f46069d8e72e056d46b",
    "violations": []
   },
   {
@@ -19628,7 +19628,7 @@
    "state": "workout-stale",
    "panel": "round466",
    "language": "it",
-   "sha256": "998c332c3db9ef6a325795fcd956de62f0fe9d3bd00bfcb503d9e6d0725d8cd0",
+   "sha256": "56c8c28912eb71d4106f8e4294aa46af2fb3921ad098636a42d8d99cba283692",
    "violations": []
   },
   {
@@ -19636,7 +19636,7 @@
    "state": "workout-stale",
    "panel": "round466",
    "language": "zh-Hans",
-   "sha256": "9eb426d82faeb65bfdde2358791841389fcbb3ad60babd925dc9f5854f86a4f1",
+   "sha256": "26d956bfd276aae48dba2318c443f58d5a40efeacdfc83472d46d4191ac022db",
    "violations": []
   },
   {
@@ -19644,7 +19644,7 @@
    "state": "workout-stale",
    "panel": "round466",
    "language": "zh-Hant",
-   "sha256": "40c332913a2d546e8dc05a19aad958014234f6e86f7de0cf176f4e8b060784d7",
+   "sha256": "edc76e1e8012baf80aad7e3c56483b1ecd73f164f01cc37388f4d1a2833fecb5",
    "violations": []
   },
   {

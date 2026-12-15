@@ -2404,6 +2404,128 @@ extension NavigationProtocolTests {
         assert(!BLEConnectionPersistence.shouldCancelTimedOutConnection(
             isPairing: false, isForegroundTrustedReconnect: false
         ), "trusted reconnects remain pending for CoreBluetooth background wake")
+        assert(BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+            isRecovering: true,
+            hasCancellationStarted: true,
+            isLinkConnected: false,
+            isBluetoothPoweredOn: true,
+            peripheralState: .disconnected,
+            retrievedPeripheralState: .disconnected,
+            hasPendingATTWrite: false,
+            hasAuthenticatedSession: false,
+            originatedFromNeverConnectedAttempt: true,
+            hasCancellationDeadlineElapsed: true
+        ), "never-connected cancelled attempt confirmed disconnected by CoreBluetooth can settle")
+        assert(BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+            isRecovering: true,
+            hasCancellationStarted: true,
+            isLinkConnected: false,
+            isBluetoothPoweredOn: true,
+            peripheralState: .disconnected,
+            retrievedPeripheralState: nil,
+            hasPendingATTWrite: false,
+            hasAuthenticatedSession: false,
+            originatedFromNeverConnectedAttempt: true,
+            hasCancellationDeadlineElapsed: true
+        ), "missing retrieved handle still accepts live disconnected state on never-connected attempt")
+        for nonDisconnected in [CBPeripheralState.connecting, .connected, .disconnecting] {
+            assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+                isRecovering: true,
+                hasCancellationStarted: true,
+                isLinkConnected: false,
+                isBluetoothPoweredOn: true,
+                peripheralState: nonDisconnected,
+                retrievedPeripheralState: .disconnected,
+                hasPendingATTWrite: false,
+                hasAuthenticatedSession: false,
+                originatedFromNeverConnectedAttempt: true,
+                hasCancellationDeadlineElapsed: true
+            ), "mere timer expiry without disconnected peripheral state is never cancellation evidence")
+            assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+                isRecovering: true,
+                hasCancellationStarted: true,
+                isLinkConnected: false,
+                isBluetoothPoweredOn: true,
+                peripheralState: .disconnected,
+                retrievedPeripheralState: nonDisconnected,
+                hasPendingATTWrite: false,
+                hasAuthenticatedSession: false,
+                originatedFromNeverConnectedAttempt: true,
+                hasCancellationDeadlineElapsed: true
+            ), "conflicting retrieved peripheral state fails closed")
+        }
+        assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+            isRecovering: true,
+            hasCancellationStarted: true,
+            isLinkConnected: true,
+            isBluetoothPoweredOn: true,
+            peripheralState: .disconnected,
+            retrievedPeripheralState: .disconnected,
+            hasPendingATTWrite: false,
+            hasAuthenticatedSession: false,
+            originatedFromNeverConnectedAttempt: true,
+            hasCancellationDeadlineElapsed: true
+        ), "an active connected link never bypasses real disconnect callbacks")
+        assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+            isRecovering: true,
+            hasCancellationStarted: true,
+            isLinkConnected: false,
+            isBluetoothPoweredOn: true,
+            peripheralState: .disconnected,
+            retrievedPeripheralState: .disconnected,
+            hasPendingATTWrite: true,
+            hasAuthenticatedSession: false,
+            originatedFromNeverConnectedAttempt: true,
+            hasCancellationDeadlineElapsed: true
+        ), "pending ATT writes keep cancellation recovery fail-closed")
+        assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+            isRecovering: true,
+            hasCancellationStarted: true,
+            isLinkConnected: false,
+            isBluetoothPoweredOn: true,
+            peripheralState: .disconnected,
+            retrievedPeripheralState: .disconnected,
+            hasPendingATTWrite: false,
+            hasAuthenticatedSession: true,
+            originatedFromNeverConnectedAttempt: true,
+            hasCancellationDeadlineElapsed: true
+        ), "an authenticated session keeps cancellation recovery fail-closed")
+        assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+            isRecovering: false,
+            hasCancellationStarted: true,
+            isLinkConnected: false,
+            isBluetoothPoweredOn: true,
+            peripheralState: .disconnected,
+            retrievedPeripheralState: .disconnected,
+            hasPendingATTWrite: false,
+            hasAuthenticatedSession: false,
+            originatedFromNeverConnectedAttempt: true,
+            hasCancellationDeadlineElapsed: true
+        ), "non-recovering generations cannot settle through cancellation recovery")
+        assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+            isRecovering: true,
+            hasCancellationStarted: false,
+            isLinkConnected: false,
+            isBluetoothPoweredOn: true,
+            peripheralState: .disconnected,
+            retrievedPeripheralState: .disconnected,
+            hasPendingATTWrite: false,
+            hasAuthenticatedSession: false,
+            originatedFromNeverConnectedAttempt: true,
+            hasCancellationDeadlineElapsed: true
+        ), "recovery requires an initiated cancellation")
+        assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+            isRecovering: true,
+            hasCancellationStarted: true,
+            isLinkConnected: false,
+            isBluetoothPoweredOn: false,
+            peripheralState: .disconnected,
+            retrievedPeripheralState: .disconnected,
+            hasPendingATTWrite: false,
+            hasAuthenticatedSession: false,
+            originatedFromNeverConnectedAttempt: true,
+            hasCancellationDeadlineElapsed: true
+        ), "radio-off state is handled by the radio boundary")
         var pendingHandoff: UUID? = peripheralID
         assertEqual(
             BLEPendingHandoffPolicy.consume(&pendingHandoff),
@@ -2499,6 +2621,26 @@ extension NavigationProtocolTests {
             hasActiveSession: false,
             reconnectsAutomatically: true
         ), "nothing to adopt without a saved Bicino")
+        assertEqual(
+            BLESystemHeldLinkPolicy.checkDelay(reconnectAttempts: 0),
+            BLESystemHeldLinkPolicy.advertisementGrace,
+            "held-link checks preserve the initial advertisement grace window"
+        )
+        assertEqual(
+            BLESystemHeldLinkPolicy.checkDelay(reconnectAttempts: 2),
+            BLESystemHeldLinkPolicy.advertisementGrace,
+            "idle held-link checks stay responsive while waiting for a sleeping Bicino"
+        )
+        assertEqual(
+            BLESystemHeldLinkPolicy.checkDelay(reconnectAttempts: 3),
+            8,
+            "repeated failed reconnects back off held-link retries instead of spinning"
+        )
+        assertEqual(
+            BLESystemHeldLinkPolicy.checkDelay(reconnectAttempts: 10),
+            60,
+            "held-link retry backoff is bounded at the reconnect cap"
+        )
         assert(BLELinkEndPolicy.command == "SESSION_END",
                "the firmware's ownership command name")
         assert(BLELinkEndPolicy.cancelDelay > 0 && BLELinkEndPolicy.cancelDelay <= 2,
@@ -7693,7 +7835,7 @@ extension NavigationProtocolTests {
         bleManager.setConnectedDeviceIDForTesting("device-a")
 
         let maintenanceStatus = """
-        {"configured":true,"enabled":false,"mode":"","maintenance":{"supported":true,"active":true,"stage":"awaiting_authentication","correlation":42}}
+        {"configured":true,"enabled":false,"mode":"","lastError":{"code":"earlier","sequence":7},"maintenance":{"supported":true,"active":true,"stage":"awaiting_authentication","correlation":42}}
         """
         _ = bleManager.handleDeviceTransferStatusNotification(
             Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) +
@@ -7701,7 +7843,7 @@ extension NavigationProtocolTests {
         )
 
         var sentPackets: [Data] = []
-        bleManager.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+        let endpoint = NavigationWriteEndpoint(
             maximumWriteLength: 96,
             canSend: { true },
             write: { packet in
@@ -7715,7 +7857,8 @@ extension NavigationProtocolTests {
                     }
                 }
             }
-        ))
+        )
+        bleManager.installNavigationWriteEndpoint(endpoint)
 
         let task = Task {
             try await manager.enterFirmwareTransfer(
@@ -7732,12 +7875,17 @@ extension NavigationProtocolTests {
             "maintenance firmware entry uses the authenticated fallback"
         )
 
-        bleManager.isConnected = false
-        bleManager.isNavigationReady = false
-        try? await Task.sleep(nanoseconds: 600_000_000)
+        // Drop and restore BLE without yielding during Wi-Fi startup. The
+        // first status on each connection deliberately has the same revision.
+        let entryEpoch = bleManager.transferConnectionEpoch
+        let entryRevision = bleManager.deviceTransferStatusRevision
+        bleManager.clearConnectionStateForTesting()
+        bleManager.setConnectedDeviceIDForTesting("device-a")
         bleManager.isConnected = true
         bleManager.isNavigationReady = true
-        for _ in 0..<100 where
+        bleManager.installNavigationWriteEndpoint(endpoint)
+        assert(bleManager.transferConnectionEpoch != entryEpoch, "network startup changed BLE epoch")
+        for _ in 0..<500 where
             !sentPackets.dropFirst().contains(Data("DSTS".utf8)) {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
@@ -7745,6 +7893,19 @@ extension NavigationProtocolTests {
             sentPackets.dropFirst().contains(Data("DSTS".utf8)),
             "the first post-reconnect status request uses Navigation"
         )
+
+        // The transfer service still reports its previous boot-scoped error.
+        // Rebinding must process this fresh status without rejecting the entry.
+        _ = bleManager.handleDeviceTransferStatusNotification(
+            Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) + Data(maintenanceStatus.utf8)
+        )
+        assertEqual(bleManager.deviceTransferStatusRevision, entryRevision,
+                    "status revision repeats across independent connections")
+        for _ in 0..<500 where sentPackets.filter({ $0 == Data("DSTS".utf8) }).count < 2 {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        assert(sentPackets.filter { $0 == Data("DSTS".utf8) }.count >= 2,
+               "an old error on the same maintenance boot does not end the attempt")
 
         let tlsFingerprint = String(repeating: "c", count: 64)
         let readyStatus = """
@@ -7896,7 +8057,50 @@ extension NavigationProtocolTests {
     }
 
     @MainActor
+    static func testFirmwareReconnectProbe() {
+        let ble = BLEManager()
+        var requests = 0
+        let endpoint = NavigationWriteEndpoint(
+            maximumWriteLength: 96, canSend: { true },
+            write: { if $0 == Data("DSTS".utf8) { requests += 1 } }
+        )
+        func connect(_ id: String) {
+            ble.setConnectedDeviceIDForTesting(id)
+            ble.isConnected = true
+            ble.isNavigationReady = true
+            ble.installNavigationWriteEndpoint(endpoint)
+        }
+        func report() {
+            _ = ble.handleDeviceTransferStatusNotification(Data(#"DSTS{"enabled":false,"mode":""}"#.utf8))
+        }
+        connect("device-a")
+        var probe = FirmwareReconnectProbe(deviceID: "device-a", originalEpoch: ble.transferConnectionEpoch)
+        probe.request(on: ble, maintenance: false)
+        report()
+        assert(!probe.hasFreshStatus(on: ble), "original connection cannot confirm a reboot")
+        ble.clearConnectionStateForTesting()
+        connect("device-b")
+        probe.request(on: ble, maintenance: false)
+        report()
+        assertEqual(requests, 0, "no verification request to the original link or another bike")
+        assert(!probe.hasFreshStatus(on: ble), "a different bike cannot confirm the reboot")
+        ble.clearConnectionStateForTesting()
+        connect("device-a")
+        report()
+        probe.request(on: ble, maintenance: false)
+        assert(!probe.hasFreshStatus(on: ble), "a pre-request status is insufficient")
+        report()
+        probe.request(on: ble, maintenance: false)
+        assert(probe.hasFreshStatus(on: ble), "a delayed reply survives a retry on the same link")
+        ble.clearConnectionStateForTesting()
+        connect("device-a")
+        report()
+        assert(!probe.hasFreshStatus(on: ble), "a second reconnect invalidates the first probe")
+    }
+
+    @MainActor
     static func testFirmwareMaintenancePreparationFlow() async {
+        testFirmwareReconnectProbe()
         let suiteName = "transfer-fixture.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -8000,14 +8204,38 @@ extension NavigationProtocolTests {
         assertEqual(observedCorrelation, 42, "correlation is recorded before reconnect")
         assert(waitingForMaintenanceReconnect,
                "firmware preparation accepts the reboot correlation")
+        bleManager.clearConnectionStateForTesting()
+        bleManager.setConnectedDeviceIDForTesting("device-a")
+        bleManager.isConnected = true
+        bleManager.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+            maximumWriteLength: 96,
+            canSend: { true },
+            write: { sentPackets.append($0) }
+        ))
+        assert(bleManager.transferConnectionEpoch != expectedEpoch, "reboot changes connection epoch")
+        sentPackets.removeAll()
         bleManager.isNavigationReady = true
         let maintenanceStatus = """
         {"enabled":false,"mode":"","capabilities":{"firmwareMaintenanceV1":true},"maintenance":{"supported":true,"active":true,"stage":"awaiting_authentication","correlation":42},"firmware":{"otaEligible":true,"eligibilityCode":"eligible"}}
         """
-        _ = bleManager.handleDeviceTransferStatusNotification(
-            Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) +
-                Data(maintenanceStatus.utf8)
-        )
+        func reportMaintenance(_ value: String) {
+            _ = bleManager.handleDeviceTransferStatusNotification(
+                Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) + Data(value.utf8)
+            )
+        }
+        func waitForProbe(_ count: Int) async {
+            for _ in 0..<500 {
+                if sentPackets.filter({ $0 == Data("DSTS".utf8) }).count >= count { return }
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            assert(false, "expected maintenance status request number \(count)")
+        }
+        // A status cached before the first probe cannot authorize a transfer.
+        reportMaintenance(maintenanceStatus)
+        await waitForProbe(2)
+        reportMaintenance(maintenanceStatus.replacingOccurrences(of: "42", with: "43"))
+        await waitForProbe(3)
+        reportMaintenance(maintenanceStatus)
         do {
             try await preparation.value
         } catch {

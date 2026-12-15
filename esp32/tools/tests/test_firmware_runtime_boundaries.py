@@ -600,7 +600,9 @@ int main() {
     def test_imu_standby_after_drain(self):
         power = section("lib/power/power.cpp", "void Power::powerOffPeripherals()",
                         "sleep_audit::peripheralsReturned();")
-        self.assertLess(power.index("imu::prepareForSleep()"), power.index("Wire.end()"))
+        arm_wake = power.index("pwr_key_wake::prepareBeforeBusRelease()")
+        self.assertLess(power.index("imu::prepareForSleep()"), arm_wake)
+        self.assertLess(arm_wake, power.index("i2c::closeForShutdown()"))
         self.assertIn("board::power::qualifiedPowerControl", power)
         path = "lib/waveshare_board/qmi8658"
         self.run_cpp(r'''

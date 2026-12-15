@@ -826,6 +826,44 @@ enum BLEConnectionPersistence {
     ) -> Bool {
         isPairing || isForegroundTrustedReconnect
     }
+
+    /// CoreBluetooth may cancel a never-connected pending attempt (such as a
+    /// restored `.connecting` peripheral whose Bicino is asleep) by moving its
+    /// state directly to `.disconnected` without delivering `didFailToConnect`
+    /// or `didDisconnectPeripheral`. Settle without a delegate callback only
+    /// after the cancellation deadline has elapsed, when this recovering
+    /// generation explicitly originated from a never-connected `.connecting`
+    /// attempt (so no ATT write or callback can be in flight, and retired
+    /// restored `.connected`/`.disconnecting` links stay fenced), and
+    /// CoreBluetooth itself reports `.disconnected`.
+    static func confirmsDisconnectedWithoutCallback(
+        isRecovering: Bool,
+        hasCancellationStarted: Bool,
+        isLinkConnected: Bool,
+        isBluetoothPoweredOn: Bool,
+        peripheralState: CBPeripheralState,
+        retrievedPeripheralState: CBPeripheralState?,
+        hasPendingATTWrite: Bool,
+        hasAuthenticatedSession: Bool,
+        originatedFromNeverConnectedAttempt: Bool,
+        hasCancellationDeadlineElapsed: Bool
+    ) -> Bool {
+        guard isRecovering,
+              hasCancellationStarted,
+              originatedFromNeverConnectedAttempt,
+              hasCancellationDeadlineElapsed,
+              !isLinkConnected,
+              isBluetoothPoweredOn,
+              !hasPendingATTWrite,
+              !hasAuthenticatedSession,
+              peripheralState == .disconnected else {
+            return false
+        }
+        if let retrievedPeripheralState {
+            return retrievedPeripheralState == .disconnected
+        }
+        return true
+    }
 }
 
 enum BLEPendingHandoffPolicy {
@@ -972,6 +1010,16 @@ enum BLESystemHeldLinkPolicy {
             return false
         }
         return systemConnectedIdentifiers.contains(trustedIdentifier)
+    }
+
+    /// Wait at least `advertisementGrace` so an ordinary disconnect finishes
+    /// tearing down and advertises first, and back off when repeated reconnect
+    /// attempts have failed without reaching `didConnect`.
+    static func checkDelay(reconnectAttempts: Int) -> TimeInterval {
+        max(
+            advertisementGrace,
+            BLEReconnectBackoff.delay(attempt: reconnectAttempts)
+        )
     }
 }
 

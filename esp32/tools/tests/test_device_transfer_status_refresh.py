@@ -89,6 +89,18 @@ int main() {
 #include "map_transfer_status_chunk_session.hpp"
 #include "deferred_notification_dispatch_policy.hpp"
 #include "transfer_control_dispatch.hpp"
+#include <cstdlib>
+#include <new>
+static int fault=-1, failures=0;
+void *operator new(size_t bytes) {
+  if (fault>=0 && fault--==0) throw std::bad_alloc();
+  if (void *p=std::malloc(bytes)) return p;
+  throw std::bad_alloc();
+}
+void operator delete(void *p) noexcept {std::free(p);}
+#if defined(__cpp_sized_deallocation)
+void operator delete(void *p,size_t) noexcept {std::free(p);}
+#endif
 struct NimBLECharacteristic {} characteristic;
 static NimBLECharacteristic *mapTransferStatusCharacteristic = &characteristic;
 static map_transfer_status_protocol::ChunkTransmission pendingDeviceTransferStatusChunks;
@@ -116,12 +128,17 @@ static constexpr size_t kDeferredNotificationBytes = 256;
 static bool rejectNextChunk = false;
 static bool replyDuringChunk = false;
 static size_t oversizedProtectionAttempts = 0;
-struct SerialStub { template<class... Args> void printf(const char *, Args...) {} } Serial;
+struct SerialStub { void println(const char*) {++failures;} template<class... Args> void printf(const char *, Args...) {} } Serial;
 namespace ui_scheduler {
 enum class WakeReason { Ble };
 void notify(WakeReason) {}
 }
-static std::string genericTransferStatusJson() { return currentBody; }
+static std::string genericTransferStatusJson() {
+  std::string body;
+  body.reserve(4096);
+  body.append(currentBody);
+  return body;
+}
 enum class NotificationKind { Control, Bulk };
 static size_t queueLimit(NotificationKind kind) {
   return kind == NotificationKind::Bulk
@@ -156,9 +173,13 @@ static bool notifyAuthenticatedNavigation(NimBLECharacteristic *, const uint8_t 
   return true;
 }
 static void pumpPendingDeviceTransferStatusChunks();
+static void resetPendingDeviceTransferStatusChunks();
 static void queueTransferControl(ble_transfer::Action, uint8_t);
 '''
         for signature in (
+            "static void rejectDeviceStatusAllocation() {",
+            "static void sendGenericTransferStatus(NimBLECharacteristic *pChar) {",
+            "static void sendPendingDeviceTransferStatusChunks() {",
             "static void notifyGenericTransferStatus(NimBLECharacteristic *pChar) {",
             "static void pumpPendingDeviceTransferStatusChunks() {",
             "static void resetPendingDeviceTransferStatusChunks() {",
@@ -206,6 +227,27 @@ static void clear() {
   mapTransferStatusCharacteristic = &characteristic; rejectNextChunk = false;
 }
 int main() {
+  // Reserve, append, first and second chunk construction and protection.
+  for(int allocation=0;allocation<16;++allocation) {
+    clear(); currentBody.assign(5000,'x');
+    fault=allocation;
+    failures=0;
+    notifyGenericTransferStatus(nullptr);
+    fault=-1;
+    if(!failures) {assert(allocation>=6); break;}
+    assert(!pendingDeviceTransferStatusChunks.active());
+    assert(!pendingDeviceTransferStatusContinuation.load());
+    assert(!pendingDeviceTransferStatusChunks.bodySize());
+    transport.clear(); // discard any old partial frames at the central
+    notifyGenericTransferStatus(nullptr); drain();
+    assert(delivered.size()==1 && delivered[0]==currentBody);
+  }
+  clear(); currentBody.assign(900,'z'); notifyGenericTransferStatus(nullptr);
+  transport.clear();
+  fault=0;
+  pumpPendingDeviceTransferStatusChunks();
+  assert(!pendingDeviceTransferStatusChunks.active() && fault==-1);
+
   // The iPhone asks for CAP2 while status chunks are in flight. A queue
   // filled by a long reply used to discard the single capability response.
   // Emulate the same 17-chunk status body as the 1.75 board on iOS.

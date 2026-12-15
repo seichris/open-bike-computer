@@ -20,6 +20,7 @@ private:
   void powerDeepSleep();
   std::atomic<bool> shutdownRequested_{false};
   std::atomic<bool> restartRequested_{false};
+  std::atomic<bool> startupAbortRestart_{false};
   shutdown_barrier::Barrier shutdownBarrier_;
   bool (*beginShutdown_)() = nullptr;
   bool (*drainShutdown_)() = nullptr;
@@ -29,6 +30,7 @@ private:
   uint64_t (*progress_)() = nullptr;
   uint64_t lastProgress_ = 0;
   void (*deferredNotice_)(uint8_t) = nullptr;
+  static shutdown_barrier::BusRecoveryState retainedBusRecovery_;
   void powerLightSleepTimer(int millis);
   void powerLightSleep();
   void powerOffPeripherals();
@@ -42,6 +44,7 @@ public:
   // Request-only: safe in callbacks, never waits for the calling worker.
   void deviceShutdown();
   void deviceRestart();
+  void deviceStartupAbortRestart();
   void configureShutdown(bool (*begin)(), bool (*drain)(),
                          bool (*renderer)(), bool (*accepted)(),
                          bool (*storage)(), uint64_t (*progress)());

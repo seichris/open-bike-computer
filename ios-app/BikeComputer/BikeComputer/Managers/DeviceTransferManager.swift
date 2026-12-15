@@ -206,7 +206,12 @@ enum DeviceDiagnosticsRejectionPolicy {
         // admission failure is not authority over a diagnostics enter request.
         // Retain the error for its consumers; do not clear shared status or
         // weaken secure-session validation or any genuine entry rejection.
-        !code.isEmpty && code != "marker_rejected"
+        !code.isEmpty && code != "marker_rejected" && code != "diagnostics_exit_unconfirmed"
+    }
+
+    static func rejectedBeforeSession(_ error: Error, currentMode: String) -> Bool {
+        guard case let .rejected(code, _)? = error as? RemoteDeviceDebugError else { return false }
+        return currentMode.isEmpty && isSessionEntryFailure(code: code)
     }
 
     static func message(code: String, fallback: String?) -> String {
@@ -241,6 +246,7 @@ enum RemoteDeviceDebugError: LocalizedError, Equatable {
     case transferCommandNotSent
     case rejected(code: String, message: String)
     case missingDiagnosticsSession
+    case diagnosticsExitUnconfirmed
     case missingSession
 
     var errorDescription: String? {
@@ -253,6 +259,8 @@ enum RemoteDeviceDebugError: LocalizedError, Equatable {
             return "The remote-debug request could not be sent."
         case .rejected(_, let message):
             return message
+        case .diagnosticsExitUnconfirmed:
+            return "The device did not confirm that the diagnostics session ended."
         case .missingDiagnosticsSession:
             return "The device did not return a fresh diagnostics session."
         case .missingSession:
@@ -266,6 +274,7 @@ enum RemoteDeviceDebugError: LocalizedError, Equatable {
         case .unsupportedFirmware: return "unsupported_firmware"
         case .transferCommandNotSent: return "transfer_command_not_sent"
         case .rejected(let code, _): return code
+        case .diagnosticsExitUnconfirmed: return "diagnostics_exit_unconfirmed"
         case .missingDiagnosticsSession: return "missing_session"
         case .missingSession: return "missing_session"
         }
@@ -772,10 +781,30 @@ enum DeviceNetworkJoinPolicy {
     // such an accepted-but-unassociated attempt joins once explicitly, after a
     // longer settle so the removal of the previous configuration is complete.
     static let unassociatedRetrySettleDelayNanoseconds: UInt64 = 2_000_000_000
-    // iOS can leave its accessory Wi-Fi confirmation visible while an XCTest
-    // screen capture is stalled. Give the foreground user time to answer while
-    // retaining a bounded window below firmware's 90-second inactivity limit.
-    static let configurationApplyTimeout: TimeInterval = 60
+    // Diagnostics has a five-minute idle window. Leave the shorter maintenance
+    // budget alone, including the time needed to associate and prove identity.
+    static func configurationApplyTimeout(for mode: DeviceTransferSession.Mode) -> TimeInterval {
+        mode == .diagnostics ? 120 : 60
+    }
+
+    static func shouldRestartHotspot(
+        mode: DeviceTransferSession.Mode, attempt: Int, resolution: ApplyResolution,
+        accepted: Bool, observation: DeviceTransferNetworkObservation
+    ) -> Bool {
+        // A hidden SSID (.unavailable) still needs a pinned probe. Never
+        // restart on a denial, an outstanding callback, or a failed probe.
+        mode == .diagnostics && attempt == 0 && resolution == .callback &&
+            accepted && observation == .other
+    }
+
+    static func isFreshDiagnosticsHotspot(
+        _ next: DeviceTransferSession, replacing old: DeviceTransferSession
+    ) -> Bool {
+        next.mode == .diagnostics && next.networkTransport == "hotspot" &&
+            next.baseURL.host == "192.168.4.1" && next.accessPointSSID == old.accessPointSSID &&
+            next.transferGeneration != old.transferGeneration &&
+            next.sessionToken != nil && next.sessionToken != old.sessionToken
+    }
     static let currentNetworkFetchTimeout: TimeInterval = 2
     static let associationObservationTimeout: TimeInterval = 12
     static let associationObservationRetryNanoseconds: UInt64 = 250_000_000
@@ -800,10 +829,9 @@ enum DeviceNetworkJoinPolicy {
             return false
         }
         guard domain == hotspotErrorDomain else { return true }
-        // Internal, pending, and unknown are the only transient errors in the
-        // public NEHotspotConfiguration error contract. User/policy/validation
-        // failures require intervention and must not show a second join prompt.
-        return code == 8 || code == 9 || code == 11
+        // Retry only internal and unknown failures. A pending request (9)
+        // still belongs to iOS, even across a process restart.
+        return code == 8 || code == 11
     }
 
     static func hasAnotherAssociationAttempt(after attempt: Int) -> Bool {
@@ -818,13 +846,13 @@ enum DeviceNetworkJoinPolicy {
         "\(message) [\(domain) \(code)]"
     }
 
-    static var configurationApplyTimeoutError: NSError {
+    static func configurationApplyTimeoutError(after timeout: TimeInterval) -> NSError {
         NSError(
             domain: joinErrorDomain,
             code: configurationApplyTimeoutCode,
             userInfo: [
                 NSLocalizedDescriptionKey:
-                    String(localized: "Device Wi-Fi configuration did not complete within \(Int(configurationApplyTimeout)) seconds.")
+                    String(localized: "Device Wi-Fi configuration did not complete within \(Int(timeout)) seconds.")
             ]
         )
     }
@@ -920,10 +948,11 @@ enum DeviceNetworkJoinPolicy {
     /// probe without waiting for that late callback.
     static func applyWaitDecision(
         elapsed: TimeInterval,
-        observation: DeviceTransferNetworkObservation
+        observation: DeviceTransferNetworkObservation,
+        timeout: TimeInterval
     ) -> ApplyWaitDecision {
         if observation == .target { return .associated }
-        if elapsed >= configurationApplyTimeout { return .timedOut }
+        if elapsed >= timeout { return .timedOut }
         return .continueWaiting
     }
 
@@ -974,114 +1003,46 @@ enum DeviceNetworkJoinPolicy {
 #endif
 }
 
-#if os(iOS)
-private final class DeviceNetworkApplyGate: @unchecked Sendable {
-    enum Resolution: Equatable {
-        case pending
-        case callback
-        case timeout
-        case observation
-    }
+/// The task owns its wait. Only the real iOS callback releases the
+/// coordinator's application claim, even if the task stops waiting first.
+@MainActor
+final class DeviceNetworkApplyGate {
+    typealias Resolution = DeviceNetworkJoinPolicy.ApplyResolution
+    private var continuation: CheckedContinuation<(NSError?, Resolution), Error>?
+    var isPending: Bool { continuation != nil }
 
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<NSError?, Never>?
-    private var state = Resolution.pending
-    private var callbackReceived = false
-    private var callbackSucceeded = false
-    private var isAbandoned = false
-    private var cleanupIssued = false
-    private let cleanup: @Sendable () -> Void
-    private let lateCallback: @Sendable (NSError?) -> Void
-
-    init(
-        cleanup: @escaping @Sendable () -> Void,
-        lateCallback: @escaping @Sendable (NSError?) -> Void = { _ in }
-    ) {
-        self.cleanup = cleanup
-        self.lateCallback = lateCallback
-    }
-
-    var resolution: Resolution {
-        lock.lock()
-        defer { lock.unlock() }
-        return state
-    }
-
-    func install(_ continuation: CheckedContinuation<NSError?, Never>) {
-        lock.lock()
-        self.continuation = continuation
-        lock.unlock()
-    }
-
-    func receiveCallback(_ error: NSError?) {
-        var continuationToResume: CheckedContinuation<NSError?, Never>?
-        var shouldCleanUp = false
-        var isLate = false
-        lock.lock()
-        callbackReceived = true
-        callbackSucceeded = error == nil
-        if state == .pending {
-            state = .callback
-            continuationToResume = continuation
-            continuation = nil
-        } else {
-            isLate = true
-            if state == .timeout && isAbandoned && error == nil && !cleanupIssued {
-                cleanupIssued = true
-                shouldCleanUp = true
+    func wait(start: () throws -> Void) async throws -> (NSError?, Resolution) {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                self.continuation = continuation
+                do {
+                    try Task.checkCancellation()
+                    try start()
+                } catch {
+                    self.continuation = nil
+                    continuation.resume(throwing: error)
+                }
             }
-        }
-        lock.unlock()
-        continuationToResume?.resume(returning: error)
-        if isLate {
-            lateCallback(error)
-        }
-        if shouldCleanUp {
-            cleanup()
+        } onCancel: {
+            Task { @MainActor in self.cancel() }
         }
     }
 
-    func timeOut() {
-        resolve(
-            .timeout,
-            returning: DeviceNetworkJoinPolicy.configurationApplyTimeoutError
-        )
+    @discardableResult
+    func resolve(_ resolution: Resolution, error: NSError? = nil) -> Bool {
+        guard let continuation else { return false }
+        self.continuation = nil
+        continuation.resume(returning: (error, resolution))
+        return true
     }
 
-    /// The active network already is the accessory AP: proceed without the
-    /// system's late confirmation; that callback is still recorded.
-    func resolveAssociated() {
-        resolve(.observation, returning: nil)
-    }
-
-    private func resolve(_ resolution: Resolution, returning error: NSError?) {
-        var continuationToResume: CheckedContinuation<NSError?, Never>?
-        lock.lock()
-        if state == .pending {
-            state = resolution
-            continuationToResume = continuation
-            continuation = nil
-        }
-        lock.unlock()
-        continuationToResume?.resume(returning: error)
-    }
-
-    func abandon() {
-        var shouldCleanUp = false
-        lock.lock()
-        isAbandoned = true
-        if state == .timeout && callbackReceived && callbackSucceeded &&
-            !cleanupIssued {
-            cleanupIssued = true
-            shouldCleanUp = true
-        }
-        lock.unlock()
-        if shouldCleanUp {
-            cleanup()
-        }
+    private func cancel() {
+        continuation?.resume(throwing: CancellationError())
+        continuation = nil
     }
 }
 
+#if os(iOS)
 private final class DeviceNetworkObservationGate: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation:
@@ -1136,6 +1097,40 @@ enum DeviceTransferFreshFailurePolicy {
     }
 }
 
+/// A reboot can finish between two polls. Request a fresh status on the
+/// replacement link, never comparing revision numbers across connections.
+@MainActor
+struct FirmwareReconnectProbe {
+    let deviceID: String
+    let originalEpoch: UInt64
+    private var baseline: (epoch: UInt64, revision: UInt64)?
+
+    init(deviceID: String, originalEpoch: UInt64) {
+        self.deviceID = deviceID
+        self.originalEpoch = originalEpoch
+    }
+
+    mutating func request(on ble: BLEManager, maintenance: Bool) {
+        let epoch = ble.transferConnectionEpoch
+        guard epoch != originalEpoch, ble.isNavigationReady,
+              ble.connectedDeviceID == deviceID else { return }
+        let revision = ble.deviceTransferStatusRevision
+        if ble.requestDeviceTransferStatus(forMaintenanceReconnect: maintenance),
+           baseline?.epoch != epoch {
+            // A reply delayed past one polling interval still belongs to
+            // the first accepted request on this connection.
+            baseline = (epoch, revision)
+        }
+    }
+
+    func hasFreshStatus(on ble: BLEManager) -> Bool {
+        guard let baseline else { return false }
+        return ble.isNavigationReady && ble.connectedDeviceID == deviceID &&
+            ble.transferConnectionEpoch == baseline.epoch &&
+            ble.deviceTransferStatusRevision != baseline.revision
+    }
+}
+
 @MainActor
 final class DeviceTransferManager {
     weak var diagnosticsRecorder: (any RideDiagnosticsEventSink)?
@@ -1186,6 +1181,7 @@ final class DeviceTransferManager {
         // Let a passive cleanup confirmation finish first: a second recover()
         // beside it would see its clear as busy. Its outcome is in the coordinator.
         if let passiveCleanupTask = Self.passiveCleanupTask { _ = await passiveCleanupTask.value }
+        guard !coordinator.hasPendingApply else { throw DeviceOperationCoordinator.Failure.wifiPending }
         guard operationLease == nil, cleanupTask == nil, let deviceID = bleManager.connectedDeviceID,
               bleManager.isNavigationReady else {
             throw DeviceOperationCoordinator.Failure.busy
@@ -1980,14 +1976,15 @@ final class DeviceTransferManager {
     ) async throws -> DeviceTransferSession {
         record(mode: .firmware, event: "transfer_requested")
         status(String(localized: "requesting firmware transfer mode"))
-        guard bleManager.isNavigationReady else {
+        guard bleManager.isNavigationReady, let expectedDeviceID = bleManager.connectedDeviceID else {
             throw FirmwareUpdateError.deviceNotReady
         }
         let initialDeviceTransferStatusRevision =
             bleManager.deviceTransferStatusRevision
         let initialDeviceTransferErrorSequence =
             bleManager.deviceTransferLastErrorSequence
-        let expectedDeviceID = bleManager.connectedDeviceID
+        let entryEpoch = bleManager.transferConnectionEpoch
+        var probe = FirmwareReconnectProbe(deviceID: expectedDeviceID, originalEpoch: entryEpoch)
         let expectedMaintenanceCorrelation: UInt32? = bleManager.firmwareMaintenanceActive
             ? bleManager.firmwareMaintenanceCorrelation : nil
         var enterWasQueued = false
@@ -1999,7 +1996,6 @@ final class DeviceTransferManager {
             enterWasQueued = true
             remoteAcceptancePossible = true
 
-            var sawDisconnect = false
             for attempt in 0..<DeviceTransferHandshakePolicy.firmwareAttemptCount {
                 guard let lease = operationLease, coordinator.owns(lease),
                       bleManager.connectedDeviceID == nil || bleManager.connectedDeviceID == expectedDeviceID else {
@@ -2009,7 +2005,6 @@ final class DeviceTransferManager {
                     guard expectedMaintenanceCorrelation != nil else {
                         throw DeviceOperationCoordinator.Failure.staleOwner
                     }
-                    sawDisconnect = true
                     if attempt % 8 == 0 { bleManager.reconnectToLastDevice() }
                     try await Task.sleep(nanoseconds: DeviceTransferHandshakePolicy.firmwareRetryIntervalNanoseconds)
                     continue
@@ -2017,27 +2012,29 @@ final class DeviceTransferManager {
                 guard bleManager.connectedDeviceID == expectedDeviceID else {
                     throw DeviceOperationCoordinator.Failure.staleOwner
                 }
-                if lease.connectionEpoch != bleManager.transferConnectionEpoch {
-                    guard sawDisconnect, let expectedMaintenanceCorrelation else {
+                let epoch = bleManager.transferConnectionEpoch
+                if lease.connectionEpoch != epoch {
+                    guard let expectedMaintenanceCorrelation, expectedMaintenanceCorrelation != 0 else {
                         throw DeviceOperationCoordinator.Failure.staleOwner
                     }
-                    // A new authenticated BLE connection must independently
-                    // confirm the exact maintenance boot before reusing ownership.
-                    let revision = bleManager.deviceTransferStatusRevision
-                    _ = bleManager.requestDeviceTransferStatus(forMaintenanceReconnect: true)
+                    probe.request(on: bleManager, maintenance: true)
                     try await Task.sleep(nanoseconds: DeviceTransferHandshakePolicy.firmwareRetryIntervalNanoseconds)
-                    guard bleManager.isNavigationReady,
-                          bleManager.connectedDeviceID == expectedDeviceID,
-                          bleManager.deviceTransferStatusRevision != revision,
+                    guard probe.hasFreshStatus(on: bleManager),
                           bleManager.firmwareMaintenanceActive,
                           bleManager.firmwareMaintenanceCorrelation == expectedMaintenanceCorrelation else {
                         continue
                     }
-                    operationLease = try coordinator.rebindAfterMaintenance(lease, epoch: bleManager.transferConnectionEpoch)
+                    operationLease = try coordinator.rebindAfterMaintenance(lease, epoch: epoch)
                 }
-                let hasFreshDeviceStatus =
-                    bleManager.deviceTransferStatusRevision !=
-                    initialDeviceTransferStatusRevision
+                if epoch != entryEpoch {
+                    guard bleManager.firmwareMaintenanceActive,
+                          bleManager.firmwareMaintenanceCorrelation == expectedMaintenanceCorrelation else {
+                        throw FirmwareUpdateError.maintenanceReconnectFailed
+                    }
+                }
+                let hasFreshDeviceStatus = epoch == entryEpoch
+                    ? bleManager.deviceTransferStatusRevision != initialDeviceTransferStatusRevision
+                    : probe.hasFreshStatus(on: bleManager)
                 if hasFreshDeviceStatus,
                    let session = try secureSession(
                     mode: .firmware,
@@ -2061,6 +2058,8 @@ final class DeviceTransferManager {
 
                 if hasFreshDeviceStatus,
                    let failure = DeviceTransferFreshFailurePolicy.failure(
+                    // The error counter belongs to this maintenance boot,
+                    // even when the BLE status revision starts over.
                     after: initialDeviceTransferErrorSequence,
                     currentSequence:
                         bleManager.deviceTransferLastErrorSequence,
@@ -2073,22 +2072,10 @@ final class DeviceTransferManager {
                     )
                 }
 
-                if !bleManager.isNavigationReady {
-                    sawDisconnect = true
-                    if attempt % 8 == 0 {
-                        bleManager.reconnectToLastDevice()
-                    }
-                } else if expectedDeviceID == nil ||
-                            bleManager.connectedDeviceID == expectedDeviceID {
-                    if sawDisconnect {
-                        _ = bleManager.requestDeviceTransferStatus(
-                            forMaintenanceReconnect: true
-                        )
-                    } else if DeviceTransferHandshakePolicy.shouldRequestStatus(
-                        attempt: attempt
-                    ) {
-                        _ = bleManager.requestDeviceTransferStatus()
-                    }
+                if epoch != entryEpoch {
+                    probe.request(on: bleManager, maintenance: true)
+                } else if DeviceTransferHandshakePolicy.shouldRequestStatus(attempt: attempt) {
+                    _ = bleManager.requestDeviceTransferStatus()
                 }
                 try await Task.sleep(
                     nanoseconds:
@@ -2176,14 +2163,16 @@ final class DeviceTransferManager {
             let result = try await performPrepareFirmwareMaintenance(
                 bleManager: bleManager, expectedDeviceID: expectedDeviceID,
                 progress: progress, status: status)
-            guard let lease = operationLease, bleManager.connectedDeviceID == lease.deviceID else {
+            guard let lease = operationLease, bleManager.isNavigationReady,
+                  bleManager.connectedDeviceID == lease.deviceID,
+                  bleManager.transferConnectionEpoch == result.epoch else {
                 throw DeviceOperationCoordinator.Failure.staleOwner
             }
             // The specialized OTA handshake above validates the maintenance
             // correlation and exact device before permitting this epoch change.
-            operationLease = try coordinator.rebindAfterMaintenance(lease, epoch: bleManager.transferConnectionEpoch)
+            operationLease = try coordinator.rebindAfterMaintenance(lease, epoch: result.epoch)
             firmwareMaintenancePrepared = true
-            return result
+            return result.correlation
         } catch {
             _ = await cleanupOperation(bleManager: bleManager)
             throw error
@@ -2195,7 +2184,7 @@ final class DeviceTransferManager {
         expectedDeviceID: String,
         progress: @MainActor (FirmwarePreparationEvent) -> Void,
         status: @escaping @MainActor (String) -> Void
-    ) async throws -> UInt32 {
+    ) async throws -> (correlation: UInt32, epoch: UInt64) {
         guard bleManager.isNavigationReady else {
             throw FirmwareUpdateError.deviceNotReady
         }
@@ -2251,24 +2240,22 @@ final class DeviceTransferManager {
 
         progress(.rebootPending(expectedCorrelation))
         status(String(localized: "waiting for firmware maintenance"))
-        var sawDisconnect = !bleManager.isNavigationReady
+        var probe = FirmwareReconnectProbe(deviceID: expectedDeviceID, originalEpoch: epoch)
         for attempt in 0..<120 {
+            let currentEpoch = bleManager.transferConnectionEpoch
             if !bleManager.isNavigationReady {
-                sawDisconnect = true
                 if attempt % 8 == 0 {
                     bleManager.reconnectToLastDevice()
                 }
-            } else if sawDisconnect,
+            } else if currentEpoch != epoch,
                       bleManager.connectedDeviceID == expectedDeviceID {
-                _ = bleManager.requestDeviceTransferStatus(
-                    forMaintenanceReconnect: true
-                )
+                probe.request(on: bleManager, maintenance: true)
                 try await Task.sleep(nanoseconds: 250_000_000)
-                if bleManager.firmwareMaintenanceActive,
-                   bleManager.firmwareMaintenanceCorrelation ==
-                    expectedCorrelation {
+                if probe.hasFreshStatus(on: bleManager),
+                   bleManager.firmwareMaintenanceActive,
+                   bleManager.firmwareMaintenanceCorrelation == expectedCorrelation {
                     status(String(localized: "firmware maintenance ready"))
-                    return expectedCorrelation
+                    return (expectedCorrelation, currentEpoch)
                 }
             }
             try await Task.sleep(nanoseconds: 500_000_000)
@@ -2302,7 +2289,7 @@ final class DeviceTransferManager {
         status: @escaping @MainActor (String) -> Void
     ) async throws -> DeviceTransferSession {
         record(mode: .diagnostics, event: "transfer_requested")
-        status(String(localized: "requesting device diagnostics"))
+        status(String(localized: "Preparing Bicino for the download…"))
         guard bleManager.isNavigationReady else {
             throw RemoteDeviceDebugError.deviceNotReady
         }
@@ -2343,10 +2330,13 @@ final class DeviceTransferManager {
                     )
                 }
             }
-            try await joinDeviceNetworkIfNeeded(
+            session = try await joinDeviceNetworkIfNeeded(
                 session: session,
                 statusPath: "device-diagnostics/v1/status",
-                status: status
+                status: status,
+                restartHotspot: { previous in
+                    try await self.restartDiagnosticsHotspot(previous, bleManager: bleManager)
+                }
             )
             record(
                 mode: .diagnostics,
@@ -2358,15 +2348,9 @@ final class DeviceTransferManager {
             )
             return session
         } catch {
-            let rejectedBeforeSession: Bool
-            if let remoteError = error as? RemoteDeviceDebugError,
-               case .rejected = remoteError {
-                rejectedBeforeSession =
-                    bleManager.deviceTransferMode !=
-                    DeviceTransferSession.Mode.diagnostics.rawValue
-            } else {
-                rejectedBeforeSession = false
-            }
+            let rejectedBeforeSession = DeviceDiagnosticsRejectionPolicy.rejectedBeforeSession(
+                error, currentMode: bleManager.deviceTransferMode
+            )
             if enterWasQueued && rejectedBeforeSession {
                 remoteAcceptancePossible = false
             }
@@ -2388,12 +2372,47 @@ final class DeviceTransferManager {
         }
     }
 
+    /// Replace just the transport, before the first index request. Keep the
+    /// operation lease and acquisition journal throughout the BLE handshake.
+    private func restartDiagnosticsHotspot(
+        _ previous: DeviceTransferSession, bleManager: BLEManager
+    ) async throws -> DeviceTransferSession {
+        try Task.checkCancellation()
+        guard ownsConnection(bleManager), !coordinator.hasPendingApply,
+              bleManager.deviceTransferMode == DeviceTransferSession.Mode.diagnostics.rawValue,
+              bleManager.deviceTransferGeneration == previous.transferGeneration,
+              bleManager.deviceTransferSessionToken == previous.sessionToken else {
+            throw DeviceOperationCoordinator.Failure.staleOwner
+        }
+        try await stopDiagnostics(bleManager: bleManager)
+        try Task.checkCancellation()
+        guard ownsConnection(bleManager), bleManager.deviceTransferMode.isEmpty,
+              bleManager.deviceTransferSessionToken?.isEmpty != false else {
+            throw DeviceOperationCoordinator.Failure.staleOwner
+        }
+        let revision = bleManager.deviceTransferStatusRevision
+        let errorSequence = bleManager.deviceTransferLastErrorSequence
+        guard bleManager.requestDeviceTransferMode(.diagnostics) else {
+            throw RemoteDeviceDebugError.transferCommandNotSent
+        }
+        remoteAcceptancePossible = true
+        let next = try await waitForDiagnosticsSession(
+            bleManager: bleManager, afterRevision: revision, afterErrorSequence: errorSequence
+        )
+        guard DeviceNetworkJoinPolicy.isFreshDiagnosticsHotspot(next, replacing: previous) else {
+            throw DeviceOperationCoordinator.Failure.staleOwner
+        }
+        return next
+    }
+
     private func enterDiagnosticsHotspotFallback(
         bleManager: BLEManager,
         status: @escaping @MainActor (String) -> Void
     ) async throws -> DeviceTransferSession {
         for attempt in 0..<DeviceDiagnosticsHotspotFallbackPolicy
             .maximumAttemptCount {
+            try Task.checkCancellation()
+            guard ownsConnection(bleManager) else { throw DeviceOperationCoordinator.Failure.staleOwner }
             let fallbackRevision = bleManager.deviceTransferStatusRevision
             let fallbackErrorSequence = bleManager.deviceTransferLastErrorSequence
             guard bleManager.requestDeviceTransferMode(
@@ -2402,6 +2421,7 @@ final class DeviceTransferManager {
             ) else {
                 throw RemoteDeviceDebugError.transferCommandNotSent
             }
+            remoteAcceptancePossible = true
             do {
                 return try await waitForDiagnosticsSession(
                     bleManager: bleManager,
@@ -2427,7 +2447,7 @@ final class DeviceTransferManager {
                 // the first bounded hotspot handshake expires, a compensating
                 // exit gives that worker a deterministic cleanup boundary and
                 // makes one fresh retry safe.
-                try? await stopDiagnostics(bleManager: bleManager)
+                try await stopDiagnostics(bleManager: bleManager)
             }
         }
         throw RemoteDeviceDebugError.missingDiagnosticsSession
@@ -2500,6 +2520,12 @@ final class DeviceTransferManager {
     }
 
 #if HOST_TESTING
+    func restartDiagnosticsHotspotForTesting(
+        _ previous: DeviceTransferSession, bleManager: BLEManager
+    ) async throws -> DeviceTransferSession {
+        try await restartDiagnosticsHotspot(previous, bleManager: bleManager)
+    }
+
     func waitForDiagnosticsSessionForTesting(
         bleManager: BLEManager,
         afterRevision initialRevision: UInt64,
@@ -2518,19 +2544,31 @@ final class DeviceTransferManager {
 #endif
 
     private func stopDiagnostics(bleManager: BLEManager) async throws {
-        guard ownsConnection(bleManager) else { throw DeviceOperationCoordinator.Failure.staleOwner }
+        guard let lease = operationLease, ownsConnection(bleManager),
+              lease.mode == DeviceTransferSession.Mode.diagnostics.rawValue,
+              bleManager.deviceTransferMode.isEmpty || bleManager.deviceTransferMode == lease.mode,
+              authorizationToken == nil || authorizationToken == bleManager.deviceTransferSessionToken,
+              authorizationGeneration == nil || authorizationGeneration == bleManager.deviceTransferGeneration else {
+            throw DeviceOperationCoordinator.Failure.staleOwner
+        }
         let initialRevision = bleManager.deviceTransferStatusRevision
         guard bleManager.requestDeviceTransferExit() else {
             throw RemoteDeviceDebugError.transferCommandNotSent
         }
         _ = await bleManager.waitForNavigationWritesToDrain(timeoutSeconds: 2)
         for attempt in 0..<DeviceTransferHandshakePolicy.remoteDebugExitAttemptCount {
-            if operationLease != nil && !ownsConnection(bleManager) {
+            if operationLease != lease || !ownsConnection(bleManager) {
                 throw DeviceOperationCoordinator.Failure.staleOwner
             }
             if bleManager.deviceTransferStatusRevision != initialRevision,
                bleManager.deviceTransferMode.isEmpty,
                bleManager.deviceTransferSessionToken?.isEmpty != false {
+                // A cancelled replacement entry needs the same compensating
+                // exit as first entry, even before its first status arrives.
+                try coordinator.retireAuthorization(lease)
+                authorizationToken = nil
+                authorizationGeneration = nil
+                remoteAcceptancePossible = false
                 return
             }
             if DeviceTransferHandshakePolicy.shouldRequestStatus(attempt: attempt) {
@@ -2540,10 +2578,8 @@ final class DeviceTransferManager {
                 nanoseconds: DeviceTransferHandshakePolicy.retryIntervalNanoseconds
             )
         }
-        throw RemoteDeviceDebugError.rejected(
-            code: "diagnostics_exit_unconfirmed",
-            message: "The device did not confirm that the diagnostics session ended."
-        )
+        // An unanswered exit is never evidence that firmware refused entry.
+        throw RemoteDeviceDebugError.diagnosticsExitUnconfirmed
     }
 
     func exitDiagnostics(bleManager: BLEManager) async throws {
@@ -2731,15 +2767,18 @@ final class DeviceTransferManager {
         debugStatusPoll = nil
     }
 
+    @discardableResult
     private func joinDeviceNetworkIfNeeded(
-        session: DeviceTransferSession,
+        session initialSession: DeviceTransferSession,
         statusPath: String,
-        status: @escaping @MainActor (String) -> Void
-    ) async throws {
+        status: @escaping @MainActor (String) -> Void,
+        restartHotspot: (@MainActor (DeviceTransferSession) async throws -> DeviceTransferSession)? = nil
+    ) async throws -> DeviceTransferSession {
+        var session = initialSession
         guard session.baseURL.host == "192.168.4.1",
               let ssid = session.accessPointSSID,
               !ssid.isEmpty else {
-            return
+            return session
         }
 
         guard let lease = operationLease else { throw DeviceOperationCoordinator.Failure.staleOwner }
@@ -2755,7 +2794,7 @@ final class DeviceTransferManager {
         var rejoinAfterStaleAssociation = false
         if initialNetworkObservation == .target {
             joinedAccessPointSSID = ssid
-            status(String(localized: "checking device transfer server"))
+            status(String(localized: "Verifying the connection to Bicino…"))
             let probe = try await waitForTransferServerOrStaleAssociation(
                 session: session,
                 statusPath: statusPath,
@@ -2767,7 +2806,7 @@ final class DeviceTransferManager {
                     )
             )
             if probe.result.isReady {
-                return
+                return session
             }
             guard probe.staleAssociation else {
                 throw OfflineMapPlatformError.transferServerProbeFailed(
@@ -2825,13 +2864,10 @@ final class DeviceTransferManager {
                 configuration.lifeTimeInDays = 1
             }
 
+            try Task.checkCancellation()
+            status(String(localized: "Tap Join when your iPhone asks to connect to Bicino."))
             let applyStarted = ProcessInfo.processInfo.systemUptime
-            record(mode: session.mode, event: "wifi_apply", fields: [
-                "attempt": String(attempt + 1), "phase": "requested",
-                "generation": String(session.transferGeneration),
-                "kind": joinOnce ? "join_once" : "persistent",
-            ])
-            let applyResult = await apply(
+            let applyResult = try await apply(
                 configuration: configuration,
                 ssid: ssid,
                 session: session,
@@ -2842,7 +2878,7 @@ final class DeviceTransferManager {
                 "attempt": String(attempt + 1), "phase": "returned",
                 "generation": String(session.transferGeneration),
                 "durationMs": String(Int((ProcessInfo.processInfo.systemUptime - applyStarted) * 1_000)),
-                "applyResult": applyError == nil ? "accepted" : "error",
+                "applyResult": applyResult.resolution == .refused ? "busy" : (applyError == nil ? "accepted" : "error"),
                 "result": applyResult.resolution.rawValue,
             ]
             if let applyError {
@@ -2850,11 +2886,15 @@ final class DeviceTransferManager {
                 applyFields["applyErrorCode"] = String(applyError.code)
             }
             record(mode: session.mode, event: "wifi_apply", fields: applyFields)
-            var keepAppliedConfiguration = false
-            defer {
-                if !keepAppliedConfiguration {
-                    applyResult.gate.abandon()
-                }
+            try Task.checkCancellation()
+            if applyResult.resolution == .refused ||
+                (applyError?.domain == DeviceNetworkJoinPolicy.hotspotErrorDomain &&
+                 applyError?.code == NEHotspotConfigurationError.pending.rawValue) {
+                throw DeviceOperationCoordinator.Failure.wifiPending
+            }
+            if let applyError, applyError.domain == DeviceNetworkJoinPolicy.hotspotErrorDomain,
+               applyError.code == NEHotspotConfigurationError.userDenied.rawValue {
+                throw OfflineMapPlatformError.transferWiFiJoinFailed(ssid, applyError.localizedDescription)
             }
             lastApplyError = applyError
             var associationAccepted = applyError == nil
@@ -2882,6 +2922,7 @@ final class DeviceTransferManager {
             let observationStarted = ProcessInfo.processInfo.systemUptime
             let networkObservation: DeviceTransferNetworkObservation
             if associationAccepted {
+                status(String(localized: "joining device Wi-Fi"))
                 networkObservation = try await waitForNetworkObservation(
                     expectedSSID: ssid,
                     timeout:
@@ -2928,12 +2969,11 @@ final class DeviceTransferManager {
                     // with another configuration request.
                     break
                 }
-                lastDiagnostic =
-                    "accessory Wi-Fi association was not confirmed"
+                lastDiagnostic = String(localized: "Your iPhone stayed on another Wi-Fi network. Keep Bicino nearby and try again.")
                 lastApplyError = nil
             } else if associationAccepted || networkObservation == .target {
                 joinedAccessPointSSID = ssid
-                status(String(localized: "waiting for device transfer server"))
+                status(String(localized: "Verifying the connection to Bicino…"))
                 let probe = try await waitForTransferServerOrStaleAssociation(
                     session: session,
                     statusPath: statusPath,
@@ -2949,9 +2989,8 @@ final class DeviceTransferManager {
                 )
                 let result = probe.result
                 if result.isReady {
-                    keepAppliedConfiguration = true
                     print("Device Wi-Fi ready: pinned endpoint verified")
-                    return
+                    return session
                 }
                 lastApplyError = nil
                 lastDiagnostic = result.diagnosticMessage(
@@ -2975,13 +3014,21 @@ final class DeviceTransferManager {
             if DeviceNetworkJoinPolicy.hasAnotherAssociationAttempt(
                 after: attempt
             ) {
-                status(
-                    rejoinAfterStaleAssociation
-                        ? "rejoining device Wi-Fi"
-                        : "retrying device Wi-Fi"
-                )
+                try Task.checkCancellation()
                 coordinator.removeForRetry(lease)
                 joinedAccessPointSSID = nil
+                if let restartHotspot, DeviceNetworkJoinPolicy.shouldRestartHotspot(
+                    mode: session.mode, attempt: attempt, resolution: applyResult.resolution,
+                    accepted: applyError == nil, observation: networkObservation
+                ) {
+                    status(String(localized: "Restarting Bicino’s Wi-Fi. Tap Join again when asked."))
+                    record(mode: session.mode, event: "wifi_apply", fields: [
+                        "phase": "hotspot_restart", "generation": String(session.transferGeneration)
+                    ])
+                    session = try await restartHotspot(session)
+                } else {
+                    status(String(localized: "rejoining device Wi-Fi"))
+                }
                 try await Task.sleep(
                     nanoseconds:
                         DeviceNetworkJoinPolicy.retrySettleDelayNanoseconds(
@@ -3011,7 +3058,26 @@ final class DeviceTransferManager {
             )
         }
         throw OfflineMapPlatformError.transferWiFiJoinFailed(ssid, diagnostic)
+#else
+        return session
 #endif
+    }
+
+    // The per-download manager may be gone by the time iOS answers.
+    // Bind evidence to the original operation without retaining the manager.
+    func makeLateApplyRecorder(
+        lease: DeviceOperationCoordinator.Lease, attempt: Int, generation: UInt32, started: TimeInterval
+    ) -> @MainActor @Sendable (NSError?) -> Void {
+        { [weak recorder = diagnosticsRecorder] error in
+            var fields = DeviceNetworkJoinPolicy.lateCallbackFields(
+                error: error, elapsed: ProcessInfo.processInfo.systemUptime - started
+            )
+            fields["attempt"] = String(attempt + 1)
+            fields["generation"] = String(generation)
+            fields["operationId"] = lease.id.uuidString.lowercased()
+            fields["mode"] = lease.mode
+            recorder?.record(category: .transfer, event: "wifi_apply", fields: fields)
+        }
     }
 
 #if os(iOS)
@@ -3020,86 +3086,67 @@ final class DeviceTransferManager {
         ssid: String,
         session: DeviceTransferSession,
         attempt: Int
-    ) async -> (
-        error: NSError?,
-        gate: DeviceNetworkApplyGate,
-        resolution: DeviceNetworkJoinPolicy.ApplyResolution
+    ) async throws -> (
+        error: NSError?, resolution: DeviceNetworkJoinPolicy.ApplyResolution
     ) {
-        guard let lease = operationLease,
-              let applyID = try? coordinator.beginApply(lease) else {
-            let gate = DeviceNetworkApplyGate(cleanup: {})
-            return (
-                DeviceNetworkJoinPolicy.configurationApplyTimeoutError,
-                gate,
-                .refused
-            )
-        }
+        guard let lease = operationLease else { throw DeviceOperationCoordinator.Failure.staleOwner }
+        let coordinator = self.coordinator
         let applyStarted = ProcessInfo.processInfo.systemUptime
         let mode = session.mode
         let generation = session.transferGeneration
-        let gate = DeviceNetworkApplyGate(
-            cleanup: {},
-            lateCallback: { [weak self] error in
-                Task { @MainActor in
-                    var fields = DeviceNetworkJoinPolicy.lateCallbackFields(
-                        error: error,
-                        elapsed: ProcessInfo.processInfo.systemUptime - applyStarted
-                    )
-                    fields["attempt"] = String(attempt + 1)
-                    fields["generation"] = String(generation)
-                    self?.record(mode: mode, event: "wifi_apply", fields: fields)
-                }
-            }
-        )
+        let timeout = DeviceNetworkJoinPolicy.configurationApplyTimeout(for: mode)
+        let gate = DeviceNetworkApplyGate()
         var observer: Task<Void, Never>?
-        let error = await withCheckedContinuation { continuation in
-            gate.install(continuation)
+        var deadline: Task<Void, Never>?
+        defer {
+            observer?.cancel()
+            deadline?.cancel()
+        }
+        return try await gate.wait {
+            let applyID: UUID
+            do {
+                applyID = try coordinator.beginApply(lease)
+            } catch DeviceOperationCoordinator.Failure.wifiPending {
+                gate.resolve(.refused)
+                return
+            }
+            record(mode: mode, event: "wifi_apply", fields: [
+                "attempt": String(attempt + 1), "phase": "requested",
+                "generation": String(generation),
+                "kind": configuration.joinOnce ? "join_once" : "persistent",
+            ])
+            let lateCallback = makeLateApplyRecorder(lease: lease, attempt: attempt,
+                                                     generation: generation, started: applyStarted)
             NEHotspotConfigurationManager.shared.apply(configuration) { error in
                 Task { @MainActor in
-                    DeviceOperationCoordinator.shared.finishApply(applyID, for: lease)
-                    gate.receiveCallback(error as NSError?)
+                    coordinator.finishApply(applyID, for: lease)
+                    if !gate.resolve(.callback, error: error as NSError?) {
+                        lateCallback(error as NSError?)
+                    }
                 }
             }
-            DispatchQueue.global(qos: .utility).asyncAfter(
-                deadline: .now() +
-                    DeviceNetworkJoinPolicy.configurationApplyTimeout
-            ) {
-                gate.timeOut()
+            deadline = Task { @MainActor in
+                do { try await Task.sleep(for: .seconds(timeout)) } catch { return }
+                gate.resolve(.timeout, error: DeviceNetworkJoinPolicy.configurationApplyTimeoutError(after: timeout))
             }
-            // iOS can hold an accepted configuration unconfirmed long after the
-            // phone associated. Watch the active network meanwhile and proceed
-            // on the accessory AP instead of waiting for that late callback.
+            // The phone may associate before iOS calls back. The pinned probe
+            // still has to succeed before we can use the connection.
             observer = Task { @MainActor [weak self] in
-                while gate.resolution == .pending {
-                    try? await Task.sleep(
-                        nanoseconds:
-                            DeviceNetworkJoinPolicy
-                                .applyObservationIntervalNanoseconds
-                    )
-                    guard let self, gate.resolution == .pending else { return }
-                    let observation = await self.currentNetworkObservation(
-                        expectedSSID: ssid
-                    )
+                while gate.isPending {
+                    do {
+                        try await Task.sleep(nanoseconds: DeviceNetworkJoinPolicy.applyObservationIntervalNanoseconds)
+                    } catch { return }
+                    guard let self, gate.isPending else { return }
+                    let observation = await self.currentNetworkObservation(expectedSSID: ssid)
                     if DeviceNetworkJoinPolicy.applyWaitDecision(
                         elapsed: ProcessInfo.processInfo.systemUptime - applyStarted,
-                        observation: observation
+                        observation: observation, timeout: timeout
                     ) == .associated {
-                        gate.resolveAssociated()
+                        gate.resolve(.associated)
                     }
                 }
             }
         }
-        observer?.cancel()
-        let resolution: DeviceNetworkJoinPolicy.ApplyResolution
-        switch gate.resolution {
-        case .observation:
-            resolution = .associated
-        case .timeout:
-            resolution = .timeout
-        case .callback, .pending:
-            resolution = .callback
-        }
-        return (error, gate, resolution)
     }
 
     private func currentNetworkObservation(

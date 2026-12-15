@@ -261,36 +261,32 @@ final class PhoneWatchConnectivityCoordinator: NSObject, ObservableObject,
             // tombstone.
             normalizedDeviceID = nil
         }
-        if selectedBikeComputerEnvelope?.deviceID == normalizedDeviceID,
-           let envelope = selectedBikeComputerEnvelope {
-            try publishSelectedBikeComputer(envelope)
-            return
-        }
-        let revision: UInt64
-        if let current = selectedBikeComputerEnvelope?.revision {
-            guard current < UInt64.max else {
-                throw WatchControllerContractError.invalidEnvelope
-            }
-            revision = current + 1
-        } else {
-            revision = 1
-        }
-        let envelope = try WatchSelectedBikeComputerV1(
-            revision: revision,
-            deviceID: normalizedDeviceID
-        )
-        let data = try envelope.encoded()
-        selectedBikeComputerEnvelope = envelope
-        defaults.set(data, forKey: Self.selectedBikeComputerDefaultsKey)
-        try publishSelectedBikeComputer(envelope)
+        try publishSelectedBikeComputer(deviceID: normalizedDeviceID)
     }
 
-    private func publishSelectedBikeComputer(
-        _ envelope: WatchSelectedBikeComputerV1
-    ) throws {
+    private func publishSelectedBikeComputer(deviceID: String?) throws {
+        let receipt: Data?
+        if let session, session.activationState == .activated,
+           session.isPaired, session.isWatchAppInstalled {
+            receipt = session.receivedApplicationContext[
+                WatchSelectedBikeComputerV1.receiptContextKey
+            ] as? Data
+        } else {
+            receipt = nil
+        }
+        let envelope = try WatchSelectedBikeComputerV1.phoneSelection(
+            deviceID: deviceID,
+            current: selectedBikeComputerEnvelope,
+            watchReceipt: receipt
+        )
+        let data = try envelope.encoded()
+        if envelope != selectedBikeComputerEnvelope {
+            // Persist before delivery so a retry uses the same revision.
+            selectedBikeComputerEnvelope = envelope
+            defaults.set(data, forKey: Self.selectedBikeComputerDefaultsKey)
+        }
         try updateApplicationContextMerging([
-            WatchSelectedBikeComputerV1.applicationContextKey:
-                try envelope.encoded(),
+            WatchSelectedBikeComputerV1.applicationContextKey: data,
         ])
     }
 
@@ -945,7 +941,7 @@ final class PhoneWatchConnectivityCoordinator: NSObject, ObservableObject,
             }
             if let selectedBikeComputerEnvelope {
                 try? publishSelectedBikeComputer(
-                    selectedBikeComputerEnvelope
+                    deviceID: selectedBikeComputerEnvelope.deviceID
                 )
             }
         }

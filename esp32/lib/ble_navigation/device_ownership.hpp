@@ -44,6 +44,7 @@ struct CommandResult {
   bool matched = false;
   Event event = Event::None;
   std::string response;
+  bool receiptQueued = false;
 };
 
 // Read-only immutable physical identity, using the exact ownership derivation.
@@ -161,6 +162,21 @@ public:
 #endif
 
   bool isClaimed() const { return claimed_; }
+  bool hasValidOwnerRecord() const {
+    return initialized_ && deviceIdIntegrityValid_ && claimed_ &&
+           ownerRecordValid_;
+  }
+  // Returns false whenever ownership storage is uninitialized, corrupt, or
+  // locked so callers fail closed instead of treating raw NVS keys as
+  // authority or wiping bonds during storage faults.
+  bool validOwnerState(OwnerId &ownerId) const {
+    ownerId.fill(0);
+    if (!initialized_ || !deviceIdIntegrityValid_) return false;
+    if (!claimed_) return !ownerRecordValid_;
+    if (!ownerRecordValid_) return false;
+    ownerId = ownerId_;
+    return true;
+  }
   bool allowsLegacyAuthentication() const {
     return legacyAuthenticationAllowed_;
   }
@@ -227,6 +243,7 @@ private:
                                  bool claimOwnerLease,
                                  uint32_t nowMs);
   bool clearOwnerStorage(bool preserveSession, bool preserveRevocationReceipt);
+  void lockOwnerState();
   bool persistRevocationReceipt(const OwnerId &ownerId,
                                 const std::array<uint8_t, 16> &nonce,
                                 const std::array<uint8_t, 32> &proof);
@@ -239,6 +256,7 @@ private:
   OwnerId ownerId_{};
   OwnerKey ownerKey_{};
   std::string deviceName_;
+  bool initialized_ = false;
   bool claimed_ = false;
   bool ownerRecordValid_ = false;
   bool legacyAuthenticationAllowed_ = false;

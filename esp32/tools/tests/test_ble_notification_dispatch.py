@@ -173,6 +173,55 @@ class BLENotificationDispatchTests(unittest.TestCase):
         self.assertIn("clearAuthenticatedBleSession()", end)
         self.assertIn("DisableOnBleDisconnect", end)
 
+    def test_failed_unpair_and_physical_clear_fail_closed_without_recursive_lock(self):
+        owner = (Path(__file__).resolve().parents[2] / "lib" /
+                 "ble_navigation" / "device_ownership.cpp").read_text()
+        unpair = owner[owner.index('if (parts[0] == "UNPAIR"'):]
+        unpair = unpair[:unpair.index("return result;\n  }\n")]
+        self.assertIn("result.receiptQueued = true;", unpair)
+        self.assertEqual(unpair.count("lockOwnerState();"), 2)
+        self.assertLess(unpair.index("protectAuthenticatedPayload("),
+                        unpair.index("lockOwnerState();"))
+        self.assertLess(unpair.index("clearOwnerStorage(false, true)"),
+                        unpair.rindex("lockOwnerState();"))
+
+        publish = function_body(BLE_SOURCE, "static void publishSessionsLocked(")
+        self.assertIn("ownershipStateValidSnapshot.store(ownershipValid", publish)
+        self.assertIn("deregistered || holdForReceipt", publish)
+        self.assertIn("ownership_disconnect_policy::acceptsRequest(slot.closing)", publish)
+        self.assertIn(
+            "(!ownershipValid &&\n           (ended || s.media || s.bondProven || s.legacyBond))",
+            publish,
+        )
+
+        # publishMedia() runs under deviceOwnershipMutex from ownerLinkCommand();
+        # it must remain lock-free so BLE host callbacks cannot lock recursively.
+        media = function_body(BLE_SOURCE, "static void publishMedia() {")
+        self.assertIn("syncMusicBondInvalidation();", media)
+        self.assertIn("ownershipStateValidSnapshot.load(", media)
+        for forbidden in ("takeOwnershipMutex", "xSemaphoreTake", "readValidatedMusicOwner"):
+            self.assertNotIn(forbidden, media)
+
+        sec = function_body(BLE_SOURCE, "static void updateLinkSecurity(ble_gap_event *event) {")
+        self.assertIn("syncMusicBondInvalidation();", sec)
+        self.assertIn("ownershipStateValidSnapshot.load(", sec)
+
+        auth = function_body(BLE_SOURCE, "static void handleAuthPayload(")
+        self.assertIn("holdForReceipt = deregistered || ownershipResult.receiptQueued", auth)
+        self.assertIn("if (!ownershipValid && !deregistered)", auth)
+        self.assertLess(auth.index("xSemaphoreGive(deviceOwnershipMutex);"),
+                        auth.index("music_bond::disable();"))
+
+        forget = function_body(BLE_SOURCE, "bool BLENavigationServer::forgetOwner() {")
+        self.assertIn("disableMusicPending.store(true", forget)
+        self.assertNotIn("music_bond::", forget)
+        self.assertEqual(forget.count("xSemaphoreTake("), 1)
+        self.assertEqual(forget.count("xSemaphoreGive("), 1)
+        self.assertLess(forget.index("disableMusicPending.store(true"),
+                        forget.index("xSemaphoreGive(deviceOwnershipMutex);"))
+        self.assertLess(forget.index("if (!cleared) {"),
+                        forget.index("ownershipRestartRequested.store(true);"))
+
     def test_session_and_cccd_checked_on_recipient_before_transport(self):
         send = function_body(BLE_SOURCE, "sendWireNotification(NimBLECharacteristic *characteristic")
         self.assertIn("target.subscriptions & subscription", send)
@@ -271,13 +320,15 @@ class BLENotificationDispatchTests(unittest.TestCase):
         lock = function_body(
             http, "__attribute__((noinline)) void HttpTransferServer::lockState() const"
         )
-        self.assertIn("xSemaphoreGetMutexHolder(stateMutex_)", lock)
+        self.assertNotIn("xSemaphoreGetMutexHolder", lock)
+        self.assertIn("previous = stateOwner_", lock)
+        self.assertIn("pcTaskGetName(nullptr)", lock)
         self.assertIn("__builtin_return_address(0)", lock)
         self.assertNotIn("recordStateLock(", lock)
         self.assertNotIn("ride_diagnostics::record(", lock)
         unlock = function_body(
             http,
-            "__attribute__((noinline)) void HttpTransferServer::unlockState() const",
+            "__attribute__((noinline)) void HttpTransferServer::unlockState(bool report) const",
         )
         self.assertLess(
             unlock.index("xSemaphoreGive(stateMutex_)"),
@@ -313,8 +364,13 @@ class BLENotificationDispatchTests(unittest.TestCase):
         self.assertIn("onNimbleHostTask()", scope)
 
     def test_all_resumable_bursts_leave_room_for_control_replies(self):
+        pump = function_body(
+            BLE_SOURCE, "static void pumpPendingDeviceTransferStatusChunks() {"
+        )
+        self.assertIn("sendPendingDeviceTransferStatusChunks();", pump)
+        self.assertNotIn(".nextFrame(", pump)
         for name in ("pumpPendingMapTransferStatusChunks",
-                     "pumpPendingDeviceTransferStatusChunks",
+                     "sendPendingDeviceTransferStatusChunks",
                      "pumpPendingRendererDiagnosticsChunks",
                      "pumpScreenConfigurationNotifications"):
             with self.subTest(producer=name):

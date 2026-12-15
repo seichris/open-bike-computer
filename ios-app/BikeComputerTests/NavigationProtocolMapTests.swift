@@ -8679,7 +8679,11 @@ extension NavigationProtocolTests {
                 session.invalidateAndCancel()
                 FirmwarePausedDownloadProtocol.onStart = nil
             }
-            let manager = FirmwareUpdateManager(defaults: defaults, session: session)
+            // Isolate persistent transfer ownership as well as the pending update.
+            let manager = FirmwareUpdateManager(
+                defaults: defaults, session: session,
+                operationCoordinator: DeviceOperationCoordinator(defaults: defaults)
+            )
             let image = Data("abc".utf8)
             let manifest = FirmwareReleaseManifest(
                 schemaVersion: 1, target: "WAVESHARE_AMOLED_175", version: "0.4.0",
@@ -8885,7 +8889,10 @@ extension NavigationProtocolTests {
             session.invalidateAndCancel()
             FirmwarePausedDownloadProtocol.onStart = nil
         }
-        let manager = FirmwareUpdateManager(defaults: defaults, session: session)
+        let manager = FirmwareUpdateManager(
+            defaults: defaults, session: session,
+            operationCoordinator: DeviceOperationCoordinator(defaults: defaults)
+        )
         let image = Data("abc".utf8)
         let manifest = FirmwareReleaseManifest(
             schemaVersion: 1,
@@ -9008,8 +9015,7 @@ extension NavigationProtocolTests {
         assert(manager.transactionDisplay(for: otherBLE) == nil,
                "another connected device never displays device-a's active transaction")
 
-        // Let prepareFirmwareMaintenance observe the disconnect before reconnecting.
-        try? await Task.sleep(nanoseconds: 600_000_000)
+        // Reconnect synchronously, before the maintenance task can sample the outage.
 
         // 3. Reconnect device-a in maintenance mode; offer stays cleared while active display continues.
         packets.removeAll()
@@ -9130,7 +9136,10 @@ extension NavigationProtocolTests {
             FirmwarePausedDownloadProtocol.onStart = nil
         }
 
-        let manager = FirmwareUpdateManager(defaults: defaults, session: session)
+        let manager = FirmwareUpdateManager(
+            defaults: defaults, session: session,
+            operationCoordinator: DeviceOperationCoordinator(defaults: defaults)
+        )
         let image = Data("abc".utf8)
         let manifest = FirmwareReleaseManifest(
             schemaVersion: 1,
@@ -9417,7 +9426,7 @@ extension NavigationProtocolTests {
                "disconnected active transaction disables device actions")
 
         // Reconnect in maintenance mode and fail post-prepare to enter pending state.
-        try? await Task.sleep(nanoseconds: 600_000_000)
+        // Reconnect synchronously, before the maintenance task can sample the outage.
         packetsA.removeAll()
         dstsReplyA = maintenanceReady
         connectA(build: 1)
@@ -10278,6 +10287,74 @@ extension NavigationProtocolTests {
     }
 
     static func testNavigationWriteQueue() {
+        do {
+            func frame(_ name: String, _ kind: NavigationWriteClass = .settingsControl) -> NavigationWrite {
+                NavigationWrite(data: Data([1]), label: name, writeClass: kind)
+            }
+            var burst = NavigationWriteQueue(maxCount: 80)
+            var delivered: [String] = []
+            let first = burst.enqueueAtomically([frame("a"), frame("b"), frame("c")])
+            assert(first, "first atomic group admitted")
+            burst.flush(canSend: { true }, maxWrites: 1) { delivered.append($0.label) }
+            for index in 0..<61 {
+                let accepted = burst.enqueueAtomically([frame("sync-\(index)")])
+                assert(accepted, "reconnect settings admitted")
+            }
+            for id in 1...2 {
+                let accepted = burst.enqueueAtomically([
+                    frame("core-\(id)", .workoutTelemetry),
+                    frame("ext-\(id)", .workoutTelemetry)
+                ])
+                assert(accepted, "complete workout admitted")
+            }
+            let priority = burst.enqueuePrioritizedAtomically([frame("urgent")])
+            assert(priority, "priority traffic admitted separately")
+            burst.flush(canSend: { true }) { delivered.append($0.label) }
+            assertEqual(delivered, ["a", "urgent", "b", "c", "core-1", "ext-1", "sync-0",
+                                    "core-2", "ext-2"] + (1..<61).map { "sync-\($0)" },
+                        "workouts advance between complete groups without starving bulk or skipping priority")
+            delivered.removeAll()
+            _ = burst.enqueueAtomically([frame("held", .workoutTelemetry)])
+            _ = burst.enqueueAtomically([frame("settings")])
+            burst.flush(canSend: { _ in true }, holdingRide: true) { delivered.append($0.label) }
+            assertEqual(delivered, ["settings"], "promotion never bypasses a held ride lease")
+            burst.flush(canSend: { true }) { delivered.append($0.label) }
+            assertEqual(delivered, ["settings", "held"], "lease recovery resumes held workout")
+
+            var clock: TimeInterval = 0
+            var drops = 0
+            var stalled = NavigationWriteQueue(maxCount: 4, now: { clock })
+            let pair = ["core", "ext"].map { label in
+                NavigationWrite(data: Data([1]), label: label, onDrop: { drops += 1 },
+                                writeClass: .workoutTelemetry)
+            }
+            delivered.removeAll()
+            _ = stalled.enqueueAtomically(pair)
+            stalled.flush(canSend: { false }) { delivered.append($0.label) }
+            clock = 5
+            stalled.flush(canSend: { true }) { delivered.append($0.label) }
+            assertEqual(drops, 2, "one heartbeat expires every unstarted workout frame")
+            assert(delivered.isEmpty && stalled.count == 0, "stale group cannot refresh the display")
+            _ = stalled.enqueueAtomically(pair)
+            clock = 9.99
+            stalled.flush(canSend: { true }, maxWrites: 1) { delivered.append($0.label) }
+            clock = 11
+            stalled.flush(canSend: { true }) { delivered.append($0.label) }
+            assertEqual(delivered, ["core", "ext"], "expiration never splits a started group")
+
+            delivered.removeAll()
+            for index in 0..<61 {
+                _ = burst.enqueueAtomically([frame("sync-\(index)")])
+            }
+            for sample in ["old motion", "motion"] {
+                _ = burst.enqueueCoalescing(NavigationWrite(data: Data([1]), label: sample,
+                    writeClass: .workoutTelemetry, coalescingKey: "motion"), prioritized: false)
+            }
+            _ = burst.enqueueAtomically(pair)
+            burst.flush(canSend: { true }, maxWrites: 5) { delivered.append($0.label) }
+            assertEqual(delivered, ["sync-0", "motion", "sync-1", "core", "ext"],
+                        "coalesced motion cannot pin a later workout behind the entire sync")
+        }
         var queue = NavigationWriteQueue(maxCount: 2)
         queue.enqueue(NavigationWrite(data: Data([1]), label: "first"))
         queue.enqueue(NavigationWrite(data: Data([2]), label: "second"))
@@ -11569,11 +11646,46 @@ extension NavigationProtocolTests {
                 ),
             "hotspot remote debugging joins and probes the pinned device endpoint"
         )
-        assert(
-            DeviceNetworkJoinPolicy.configurationApplyTimeout >= 45 &&
-                DeviceNetworkJoinPolicy.configurationApplyTimeout <= 60,
-            "the system hotspot prompt allows foreground confirmation before firmware inactivity"
-        )
+        typealias Policy = DeviceNetworkJoinPolicy
+        assert(!Policy.shouldRetry(domain: Policy.hotspotErrorDomain, code: 9),
+               "iOS can still have a pending request after relaunch")
+        let timeout = Policy.configurationApplyTimeout(for: .diagnostics)
+        assert(timeout == 120 && Policy.applyWaitDecision(
+            elapsed: 61, observation: .other, timeout: timeout
+        ) == .continueWaiting, "delayed diagnostics approval has its own window")
+        for mode in [DeviceTransferSession.Mode.map, .debug, .firmware] {
+            assert(Policy.configurationApplyTimeout(for: mode) == 60,
+                   "other modes retain their established budget")
+        }
+        for mode in [DeviceTransferSession.Mode.map, .debug, .firmware, .diagnostics] {
+            for resolution in Policy.ApplyResolution.allCases {
+                for observation in [DeviceTransferNetworkObservation.target, .other, .unavailable] {
+                    for attempt in 0...1 {
+                        for accepted in [false, true] {
+                            let restart = Policy.shouldRestartHotspot(
+                                mode: mode, attempt: attempt, resolution: resolution,
+                                accepted: accepted, observation: observation
+                            )
+                            let expected = mode == .diagnostics && resolution == .callback &&
+                                observation == .other && attempt == 0 && accepted
+                            assert(restart == expected, "only confirmed failure to associate may restart diagnostics once")
+                        }
+                    }
+                }
+            }
+        }
+        func hotspot(_ generation: UInt32, _ token: String, ssid: String = "Bicino-Transfer") -> DeviceTransferSession {
+            DeviceTransferSession(mode: .diagnostics, baseURL: URL(string: "https://192.168.4.1")!,
+                accessPointSSID: ssid, sessionToken: token, networkTransport: "hotspot",
+                transferGeneration: generation)
+        }
+        let old = hotspot(2, "first")
+        assert(Policy.isFreshDiagnosticsHotspot(hotspot(4, "next"), replacing: old),
+               "restart accepts a fresh hotspot on the same accessory network")
+        for invalid in [old, hotspot(2, "next"), hotspot(4, "first"), hotspot(4, "next", ssid: "other")] {
+            assert(!Policy.isFreshDiagnosticsHotspot(invalid, replacing: old),
+                   "never reuse an old generation or credential, or change networks")
+        }
         assert(
             DeviceNetworkJoinPolicy.currentNetworkFetchTimeout > 0 &&
                 DeviceNetworkJoinPolicy.currentNetworkFetchTimeout <= 3,
@@ -11587,7 +11699,7 @@ extension NavigationProtocolTests {
             "an unresolved system apply cannot overlap a second apply"
         )
         let applyTimeout =
-            DeviceNetworkJoinPolicy.configurationApplyTimeoutError
+            DeviceNetworkJoinPolicy.configurationApplyTimeoutError(after: timeout)
         assertEqual(
             applyTimeout.domain,
             DeviceNetworkJoinPolicy.joinErrorDomain,
@@ -11601,7 +11713,7 @@ extension NavigationProtocolTests {
         assertEqual(
             DeviceNetworkJoinPolicy.applyWaitDecision(
                 elapsed: 5,
-                observation: .target
+                observation: .target, timeout: timeout
             ),
             DeviceNetworkJoinPolicy.ApplyWaitDecision.associated,
             "an observed accessory association proceeds before the system callback"
@@ -11609,7 +11721,7 @@ extension NavigationProtocolTests {
         assertEqual(
             DeviceNetworkJoinPolicy.applyWaitDecision(
                 elapsed: 5,
-                observation: .other
+                observation: .other, timeout: timeout
             ),
             DeviceNetworkJoinPolicy.ApplyWaitDecision.continueWaiting,
             "another active network keeps waiting for the system callback"
@@ -11617,15 +11729,15 @@ extension NavigationProtocolTests {
         assertEqual(
             DeviceNetworkJoinPolicy.applyWaitDecision(
                 elapsed: 5,
-                observation: .unavailable
+                observation: .unavailable, timeout: timeout
             ),
             DeviceNetworkJoinPolicy.ApplyWaitDecision.continueWaiting,
             "no active network keeps waiting for the system callback"
         )
         assertEqual(
             DeviceNetworkJoinPolicy.applyWaitDecision(
-                elapsed: DeviceNetworkJoinPolicy.configurationApplyTimeout,
-                observation: .unavailable
+                elapsed: timeout,
+                observation: .unavailable, timeout: timeout
             ),
             DeviceNetworkJoinPolicy.ApplyWaitDecision.timedOut,
             "the bounded apply window still ends the wait"
@@ -11724,6 +11836,164 @@ extension NavigationProtocolTests {
                 ) <= 5_000_000_000,
             "the join-once retry waits longer for the removal, still bounded"
         )
+    }
+
+    @MainActor
+    static func testDiagnosticsHotspotRestart() async {
+        for cancellation in RestartCancellation.allCases {
+            await checkDiagnosticsRestart(cancellation)
+        }
+        let suite = "diagnostics-unconfirmed.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let coordinator = DeviceOperationCoordinator(defaults: defaults)
+        do {
+            let lease = try coordinator.acquire(deviceID: "bike-a", mode: "diagnostics", epoch: 3)
+            coordinator.recordAuthorization(lease, digest: "previous", generation: 2)
+            try coordinator.retireAuthorization(lease)
+            // After a replacement entry times out, the old empty status is
+            // still visible. Neither an exit timeout nor a marker proves idle.
+            let failure = RemoteDeviceDebugError.diagnosticsExitUnconfirmed
+            let rejected = DeviceDiagnosticsRejectionPolicy.rejectedBeforeSession
+            assert(!rejected(failure, "") && !rejected(RemoteDeviceDebugError.rejected(
+                code: failure.diagnosticCode, message: "timeout"), ""),
+                "unconfirmed exit must preserve the cleanup obligation")
+            let denial = RemoteDeviceDebugError.rejected(code: "diagnostics_mount_failed", message: "failed")
+            assert(rejected(denial, "") && !rejected(denial, "diagnostics") && !rejected(denial, "map"),
+                   "only an entry refusal with no active mode can skip cleanup")
+            coordinator.finish(lease, remoteClear: rejected(failure, ""))
+            let restored = DeviceOperationCoordinator(defaults: defaults)
+            assert(!restored.isCleanupComplete && restored.unresolved == lease &&
+                   restored.tokenDigest == nil && restored.transferGeneration == nil,
+                   "unconfirmed exit survives relaunch without the retired authorization")
+        } catch {
+            assert(false, "failed to simulate unconfirmed fallback exit: \(error)")
+        }
+    }
+
+    private enum RestartCancellation: CaseIterable { case none, beforeStatus, afterStatus }
+
+    @MainActor
+    private static func checkDiagnosticsRestart(_ cancellation: RestartCancellation) async {
+        let suite = "diagnostics-restart.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let coordinator = DeviceOperationCoordinator(defaults: defaults)
+        let manager = DeviceTransferManager(coordinator: coordinator)
+        let ble = MapOperationRecoveryTestBLEManager()
+        ble.setConnectedDeviceIDForTesting("bike-a")
+        ble.recoveryDeviceID = "bike-a"
+        ble.recoveryEpoch = 3
+        ble.isConnected = true
+        ble.isNavigationReady = true
+        let capabilities = Data(DeviceBLEProtocol.deviceCapabilitiesV2Prefix.utf8) +
+            Data([1, 0, 0, UInt8(DeviceBLEProtocol.rideDiagnosticsCapabilityMask >> 16), 0])
+        assert(ble.handleDeviceCapabilitiesNotification(capabilities) && ble.supportsRideDiagnostics,
+               "the simulated board advertises diagnostics over CAP2")
+        var generation = 0
+        var controls: [String] = []
+        var retry: Task<DeviceTransferSession, Error>?
+        ble.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+            maximumWriteLength: 256, canSend: { true }, write: { [weak ble] packet in
+                let command = String(decoding: packet, as: UTF8.self)
+                let idle = command == "DTRNexit"
+                guard idle || command.hasPrefix("DTRNenter|diagnostics") else { return }
+                controls.append(idle ? "exit" : "enter")
+                if !idle { generation += 2 }
+                let token = String(repeating: generation == 2 ? "a" : "b", count: 32)
+                let ready = diagnosticsReadyStatus
+                    .replacingOccurrences(of: "192.168.4.20", with: "192.168.4.1")
+                    .replacingOccurrences(of: String(repeating: "d", count: 32), with: token)
+                    .replacingOccurrences(of: #""transferGeneration":4"#, with: "\"transferGeneration\":\(generation)")
+                let status = idle ? #"{"configured":true,"enabled":false,"mode":""}"# : ready
+                let packet = Data((DeviceBLEProtocol.deviceTransferStatusPrefix + status).utf8)
+                let replacement = !idle && generation == 4
+                Task { @MainActor in
+                    if replacement && cancellation != .none {
+                        assert(coordinator.tokenDigest == nil && coordinator.transferGeneration == nil,
+                               "confirmed idle retires the previous authorization before re-entry")
+                        if cancellation == .afterStatus {
+                            _ = ble?.handleDeviceTransferStatusNotification(packet)
+                        }
+                        retry?.cancel()
+                        return
+                    }
+                    _ = ble?.handleDeviceTransferStatusNotification(packet)
+                }
+            }))
+        do {
+            let first = try await manager.enterDiagnostics(bleManager: ble, status: { _ in })
+            let lease = coordinator.lease
+            ble.recoveryEpoch += 1
+            do {
+                _ = try await manager.restartDiagnosticsHotspotForTesting(first, bleManager: ble)
+                assert(false, "a replacement BLE connection cannot exit the old session")
+            } catch DeviceOperationCoordinator.Failure.staleOwner { }
+            ble.recoveryEpoch -= 1
+            let replacement = Task { @MainActor in
+                try await manager.restartDiagnosticsHotspotForTesting(first, bleManager: ble)
+            }
+            retry = replacement
+            defer { retry = nil }
+            if cancellation != .none {
+                do {
+                    _ = try await replacement.value
+                    assert(false, "cancelled session must not be admitted")
+                } catch is CancellationError { }
+                try await manager.exitDiagnostics(bleManager: ble)
+                assert(controls == ["enter", "exit", "enter", "exit"] && coordinator.isCleanupComplete,
+                       "cancel before or after replacement status exits the new hotspot")
+                return
+            }
+            let next = try await replacement.value
+            assert(next.transferGeneration == 4 && next.sessionToken != first.sessionToken &&
+                   coordinator.lease == lease && coordinator.transferGeneration == 4,
+                   "a fresh authorized transport replaces only the session, preserving the operation")
+            do {
+                _ = try await manager.restartDiagnosticsHotspotForTesting(first, bleManager: ble)
+                assert(false, "a delayed retry cannot disturb the replacement generation")
+            } catch DeviceOperationCoordinator.Failure.staleOwner { }
+            try await manager.exitDiagnostics(bleManager: ble)
+            assert(controls == ["enter", "exit", "enter", "exit"] && coordinator.isCleanupComplete,
+                   "a single confirmed exit precedes the fresh entry and normal cleanup")
+        } catch {
+            assert(false, "diagnostics restart fixture failed: \(error)")
+        }
+    }
+
+    @MainActor
+    static func testDeviceNetworkApplyGate() async {
+        let sink = LocationDiagnosticsProbe()
+        let lease = DeviceOperationCoordinator.Lease(id: UUID(), deviceID: "bike-a",
+                                                     mode: "diagnostics", connectionEpoch: 1)
+        var manager: DeviceTransferManager? = DeviceTransferManager()
+        manager?.diagnosticsRecorder = sink
+        weak var retired = manager
+        let late = manager!.makeLateApplyRecorder(lease: lease, attempt: 0, generation: 2,
+                                                  started: ProcessInfo.processInfo.systemUptime)
+        manager = nil
+        late(nil)
+        assert(retired == nil && sink.events == ["wifi_apply"],
+               "a late callback records its outcome after the manager is released")
+        for first in [DeviceNetworkJoinPolicy.ApplyResolution.callback, .timeout, .associated, .refused] {
+            let gate = DeviceNetworkApplyGate()
+            let result = try? await gate.wait {
+                gate.resolve(first)
+            }
+            assert(result?.1 == first && !gate.isPending, "the first resolution wins")
+            assert(!gate.resolve(.callback), "a late callback must not resume the old wait twice")
+        }
+        let gate = DeviceNetworkApplyGate()
+        let task = Task { @MainActor in try await gate.wait {} }
+        await Task.yield()
+        task.cancel()
+        do {
+            _ = try await task.value
+            assert(false, "a cancelled wait must throw")
+        } catch {
+            assert(error is CancellationError && !gate.isPending && !gate.resolve(.callback),
+                   "cancellation ends only the wait, even if iOS answers late")
+        }
     }
 
     static func testDeviceNetworkStaleAssociationPolicy() async {
