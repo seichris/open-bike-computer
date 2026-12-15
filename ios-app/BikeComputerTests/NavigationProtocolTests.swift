@@ -996,8 +996,6 @@ struct NavigationProtocolTests {
         testSecureRendererBenchmarkProtocol()
         testRendererCrossRunRetainedMemoryPolicy()
         testDeviceNetworkJoinTimeoutPolicy()
-        await testDeviceNetworkApplyGate()
-        await testDiagnosticsHotspotRestart()
         await testDeviceNetworkStaleAssociationPolicy()
         testDeviceTransferLinkRebindPolicy()
         testSecureRendererBenchmarkReadiness()
@@ -1166,6 +1164,10 @@ struct NavigationProtocolTests {
         await testFirmwareTransferSurfacesFreshRejectionAndExits()
         await testFirmwareTransferCancellationExits()
         await testFirmwareMaintenancePreparationFlow()
+        // Keep suspending Wi-Fi tests after the synchronous RunLoop-based
+        // relay checks, which require the process's initial main thread.
+        await testDeviceNetworkApplyGate()
+        await testDiagnosticsHotspotRestart()
         await testDeviceDiagnosticsTransferPolicy()
         await testDeviceDiagnosticsInterruptedChunk()
         await testDeviceDiagnosticsWaitsForDelayedReadiness()

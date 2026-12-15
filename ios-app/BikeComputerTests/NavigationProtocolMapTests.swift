@@ -11774,6 +11774,10 @@ extension NavigationProtocolTests {
         ble.recoveryEpoch = 3
         ble.isConnected = true
         ble.isNavigationReady = true
+        let capabilities = Data(DeviceBLEProtocol.deviceCapabilitiesV2Prefix.utf8) +
+            Data([1, 0, 0, UInt8(DeviceBLEProtocol.rideDiagnosticsCapabilityMask >> 16), 0])
+        assert(ble.handleDeviceCapabilitiesNotification(capabilities) && ble.supportsRideDiagnostics,
+               "the simulated board advertises diagnostics over CAP2")
         var generation = 0
         var controls: [String] = []
         ble.installNavigationWriteEndpoint(NavigationWriteEndpoint(
