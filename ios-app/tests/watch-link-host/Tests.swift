@@ -85,6 +85,68 @@ enum Tests {
         }.map(\.data)
     }
     static func main() async {
+        await run("a retained clear rejects a stale phone until selection reconciliation") {
+            let f = Fixture(); defer { f.close() }
+            @MainActor func deliver(_ revision: Int, _ id: String?) {
+                let selection = WatchSelectedBikeComputerV1(revision: revision, deviceID: id)
+                f.link.receiveApplicationContext([
+                    WatchSelectedBikeComputerV1.applicationContextKey: try! JSONEncoder().encode(selection)
+                ])
+            }
+            deliver(23, nil)
+            deliver(11, device)
+            f.link.setWorkoutDemand(true)
+            expect(f.link.state == .notEnrolled && f.prepares.isEmpty,
+                   "a retained clear blocks even a single stored credential")
+            expect(f.link.selectedBikeComputerEnvelope?.revision == 23,
+                   "receipt reports the retained clear, never the stale incoming revision")
+            deliver(24, device)
+            expect(f.prepares.count == 1 && f.link.testDemand.workoutActive,
+                   "new selection resumes the original demand")
+            deliver(23, nil)
+            deliver(24, device)
+            expect(f.prepares.count == 1 && f.link.selectedBikeComputerEnvelope?.deviceID == device,
+                   "reordered and duplicate contexts cannot restart or undo the repair")
+        }
+        await run("a corrected same-bike selection restores navigation after a conflict") {
+            let f = Fixture(); defer { f.close() }
+            let key = WatchSelectedBikeComputerV1.applicationContextKey
+            let conflict = WatchSelectedBikeComputerV1(revision: 1, deviceID: String(repeating: "0", count: 32))
+            f.link.receiveApplicationContext([key: try! JSONEncoder().encode(conflict)])
+            expect(f.releases == [f.id], "conflicting selection releases the direct writer")
+            f.link.setNavigationDemand(true)
+            expect(f.prepares.isEmpty, "repeated demand cannot bypass a conflict")
+            let repaired = WatchSelectedBikeComputerV1(revision: 3, deviceID: device)
+            f.link.receiveApplicationContext([key: try! JSONEncoder().encode(repaired)])
+            expect(f.prepares.count == 1 && f.link.testDemand.navigationActive,
+                   "same-device repair resumes navigation without a workout update")
+        }
+        await run("an explicit clear stops discovery of the legacy device") {
+            let f = Fixture(); defer { f.close() }
+            let link = WatchDeviceLink(credentialStore: WatchControllerCredentialStore(),
+                                       defaults: f.defaults, sleep: { try await f.clock.sleep($0) })
+            defer { link.testDispose() }
+            link.setWorkoutDemand(true)
+            expect(link.testCentral.isScanning, "legacy single credential can start a scan")
+            let cleared = WatchSelectedBikeComputerV1(revision: 1, deviceID: nil)
+            link.receiveApplicationContext([
+                WatchSelectedBikeComputerV1.applicationContextKey: try! JSONEncoder().encode(cleared)
+            ])
+            expect(!link.testCentral.isScanning && link.state == .notEnrolled,
+                   "clearing the selection also retires the active scan")
+        }
+        await run("a first explicit clear revokes the single-credential fallback") {
+            let f = Fixture(); defer { f.close() }
+            f.link.testUseLegacySelection()
+            let cleared = WatchSelectedBikeComputerV1(revision: 1, deviceID: nil)
+            f.link.receiveApplicationContext([
+                WatchSelectedBikeComputerV1.applicationContextKey: try! JSONEncoder().encode(cleared)
+            ])
+            expect(f.link.testCentral.cancellations.contains(f.peer.identifier),
+                   "an explicit clear disconnects the legacy writer")
+            expect(f.releases == [f.id] && f.link.state == .notEnrolled && f.prepares.isEmpty,
+                   "no implicit fallback survives an explicit clear")
+        }
         await run("ineligible Watch never prepares and releases terminal demand locally") {
             for wrongDevice in [false, true] {
                 let f = Fixture(); defer { f.close() }
