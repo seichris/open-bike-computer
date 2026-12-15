@@ -1942,6 +1942,38 @@ enum RideSharedTests {
             !clearedSelection.selects(credential),
             "an explicit cleared selection is a fail-closed tombstone"
         )
+        let phone = try WatchSelectedBikeComputerV1(revision: 11, deviceID: deviceID)
+        let watchClear = try WatchSelectedBikeComputerV1(revision: 23, deviceID: nil)
+        let repaired = try WatchSelectedBikeComputerV1.phoneSelection(
+            deviceID: deviceID, current: phone, watchReceipt: watchClear.encoded())
+        expect(repaired.revision == 24 && repaired.selects(credential),
+               "a retained Watch clear cannot permanently suppress the phone choice")
+        for receipt in [try watchClear.encoded(), try repaired.encoded(),
+                        Data([0xff]), nil] {
+            try expect(try WatchSelectedBikeComputerV1.phoneSelection(
+                deviceID: deviceID.uppercased(), current: repaired, watchReceipt: receipt
+            ) == repaired, "stale, equal, invalid and legacy receipts cause no churn")
+        }
+        let conflict = try WatchSelectedBikeComputerV1(
+            revision: 24, deviceID: otherCredential.deviceID)
+        let resolved = try WatchSelectedBikeComputerV1.phoneSelection(
+            deviceID: deviceID, current: repaired, watchReceipt: conflict.encoded())
+        expect(resolved.revision == 25 && resolved.selects(credential),
+               "same revision conflict keeps the phone authoritative")
+        let cleared = try WatchSelectedBikeComputerV1.phoneSelection(
+            deviceID: nil, current: nil, watchReceipt: conflict.encoded())
+        expect(cleared.revision == 25 && cleared.deviceID == nil,
+               "fresh phone cannot import a remembered Watch choice")
+        let changed = try WatchSelectedBikeComputerV1.phoneSelection(
+            deviceID: otherCredential.deviceID, current: resolved, watchReceipt: nil)
+        expect(changed.revision == 26 && changed.selects(otherCredential),
+               "a changed phone selection advances even with a legacy Watch")
+        expectThrows(WatchControllerContractError.invalidEnvelope,
+                     "revision exhaustion cannot wrap") {
+            _ = try WatchSelectedBikeComputerV1.phoneSelection(
+                deviceID: nil, current: .init(revision: .max, deviceID: deviceID),
+                watchReceipt: nil)
+        }
         let preparationRequest = try WatchDirectRidePreparationRequestV1(
             requestID: UUID(
                 uuidString: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"

@@ -809,6 +809,7 @@ struct WatchDeviceMetadataV1: Codable, Equatable, Sendable {
 struct WatchSelectedBikeComputerV1: Codable, Equatable, Sendable {
     static let schemaVersion = 1
     static let applicationContextKey = "watchSelectedBikeComputerV1"
+    static let receiptContextKey = "watchAcceptedBikeComputerV1"
 
     let schema: Int
     let revision: UInt64
@@ -845,6 +846,27 @@ struct WatchSelectedBikeComputerV1: Codable, Equatable, Sendable {
 
     static func decode(_ data: Data) throws -> Self {
         try PropertyListDecoder().decode(Self.self, from: data).validated()
+    }
+
+    /// The paired Watch reports the selection it actually retained, including
+    /// an explicit clear. Only the phone chooses a device. A restored phone can
+    /// have a lower counter, or reuse a revision for a different selection.
+    static func phoneSelection(
+        deviceID: String?,
+        current: Self?,
+        watchReceipt: Data?
+    ) throws -> Self {
+        let receipt = watchReceipt.flatMap { try? decode($0) }
+        let floor = max(current?.revision ?? 0, receipt?.revision ?? 0)
+        if let current, current.deviceID == deviceID?.lowercased(),
+           current.revision == floor,
+           receipt?.revision != floor || receipt == current {
+            return current
+        }
+        guard floor < UInt64.max else {
+            throw WatchControllerContractError.invalidEnvelope
+        }
+        return try Self(revision: floor + 1, deviceID: deviceID)
     }
 
     func selects(_ credential: WatchControllerCredentialV1) -> Bool {

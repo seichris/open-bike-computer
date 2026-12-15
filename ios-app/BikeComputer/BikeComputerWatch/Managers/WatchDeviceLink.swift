@@ -75,7 +75,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
     )
 
     private var demand = WatchRideDemandStateV1()
-    private var selectedBikeComputerEnvelope:
+    private(set) var selectedBikeComputerEnvelope:
         WatchSelectedBikeComputerV1?
     private var credentials: [WatchControllerCredentialV1] = []
     private var credential: WatchControllerCredentialV1?

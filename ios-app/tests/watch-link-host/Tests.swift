@@ -85,6 +85,29 @@ enum Tests {
         }.map(\.data)
     }
     static func main() async {
+        await run("a retained clear rejects a stale phone until selection reconciliation") {
+            let f = Fixture(); defer { f.close() }
+            @MainActor func deliver(_ revision: Int, _ id: String?) {
+                let selection = WatchSelectedBikeComputerV1(revision: revision, deviceID: id)
+                f.link.receiveApplicationContext([
+                    WatchSelectedBikeComputerV1.applicationContextKey: try! JSONEncoder().encode(selection)
+                ])
+            }
+            deliver(23, nil)
+            deliver(11, device)
+            f.link.setWorkoutDemand(true)
+            expect(f.link.state == .notEnrolled && f.prepares.isEmpty,
+                   "a retained clear blocks even a single stored credential")
+            expect(f.link.selectedBikeComputerEnvelope?.revision == 23,
+                   "receipt reports the retained clear, never the stale incoming revision")
+            deliver(24, device)
+            expect(f.prepares.count == 1 && f.link.testDemand.workoutActive,
+                   "new selection resumes the original demand")
+            deliver(23, nil)
+            deliver(24, device)
+            expect(f.prepares.count == 1 && f.link.selectedBikeComputerEnvelope?.deviceID == device,
+                   "reordered and duplicate contexts cannot restart or undo the repair")
+        }
         await run("ineligible Watch never prepares and releases terminal demand locally") {
             for wrongDevice in [false, true] {
                 let f = Fixture(); defer { f.close() }

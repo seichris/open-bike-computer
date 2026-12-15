@@ -30,6 +30,7 @@ private final class WatchConnectivityBackgroundWorkTracker:
 @MainActor
 final class WatchConnectivityCoordinator: NSObject {
     var onApplicationContext: (([String: Any]) -> Void)?
+    var acceptedBikeComputer: (() -> WatchSelectedBikeComputerV1?)?
     var onControllerCredentialsChanged: (() -> Void)?
     var onDirectRidePreparationResponse:
         ((WatchDirectRidePreparationRequestV1,
@@ -243,11 +244,32 @@ final class WatchConnectivityCoordinator: NSObject {
         flushPendingTransportDiagnostics(using: session)
         publishDeviceMetadata(using: session)
         cyclingSensorPublisher.flush()
-        onApplicationContext?(session.receivedApplicationContext)
+        receivePhoneContext(session.receivedApplicationContext)
         onBackgroundContentStateChanged?()
     }
 
+    private func receivePhoneContext(_ context: [String: Any]) {
+        onApplicationContext?(context)
+        // Reply with persisted state even if the incoming selection was stale.
+        publishSelectionReceiptIfNeeded()
+    }
+
+    private func publishSelectionReceiptIfNeeded() {
+        guard let session, session.activationState == .activated,
+              let selection = acceptedBikeComputer?() else { return }
+        var context = session.applicationContext
+        let key = WatchSelectedBikeComputerV1.receiptContextKey
+        if let data = context[key] as? Data,
+           (try? WatchSelectedBikeComputerV1.decode(data)) == selection {
+            return
+        }
+        guard let data = try? selection.encoded() else { return }
+        context[key] = data
+        try? session.updateApplicationContext(context)
+    }
+
     fileprivate func reachabilityDidChange() {
+        publishSelectionReceiptIfNeeded()
         onDirectRidePreparationAvailabilityChanged?()
         cyclingSensorPublisher.flush()
         if let session {
@@ -823,7 +845,7 @@ extension WatchConnectivityCoordinator: WCSessionDelegate {
         backgroundWorkTracker.begin()
         Task { @MainActor [weak self] in
             guard let self else { return }
-            self.onApplicationContext?(applicationContext)
+            self.receivePhoneContext(applicationContext)
             self.backgroundContentWorkDidFinish()
         }
     }
