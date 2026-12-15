@@ -2908,6 +2908,36 @@
       }
     },
     {
+      "name": "RideStatusGpsWaiting",
+      "group": "RideStats",
+      "en": "Waiting for GPS",
+      "note": "Waiting for initial position data from a connected writer.",
+      "label": "RideStatus",
+      "translations": {
+        "de": "Warte auf GPS",
+        "es": "Buscando GPS",
+        "fr": "Attente GPS",
+        "it": "Attesa GPS",
+        "zh-Hans": "等待 GPS",
+        "zh-Hant": "等待 GPS"
+      }
+    },
+    {
+      "name": "RideStatusDataStale",
+      "group": "RideStats",
+      "en": "DATA STALE",
+      "note": "A workout writer holds the lease but current workout data is unavailable.",
+      "label": "RideStatus",
+      "translations": {
+        "de": "DATEN ALT",
+        "es": "SIN DATOS",
+        "fr": "EN ATTENTE",
+        "it": "DATI VECCHI",
+        "zh-Hans": "等待数据",
+        "zh-Hant": "等待資料"
+      }
+    },
+    {
       "name": "RideStatusLinkLost",
       "group": "RideStats",
       "en": "LINK LOST",
