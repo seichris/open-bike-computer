@@ -11766,6 +11766,32 @@ extension NavigationProtocolTests {
         for cancellation in RestartCancellation.allCases {
             await checkDiagnosticsRestart(cancellation)
         }
+        let suite = "diagnostics-unconfirmed.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let coordinator = DeviceOperationCoordinator(defaults: defaults)
+        do {
+            let lease = try coordinator.acquire(deviceID: "bike-a", mode: "diagnostics", epoch: 3)
+            coordinator.recordAuthorization(lease, digest: "previous", generation: 2)
+            try coordinator.retireAuthorization(lease)
+            // After a replacement entry times out, the old empty status is
+            // still visible. Neither an exit timeout nor a marker proves idle.
+            let failure = RemoteDeviceDebugError.diagnosticsExitUnconfirmed
+            let rejected = DeviceDiagnosticsRejectionPolicy.rejectedBeforeSession
+            assert(!rejected(failure, "") && !rejected(RemoteDeviceDebugError.rejected(
+                code: failure.diagnosticCode, message: "timeout"), ""),
+                "unconfirmed exit must preserve the cleanup obligation")
+            let denial = RemoteDeviceDebugError.rejected(code: "diagnostics_mount_failed", message: "failed")
+            assert(rejected(denial, "") && !rejected(denial, "diagnostics") && !rejected(denial, "map"),
+                   "only an entry refusal with no active mode can skip cleanup")
+            coordinator.finish(lease, remoteClear: rejected(failure, ""))
+            let restored = DeviceOperationCoordinator(defaults: defaults)
+            assert(!restored.isCleanupComplete && restored.unresolved == lease &&
+                   restored.tokenDigest == nil && restored.transferGeneration == nil,
+                   "unconfirmed exit survives relaunch without the retired authorization")
+        } catch {
+            assert(false, "failed to simulate unconfirmed fallback exit: \(error)")
+        }
     }
 
     private enum RestartCancellation: CaseIterable { case none, beforeStatus, afterStatus }

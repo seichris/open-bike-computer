@@ -206,7 +206,12 @@ enum DeviceDiagnosticsRejectionPolicy {
         // admission failure is not authority over a diagnostics enter request.
         // Retain the error for its consumers; do not clear shared status or
         // weaken secure-session validation or any genuine entry rejection.
-        !code.isEmpty && code != "marker_rejected"
+        !code.isEmpty && code != "marker_rejected" && code != "diagnostics_exit_unconfirmed"
+    }
+
+    static func rejectedBeforeSession(_ error: Error, currentMode: String) -> Bool {
+        guard case let .rejected(code, _)? = error as? RemoteDeviceDebugError else { return false }
+        return currentMode.isEmpty && isSessionEntryFailure(code: code)
     }
 
     static func message(code: String, fallback: String?) -> String {
@@ -241,6 +246,7 @@ enum RemoteDeviceDebugError: LocalizedError, Equatable {
     case transferCommandNotSent
     case rejected(code: String, message: String)
     case missingDiagnosticsSession
+    case diagnosticsExitUnconfirmed
     case missingSession
 
     var errorDescription: String? {
@@ -253,6 +259,8 @@ enum RemoteDeviceDebugError: LocalizedError, Equatable {
             return "The remote-debug request could not be sent."
         case .rejected(_, let message):
             return message
+        case .diagnosticsExitUnconfirmed:
+            return "The device did not confirm that the diagnostics session ended."
         case .missingDiagnosticsSession:
             return "The device did not return a fresh diagnostics session."
         case .missingSession:
@@ -266,6 +274,7 @@ enum RemoteDeviceDebugError: LocalizedError, Equatable {
         case .unsupportedFirmware: return "unsupported_firmware"
         case .transferCommandNotSent: return "transfer_command_not_sent"
         case .rejected(let code, _): return code
+        case .diagnosticsExitUnconfirmed: return "diagnostics_exit_unconfirmed"
         case .missingDiagnosticsSession: return "missing_session"
         case .missingSession: return "missing_session"
         }
@@ -2314,15 +2323,9 @@ final class DeviceTransferManager {
             )
             return session
         } catch {
-            let rejectedBeforeSession: Bool
-            if let remoteError = error as? RemoteDeviceDebugError,
-               case .rejected = remoteError {
-                rejectedBeforeSession =
-                    bleManager.deviceTransferMode !=
-                    DeviceTransferSession.Mode.diagnostics.rawValue
-            } else {
-                rejectedBeforeSession = false
-            }
+            let rejectedBeforeSession = DeviceDiagnosticsRejectionPolicy.rejectedBeforeSession(
+                error, currentMode: bleManager.deviceTransferMode
+            )
             if enterWasQueued && rejectedBeforeSession {
                 remoteAcceptancePossible = false
             }
@@ -2550,10 +2553,8 @@ final class DeviceTransferManager {
                 nanoseconds: DeviceTransferHandshakePolicy.retryIntervalNanoseconds
             )
         }
-        throw RemoteDeviceDebugError.rejected(
-            code: "diagnostics_exit_unconfirmed",
-            message: "The device did not confirm that the diagnostics session ended."
-        )
+        // An unanswered exit is never evidence that firmware refused entry.
+        throw RemoteDeviceDebugError.diagnosticsExitUnconfirmed
     }
 
     func exitDiagnostics(bleManager: BLEManager) async throws {
