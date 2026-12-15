@@ -162,6 +162,8 @@ final class WatchDeviceLink: NSObject, ObservableObject {
     private var phonePreparationReleasePending = false
     private var phonePreparationAttempt = 0
     private var phonePreparationRetryTask: Task<Void, Never>?
+    private static let preparationSilenceLimit = 2
+    private var unansweredPreparations = 0
     private var phonePreparationResponseTimeoutTask: Task<Void, Never>?
     private var phonePreparationRestorationGate =
         WatchDirectRidePreparationRestorationGateV1(
@@ -455,6 +457,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         phonePreparationResponseTimeoutTask?.cancel()
         phonePreparationResponseTimeoutTask = nil
         pendingPreparationRequestID = nil
+        unansweredPreparations = 0
         if response.accepted {
             phonePreparationAccepted = true
             phonePreparationAttempt = 0
@@ -844,6 +847,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         if preparedPhoneDeviceID != deviceID {
             guard releasePhonePreparationIfNeeded() else { return }
             preparedPhoneDeviceID = deviceID
+            unansweredPreparations = 0
             preparedPhonePreparationID = UUID()
             phonePreparationAccepted = false
             pendingPreparationRequestID = nil
@@ -901,6 +905,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         phonePreparationResponseTimeoutTask = nil
         pendingPreparationRequestID = nil
         phonePreparationAccepted = false
+        unansweredPreparations = 0
         phonePreparationReleasePending = true
         persistPhonePreparationIntent(operation: .release)
         let disposition = onDirectRidePreparationChange?(
@@ -1024,6 +1029,15 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                   self.pendingPreparationRequestID == requestID else { return }
             self.phonePreparationResponseTimeoutTask = nil
             self.pendingPreparationRequestID = nil
+            // Ignore a single delayed reply. Repeated silence allows a BLE
+            // attempt, still gated by authentication and the writer lease.
+            self.unansweredPreparations = min(Self.preparationSilenceLimit,
+                                               self.unansweredPreparations + 1)
+            if self.unansweredPreparations == Self.preparationSilenceLimit,
+               self.phoneNavigationHandback == .deferring {
+                self.recordTransportDiagnostic(kind: .recovery, reason: "phonePreparationTimeout")
+                self.suspendPhoneNavigationDeferral()
+            }
             self.schedulePhonePreparationRetry()
         }
     }
@@ -2280,6 +2294,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
 
     private func recordTransportDiagnostic(
         kind: WatchBLETransportDiagnosticKindV1,
+        reason: String? = nil,
         latencyMs: Int? = nil
     ) {
         guard connectionGeneration != 0 else { return }
@@ -2305,7 +2320,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             sequence: transportDiagnosticSequence,
             kind: kind,
             phase: transportStateMachine.phase.rawValue,
-            reason: transportStateMachine.lastFailure?.rawValue,
+            reason: reason ?? transportStateMachine.lastFailure?.rawValue,
             connectionGeneration: connectionGeneration,
             queueDepth: queued,
             queueHighWater: min(metrics.highWaterFrames, 64),

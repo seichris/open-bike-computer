@@ -87,6 +87,10 @@ BLEDebugStats BLENavigationServer::getDebugStats() const {
 bool BLENavigationServer::hasOwnershipPairingCode() {
   return render_state::ownershipPairingCode;
 }
+bool BLENavigationServer::hasRideWriter() const {
+  return render_state::ble.authenticated;
+}
+
 bool BLENavigationServer::isAuthenticated() const {
   return render_state::ble.authenticated;
 }

@@ -554,8 +554,11 @@ The handback ends when iPhone accepts a later preparation, when ride demand ends
 or when the selected Bicino changes. It survives a Watch app relaunch; restoring
 no ride demand clears it. A preparation request that cannot be delivered, a
 failed reply or an unreachable iPhone suspends the hold so the ride is not
-stranded. A five-second response timeout only retries, a Watch session that is
-still activating waits for activation, and a reachability change asks at once.
+stranded. One five-second response timeout retries. Two unanswered submissions
+in the same preparation suspend the hold on the retry backoff. A matching
+answer resets that count. Watch must still authenticate and obtain the writer
+lease. A Watch session still activating waits for activation, and a reachability
+change asks at once.
 Before ride restoration a relaunched Watch keeps a newly authenticated link it
 already holds because iPhone may be answering for its own workout recovery. iPhone's next
 `phone_navigation_active` answer during the same handback restores the hold and

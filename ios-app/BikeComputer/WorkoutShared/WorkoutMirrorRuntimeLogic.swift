@@ -384,6 +384,13 @@ nonisolated struct WorkoutMirrorPresentationV1: Equatable, Sendable {
         sessionState.isActive
     }
 
+    // Reserving a recorder blocks duplicate starts. It is not evidence
+    // that a live session has delivered its first verified snapshot.
+    var waitingForWatchStart: Bool {
+        sessionID == nil && (connectionState == .launchingWatch ||
+                             connectionState == .awaitingFirstSnapshot)
+    }
+
     var canStartNewWorkout: Bool {
         guard !isWorkoutActive, pendingControl == nil else { return false }
         switch connectionState {

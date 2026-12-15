@@ -563,7 +563,12 @@ struct WorkoutDashboardView: View {
                             WorkoutRecordingStatusView(coordinator: recordingCoordinator, store: store)
                         }
 
-                        if store.presentation.connectionState == .idle {
+                        if store.recordingOwner == .watch, store.presentation.waitingForWatchStart {
+                            Text("Waiting for the first verified Watch snapshot before workout controls become available.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        } else if store.presentation.connectionState == .idle {
                             idleContent
                         } else if store.presentation.connectionState == .unsupported {
                             unavailableContent

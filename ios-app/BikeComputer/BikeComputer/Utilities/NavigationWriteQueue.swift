@@ -155,6 +155,9 @@ struct NavigationWrite {
     let writeClass: NavigationWriteClass
     fileprivate let coalescingKey: String?
     fileprivate let protectedFromEviction: Bool
+    // Assigned on regular admission only. Only the first frame carries a
+    // deadline so an already started batch always drains as one group.
+    fileprivate var regularBatch: (id: UUID, startDeadline: TimeInterval?)?
     fileprivate let enqueuedAtUptime: TimeInterval?
 
     init(
@@ -389,12 +392,42 @@ struct NavigationWriteQueue {
         }
         beginEnqueueIfEmpty()
         let enqueuedAt = now()
-        pendingWrites.append(contentsOf: writes.map {
-            $0.enqueued(at: enqueuedAt).protectingAtomicBatch()
-        })
+        let id = UUID()
+        let workout = !writes.isEmpty && writes.allSatisfy { $0.writeClass == .workoutTelemetry }
+        let batch = writes.enumerated().map { index, write in
+            var frame = write.enqueued(at: enqueuedAt).protectingAtomicBatch()
+            // One relay heartbeat. Dropping an unstarted stale batch makes
+            // the relay resample. Lifecycle commands use the priority lane.
+            frame.regularBatch = (id, workout && index == 0 ? enqueuedAt + 5 : nil)
+            return frame
+        }
+        if workout {
+            insertRegularWorkout(batch)
+        } else {
+            pendingWrites.append(contentsOf: batch)
+        }
         recordEnqueuedFrames(writes.count)
         recordDepth()
         return true
+    }
+
+    private mutating func insertRegularWorkout(_ batch: [NavigationWrite]) {
+        // Keep earlier workout frames in order and give bulk traffic one
+        // complete turn per workout. Adjacent batches are distinct even
+        // when every frame is protected and has the same enqueue time.
+        var index = pendingWrites.lastIndex {
+            $0.writeClass == .workoutTelemetry
+        }.map { $0 + 1 } ?? 0
+        if index < pendingWrites.count {
+            let previous = pendingWrites[index].regularBatch?.id
+            index += 1
+            if let previous {
+                while index < pendingWrites.count && pendingWrites[index].regularBatch?.id == previous {
+                    index += 1
+                }
+            }
+        }
+        pendingWrites.insert(contentsOf: batch, at: index)
     }
 
     /// Inserts a small control response into a separate bounded lane ahead of
@@ -704,12 +737,6 @@ struct NavigationWriteQueue {
         }
 
         pendingWrites.append(write.enqueued(at: now()))
-        guard pendingWrites.count > maxCount ||
-                regularPendingByteCount > maxPendingBytes else {
-            recordEnqueuedFrames(1)
-            recordDepth()
-            return true
-        }
         var rejectedNewWrite = false
         while pendingWrites.count > maxCount ||
                 regularPendingByteCount > maxPendingBytes {
@@ -732,6 +759,13 @@ struct NavigationWriteQueue {
         if rejectedNewWrite {
             recordDepth()
             return false
+        }
+        // Promote motion and standalone origin frames too. Otherwise an
+        // earlier motion write behind sync traffic pins every later pair.
+        // Resolve eviction first, while the candidate is still at the tail.
+        if write.writeClass == .workoutTelemetry {
+            let admitted = pendingWrites.removeLast()
+            insertRegularWorkout([admitted])
         }
         recordEnqueuedFrames(1)
         recordDepth()
@@ -856,6 +890,15 @@ struct NavigationWriteQueue {
             let regular = priority == nil ? pendingWrites.firstIndex(where: eligible) : nil
             guard let index = priority ?? regular else { break }
             let nextWrite = priority == nil ? pendingWrites[index] : pendingPriorityWrites[index]
+            if priority == nil, let batch = nextWrite.regularBatch,
+               let deadline = batch.startDeadline, now() >= deadline {
+                let expired = pendingWrites[index...].prefix { $0.regularBatch?.id == batch.id }
+                pendingWrites.removeSubrange(expired.indices)
+                for frame in expired { recordDropped(write: frame) }
+                recordDepth()
+                for frame in expired { frame.onDrop?() }
+                continue
+            }
             if nextWrite.isStillValid?() == false {
                 let retired = priority == nil
                     ? pendingWrites.remove(at: index) : pendingPriorityWrites.remove(at: index)

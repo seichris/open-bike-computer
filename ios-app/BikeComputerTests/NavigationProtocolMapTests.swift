@@ -10278,6 +10278,74 @@ extension NavigationProtocolTests {
     }
 
     static func testNavigationWriteQueue() {
+        do {
+            func frame(_ name: String, _ kind: NavigationWriteClass = .settingsControl) -> NavigationWrite {
+                NavigationWrite(data: Data([1]), label: name, writeClass: kind)
+            }
+            var burst = NavigationWriteQueue(maxCount: 80)
+            var delivered: [String] = []
+            let first = burst.enqueueAtomically([frame("a"), frame("b"), frame("c")])
+            assert(first, "first atomic group admitted")
+            burst.flush(canSend: { true }, maxWrites: 1) { delivered.append($0.label) }
+            for index in 0..<61 {
+                let accepted = burst.enqueueAtomically([frame("sync-\(index)")])
+                assert(accepted, "reconnect settings admitted")
+            }
+            for id in 1...2 {
+                let accepted = burst.enqueueAtomically([
+                    frame("core-\(id)", .workoutTelemetry),
+                    frame("ext-\(id)", .workoutTelemetry)
+                ])
+                assert(accepted, "complete workout admitted")
+            }
+            let priority = burst.enqueuePrioritizedAtomically([frame("urgent")])
+            assert(priority, "priority traffic admitted separately")
+            burst.flush(canSend: { true }) { delivered.append($0.label) }
+            assertEqual(delivered, ["a", "urgent", "b", "c", "core-1", "ext-1", "sync-0",
+                                    "core-2", "ext-2"] + (1..<61).map { "sync-\($0)" },
+                        "workouts advance between complete groups without starving bulk or skipping priority")
+            delivered.removeAll()
+            _ = burst.enqueueAtomically([frame("held", .workoutTelemetry)])
+            _ = burst.enqueueAtomically([frame("settings")])
+            burst.flush(canSend: { _ in true }, holdingRide: true) { delivered.append($0.label) }
+            assertEqual(delivered, ["settings"], "promotion never bypasses a held ride lease")
+            burst.flush(canSend: { true }) { delivered.append($0.label) }
+            assertEqual(delivered, ["settings", "held"], "lease recovery resumes held workout")
+
+            var clock: TimeInterval = 0
+            var drops = 0
+            var stalled = NavigationWriteQueue(maxCount: 4, now: { clock })
+            let pair = ["core", "ext"].map { label in
+                NavigationWrite(data: Data([1]), label: label, onDrop: { drops += 1 },
+                                writeClass: .workoutTelemetry)
+            }
+            delivered.removeAll()
+            _ = stalled.enqueueAtomically(pair)
+            stalled.flush(canSend: { false }) { delivered.append($0.label) }
+            clock = 5
+            stalled.flush(canSend: { true }) { delivered.append($0.label) }
+            assertEqual(drops, 2, "one heartbeat expires every unstarted workout frame")
+            assert(delivered.isEmpty && stalled.count == 0, "stale group cannot refresh the display")
+            _ = stalled.enqueueAtomically(pair)
+            clock = 9.99
+            stalled.flush(canSend: { true }, maxWrites: 1) { delivered.append($0.label) }
+            clock = 11
+            stalled.flush(canSend: { true }) { delivered.append($0.label) }
+            assertEqual(delivered, ["core", "ext"], "expiration never splits a started group")
+
+            delivered.removeAll()
+            for index in 0..<61 {
+                _ = burst.enqueueAtomically([frame("sync-\(index)")])
+            }
+            for sample in ["old motion", "motion"] {
+                _ = burst.enqueueCoalescing(NavigationWrite(data: Data([1]), label: sample,
+                    writeClass: .workoutTelemetry, coalescingKey: "motion"), prioritized: false)
+            }
+            _ = burst.enqueueAtomically(pair)
+            burst.flush(canSend: { true }, maxWrites: 5) { delivered.append($0.label) }
+            assertEqual(delivered, ["sync-0", "motion", "sync-1", "core", "ext"],
+                        "coalesced motion cannot pin a later workout behind the entire sync")
+        }
         var queue = NavigationWriteQueue(maxCount: 2)
         queue.enqueue(NavigationWrite(data: Data([1]), label: "first"))
         queue.enqueue(NavigationWrite(data: Data([2]), label: "second"))

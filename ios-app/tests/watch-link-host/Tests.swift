@@ -1310,6 +1310,54 @@ enum Tests {
                        "ask \(asks) waits only for its \(delay) s backoff, not the reconnect timer too")
             }
         }
+        await run("only repeated silence suspends the phone navigation hold") {
+            let f = Fixture(); defer { f.close() }
+            f.link.completeInitialDemandRestoration()
+            f.link.setDemand(navigation: false, workout: true)
+            handBack(f)
+            guard let id = f.prepares.first else {
+                expect(false, "missing successor preparation")
+                return
+            }
+            var recoveries: [String] = []
+            f.link.onTransportDiagnostic = { event in
+                if event.kind == .recovery, let reason = event.reason { recoveries.append(reason) }
+            }
+            let old = f.link.testRequest(id)
+            await settle(); f.clock.advance(by: .seconds(5)); await settle()
+            f.clock.advance(by: .seconds(1)); await settle()
+            expect(f.prepares.count == 2 && f.link.testCentral.connections.isEmpty,
+                   "one timeout retries without taking over")
+            f.link.directRidePreparationDidRespond(request: old,
+                response: .init(requestID: old.requestID, accepted: true))
+            expect(f.link.testCentral.connections.isEmpty, "stale grant ignored")
+            f.clock.advance(by: .seconds(5)); await settle()
+            f.clock.advance(by: .seconds(2)); await settle()
+            expect(f.link.testCentral.connections.count == 1 && !f.link.state.isReady,
+                   "repeated silence permits a connection attempt but grants no lease")
+            expect(recoveries == ["phonePreparationTimeout"], "one diagnostic on suspension")
+        }
+        await run("phone navigation reply resets unanswered preparation count") {
+            let f = Fixture(); defer { f.close() }
+            f.link.completeInitialDemandRestoration()
+            f.link.setDemand(navigation: false, workout: true)
+            handBack(f)
+            guard let id = f.prepares.first else {
+                expect(false, "missing successor preparation")
+                return
+            }
+            await settle(); f.clock.advance(by: .seconds(5)); await settle()
+            f.clock.advance(by: .seconds(1)); await settle()
+            let current = f.link.testRequest(id)
+            f.link.directRidePreparationDidRespond(request: current,
+                response: .init(requestID: current.requestID, accepted: false,
+                                errorCode: "phone_navigation_active"))
+            await settle(); f.clock.advance(by: .seconds(2)); await settle()
+            f.clock.advance(by: .seconds(5)); await settle()
+            f.clock.advance(by: .seconds(4)); await settle()
+            expect(f.prepares.count == 4 && f.link.testCentral.connections.isEmpty,
+                   "timeouts separated by a current rejection do not allow takeover")
+        }
         await run("a held ride notices at once that the phone became unreachable") {
             let f = Fixture(); defer { f.close() }
             f.link.completeInitialDemandRestoration()
