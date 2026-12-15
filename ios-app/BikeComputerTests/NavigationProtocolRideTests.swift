@@ -7835,7 +7835,7 @@ extension NavigationProtocolTests {
         bleManager.setConnectedDeviceIDForTesting("device-a")
 
         let maintenanceStatus = """
-        {"configured":true,"enabled":false,"mode":"","maintenance":{"supported":true,"active":true,"stage":"awaiting_authentication","correlation":42}}
+        {"configured":true,"enabled":false,"mode":"","lastError":{"code":"earlier","sequence":7},"maintenance":{"supported":true,"active":true,"stage":"awaiting_authentication","correlation":42}}
         """
         _ = bleManager.handleDeviceTransferStatusNotification(
             Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) +
@@ -7894,6 +7894,19 @@ extension NavigationProtocolTests {
             "the first post-reconnect status request uses Navigation"
         )
 
+        // The transfer service still reports its previous boot-scoped error.
+        // Rebinding must process this fresh status without rejecting the entry.
+        _ = bleManager.handleDeviceTransferStatusNotification(
+            Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) + Data(maintenanceStatus.utf8)
+        )
+        assertEqual(bleManager.deviceTransferStatusRevision, entryRevision,
+                    "status revision repeats across independent connections")
+        for _ in 0..<500 where sentPackets.filter({ $0 == Data("DSTS".utf8) }).count < 2 {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        assert(sentPackets.filter { $0 == Data("DSTS".utf8) }.count >= 2,
+               "an old error on the same maintenance boot does not end the attempt")
+
         let tlsFingerprint = String(repeating: "c", count: 64)
         let readyStatus = """
         {"configured":true,"enabled":true,"mode":"firmware","baseUrl":"https://192.168.31.195:8080","networkTransport":"lan","networkSsid":"Home Wi-Fi","sessionToken":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","tls":{"identityVersion":1,"certificateSha256":"\(tlsFingerprint)"},"transferGeneration":3,"capabilities":{"secureTransferV1":true},"maintenance":{"supported":true,"active":true,"stage":"ready","correlation":42}}
@@ -7903,8 +7916,6 @@ extension NavigationProtocolTests {
                 Data(readyStatus.utf8)
         )
 
-        assertEqual(bleManager.deviceTransferStatusRevision, entryRevision,
-                    "status revision repeats across independent connections")
         do {
             let session = try await task.value
             assertEqual(session.mode, .firmware,

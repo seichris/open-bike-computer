@@ -2096,7 +2096,9 @@ final class DeviceTransferManager {
 
                 if hasFreshDeviceStatus,
                    let failure = DeviceTransferFreshFailurePolicy.failure(
-                    after: epoch == entryEpoch ? initialDeviceTransferErrorSequence : nil,
+                    // The error counter belongs to this maintenance boot,
+                    // even when the BLE status revision starts over.
+                    after: initialDeviceTransferErrorSequence,
                     currentSequence:
                         bleManager.deviceTransferLastErrorSequence,
                     code: bleManager.deviceTransferLastErrorCode,
