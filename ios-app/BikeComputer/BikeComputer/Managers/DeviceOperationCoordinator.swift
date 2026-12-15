@@ -169,6 +169,16 @@ final class DeviceOperationCoordinator {
         transferGeneration = generation
         persist()
     }
+    /// The authenticated device acknowledged idle. Keep the root lease
+    /// while replacing its transport, but never recover the retired token.
+    func retireAuthorization(_ value: Lease) throws {
+        guard owns(value), claims == [value.id], pendingApplies.isEmpty else {
+            throw Failure.staleOwner
+        }
+        tokenDigest = nil
+        transferGeneration = nil
+        persist()
+    }
     func adoptUnresolved(epoch: UInt64) throws -> Lease {
         guard lease == nil, let old = unresolved else { throw Failure.busy }
         let value = Lease(id: old.id, deviceID: old.deviceID, mode: old.mode, connectionEpoch: epoch)

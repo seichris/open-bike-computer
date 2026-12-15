@@ -11763,6 +11763,15 @@ extension NavigationProtocolTests {
 
     @MainActor
     static func testDiagnosticsHotspotRestart() async {
+        for cancellation in RestartCancellation.allCases {
+            await checkDiagnosticsRestart(cancellation)
+        }
+    }
+
+    private enum RestartCancellation: CaseIterable { case none, beforeStatus, afterStatus }
+
+    @MainActor
+    private static func checkDiagnosticsRestart(_ cancellation: RestartCancellation) async {
         let suite = "diagnostics-restart.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -11780,6 +11789,7 @@ extension NavigationProtocolTests {
                "the simulated board advertises diagnostics over CAP2")
         var generation = 0
         var controls: [String] = []
+        var retry: Task<DeviceTransferSession, Error>?
         ble.installNavigationWriteEndpoint(NavigationWriteEndpoint(
             maximumWriteLength: 256, canSend: { true }, write: { [weak ble] packet in
                 let command = String(decoding: packet, as: UTF8.self)
@@ -11793,9 +11803,19 @@ extension NavigationProtocolTests {
                     .replacingOccurrences(of: String(repeating: "d", count: 32), with: token)
                     .replacingOccurrences(of: #""transferGeneration":4"#, with: "\"transferGeneration\":\(generation)")
                 let status = idle ? #"{"configured":true,"enabled":false,"mode":""}"# : ready
+                let packet = Data((DeviceBLEProtocol.deviceTransferStatusPrefix + status).utf8)
+                let replacement = !idle && generation == 4
                 Task { @MainActor in
-                    _ = ble?.handleDeviceTransferStatusNotification(
-                        Data((DeviceBLEProtocol.deviceTransferStatusPrefix + status).utf8))
+                    if replacement && cancellation != .none {
+                        assert(coordinator.tokenDigest == nil && coordinator.transferGeneration == nil,
+                               "confirmed idle retires the previous authorization before re-entry")
+                        if cancellation == .afterStatus {
+                            _ = ble?.handleDeviceTransferStatusNotification(packet)
+                        }
+                        retry?.cancel()
+                        return
+                    }
+                    _ = ble?.handleDeviceTransferStatusNotification(packet)
                 }
             }))
         do {
@@ -11807,7 +11827,22 @@ extension NavigationProtocolTests {
                 assert(false, "a replacement BLE connection cannot exit the old session")
             } catch DeviceOperationCoordinator.Failure.staleOwner { }
             ble.recoveryEpoch -= 1
-            let next = try await manager.restartDiagnosticsHotspotForTesting(first, bleManager: ble)
+            let replacement = Task { @MainActor in
+                try await manager.restartDiagnosticsHotspotForTesting(first, bleManager: ble)
+            }
+            retry = replacement
+            defer { retry = nil }
+            if cancellation != .none {
+                do {
+                    _ = try await replacement.value
+                    assert(false, "cancelled session must not be admitted")
+                } catch is CancellationError { }
+                try await manager.exitDiagnostics(bleManager: ble)
+                assert(controls == ["enter", "exit", "enter", "exit"] && coordinator.isCleanupComplete,
+                       "cancel before or after replacement status exits the new hotspot")
+                return
+            }
+            let next = try await replacement.value
             assert(next.transferGeneration == 4 && next.sessionToken != first.sessionToken &&
                    coordinator.lease == lease && coordinator.transferGeneration == 4,
                    "a fresh authorized transport replaces only the session, preserving the operation")
@@ -11825,6 +11860,18 @@ extension NavigationProtocolTests {
 
     @MainActor
     static func testDeviceNetworkApplyGate() async {
+        let sink = LocationDiagnosticsProbe()
+        let lease = DeviceOperationCoordinator.Lease(id: UUID(), deviceID: "bike-a",
+                                                     mode: "diagnostics", connectionEpoch: 1)
+        var manager: DeviceTransferManager? = DeviceTransferManager()
+        manager?.diagnosticsRecorder = sink
+        weak var retired = manager
+        let late = manager!.makeLateApplyRecorder(lease: lease, attempt: 0, generation: 2,
+                                                  started: ProcessInfo.processInfo.systemUptime)
+        manager = nil
+        late(nil)
+        assert(retired == nil && sink.events == ["wifi_apply"],
+               "a late callback records its outcome after the manager is released")
         for first in [DeviceNetworkJoinPolicy.ApplyResolution.callback, .timeout, .associated, .refused] {
             let gate = DeviceNetworkApplyGate()
             let result = try? await gate.wait {

@@ -919,6 +919,9 @@ struct NavigationProtocolTests {
             return
         }
         if CommandLine.arguments.contains("--diagnostics-entry-only") {
+            testDeviceNetworkJoinTimeoutPolicy()
+            await testDeviceNetworkApplyGate()
+            await testDiagnosticsHotspotRestart()
             testDeviceTransferHandshakePolicy()
             await testDeviceDiagnosticsWaitsForDelayedReadiness()
             await testDeviceDiagnosticsFailsFastOnFirmwareRejection()

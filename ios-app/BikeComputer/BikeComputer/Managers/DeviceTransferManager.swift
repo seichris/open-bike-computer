@@ -2367,6 +2367,7 @@ final class DeviceTransferManager {
         guard bleManager.requestDeviceTransferMode(.diagnostics) else {
             throw RemoteDeviceDebugError.transferCommandNotSent
         }
+        remoteAcceptancePossible = true
         let next = try await waitForDiagnosticsSession(
             bleManager: bleManager, afterRevision: revision, afterErrorSequence: errorSequence
         )
@@ -2382,6 +2383,8 @@ final class DeviceTransferManager {
     ) async throws -> DeviceTransferSession {
         for attempt in 0..<DeviceDiagnosticsHotspotFallbackPolicy
             .maximumAttemptCount {
+            try Task.checkCancellation()
+            guard ownsConnection(bleManager) else { throw DeviceOperationCoordinator.Failure.staleOwner }
             let fallbackRevision = bleManager.deviceTransferStatusRevision
             let fallbackErrorSequence = bleManager.deviceTransferLastErrorSequence
             guard bleManager.requestDeviceTransferMode(
@@ -2390,6 +2393,7 @@ final class DeviceTransferManager {
             ) else {
                 throw RemoteDeviceDebugError.transferCommandNotSent
             }
+            remoteAcceptancePossible = true
             do {
                 return try await waitForDiagnosticsSession(
                     bleManager: bleManager,
@@ -2415,7 +2419,7 @@ final class DeviceTransferManager {
                 // the first bounded hotspot handshake expires, a compensating
                 // exit gives that worker a deterministic cleanup boundary and
                 // makes one fresh retry safe.
-                try? await stopDiagnostics(bleManager: bleManager)
+                try await stopDiagnostics(bleManager: bleManager)
             }
         }
         throw RemoteDeviceDebugError.missingDiagnosticsSession
@@ -2512,19 +2516,31 @@ final class DeviceTransferManager {
 #endif
 
     private func stopDiagnostics(bleManager: BLEManager) async throws {
-        guard ownsConnection(bleManager) else { throw DeviceOperationCoordinator.Failure.staleOwner }
+        guard let lease = operationLease, ownsConnection(bleManager),
+              lease.mode == DeviceTransferSession.Mode.diagnostics.rawValue,
+              bleManager.deviceTransferMode.isEmpty || bleManager.deviceTransferMode == lease.mode,
+              authorizationToken == nil || authorizationToken == bleManager.deviceTransferSessionToken,
+              authorizationGeneration == nil || authorizationGeneration == bleManager.deviceTransferGeneration else {
+            throw DeviceOperationCoordinator.Failure.staleOwner
+        }
         let initialRevision = bleManager.deviceTransferStatusRevision
         guard bleManager.requestDeviceTransferExit() else {
             throw RemoteDeviceDebugError.transferCommandNotSent
         }
         _ = await bleManager.waitForNavigationWritesToDrain(timeoutSeconds: 2)
         for attempt in 0..<DeviceTransferHandshakePolicy.remoteDebugExitAttemptCount {
-            if operationLease != nil && !ownsConnection(bleManager) {
+            if operationLease != lease || !ownsConnection(bleManager) {
                 throw DeviceOperationCoordinator.Failure.staleOwner
             }
             if bleManager.deviceTransferStatusRevision != initialRevision,
                bleManager.deviceTransferMode.isEmpty,
                bleManager.deviceTransferSessionToken?.isEmpty != false {
+                // A cancelled replacement entry needs the same compensating
+                // exit as first entry, even before its first status arrives.
+                try coordinator.retireAuthorization(lease)
+                authorizationToken = nil
+                authorizationGeneration = nil
+                remoteAcceptancePossible = false
                 return
             }
             if DeviceTransferHandshakePolicy.shouldRequestStatus(attempt: attempt) {
@@ -3021,6 +3037,23 @@ final class DeviceTransferManager {
 #endif
     }
 
+    // The per-download manager may be gone by the time iOS answers.
+    // Bind evidence to the original operation without retaining the manager.
+    func makeLateApplyRecorder(
+        lease: DeviceOperationCoordinator.Lease, attempt: Int, generation: UInt32, started: TimeInterval
+    ) -> @MainActor @Sendable (NSError?) -> Void {
+        { [weak recorder = diagnosticsRecorder] error in
+            var fields = DeviceNetworkJoinPolicy.lateCallbackFields(
+                error: error, elapsed: ProcessInfo.processInfo.systemUptime - started
+            )
+            fields["attempt"] = String(attempt + 1)
+            fields["generation"] = String(generation)
+            fields["operationId"] = lease.id.uuidString.lowercased()
+            fields["mode"] = lease.mode
+            recorder?.record(category: .transfer, event: "wifi_apply", fields: fields)
+        }
+    }
+
 #if os(iOS)
     private func apply(
         configuration: NEHotspotConfiguration,
@@ -3056,18 +3089,14 @@ final class DeviceTransferManager {
                 "generation": String(generation),
                 "kind": configuration.joinOnce ? "join_once" : "persistent",
             ])
-            NEHotspotConfigurationManager.shared.apply(configuration) { [weak self] error in
-                Task { @MainActor [weak self] in
+            let lateCallback = makeLateApplyRecorder(lease: lease, attempt: attempt,
+                                                     generation: generation, started: applyStarted)
+            NEHotspotConfigurationManager.shared.apply(configuration) { error in
+                Task { @MainActor in
                     coordinator.finishApply(applyID, for: lease)
-                    guard !gate.resolve(.callback, error: error as NSError?) else { return }
-                    var fields = DeviceNetworkJoinPolicy.lateCallbackFields(
-                        error: error as NSError?,
-                        elapsed: ProcessInfo.processInfo.systemUptime - applyStarted
-                    )
-                    fields["attempt"] = String(attempt + 1)
-                    fields["generation"] = String(generation)
-                    fields["operationId"] = lease.id.uuidString.lowercased()
-                    self?.record(mode: mode, event: "wifi_apply", fields: fields)
+                    if !gate.resolve(.callback, error: error as NSError?) {
+                        lateCallback(error as NSError?)
+                    }
                 }
             }
             deadline = Task { @MainActor in
