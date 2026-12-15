@@ -94,7 +94,12 @@ int main() {
     assert(!model.speedTenthsKmh.available && model.stale);
     assert(ride_telemetry_presenter::shouldShowStatus(model));
     assert(std::strcmp(ride_telemetry_presenter::statusLabel(model), "GPS unavailable") == 0);
+    staleGps.waitingForFix = true;
+    const auto waiting = ride_telemetry_presenter::makeViewModel({}, staleGps);
+    assertText(ride_telemetry_presenter::statusLabel(waiting), "Waiting for GPS");
     staleGps.gpsFresh = true;
+    assertText(ride_telemetry_presenter::statusLabel(
+        ride_telemetry_presenter::makeViewModel({}, staleGps)), "");
     staleGps.speedAvailable = false;
     assert(!ride_telemetry_presenter::makeViewModel({}, staleGps).speedTenthsKmh.available);
   }
@@ -873,6 +878,15 @@ int main() {
   assertText(formatted, "157");
   assertText(ride_telemetry_presenter::statusLabel(staleModel), "LINK LOST");
   assert(ride_telemetry_presenter::shouldShowStatus(staleModel));
+  auto connected = legacy;
+  connected.writerConnected = true;
+  const auto delayed = ride_telemetry_presenter::makeViewModel(
+      workout_telemetry::makeSnapshot(wrapReducer.state(), 4999U), connected);
+  assertText(ride_telemetry_presenter::statusLabel(delayed), "DATA STALE");
+  assert(delayed.stale && !delayed.speedTenthsKmh.available);
+  const auto timely = ride_telemetry_presenter::makeViewModel(
+      workout_telemetry::makeSnapshot(wrapReducer.state(), 4998U), connected);
+  assertText(ride_telemetry_presenter::statusLabel(timely), "");
 
   uint8_t endedCore[sizeof(core)];
   std::memcpy(endedCore, core, sizeof(core));
