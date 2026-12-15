@@ -42,6 +42,7 @@ final class WatchConnectivityCoordinator: NSObject {
         ((WatchDirectRideReconciliationRequestV1) -> Void)?
     var onBackgroundContentStateChanged: (() -> Void)?
 
+    private var selectionReceipts = WatchSelectionReceiptPublisherV1()
     private let session: WCSession?
     private let routeLibrary: WatchRouteLibrary
     private let controllerCredentialStore: WatchControllerCredentialStore
@@ -134,6 +135,7 @@ final class WatchConnectivityCoordinator: NSObject {
                 flushPendingDirectRideReleases(using: session)
                 flushPendingTransportDiagnostics(using: session)
                 publishDeviceMetadata(using: session)
+                publishSelectionReceiptIfNeeded()
                 cyclingSensorPublisher.flush()
             }
             return
@@ -148,6 +150,7 @@ final class WatchConnectivityCoordinator: NSObject {
         guard let session,
               session.activationState == .activated else { return }
         publishDeviceMetadata(using: session)
+        publishSelectionReceiptIfNeeded()
         cyclingSensorPublisher.flush()
     }
 
@@ -250,22 +253,18 @@ final class WatchConnectivityCoordinator: NSObject {
 
     private func receivePhoneContext(_ context: [String: Any]) {
         onApplicationContext?(context)
-        // Reply with persisted state even if the incoming selection was stale.
-        publishSelectionReceiptIfNeeded()
+        publishSelectionReceiptIfNeeded(received: context)
     }
 
-    private func publishSelectionReceiptIfNeeded() {
+    private func publishSelectionReceiptIfNeeded(received: [String: Any]? = nil) {
         guard let session, session.activationState == .activated,
               let selection = acceptedBikeComputer?() else { return }
-        var context = session.applicationContext
-        let key = WatchSelectedBikeComputerV1.receiptContextKey
-        if let data = context[key] as? Data,
-           (try? WatchSelectedBikeComputerV1.decode(data)) == selection {
-            return
-        }
-        guard let data = try? selection.encoded() else { return }
-        context[key] = data
-        try? session.updateApplicationContext(context)
+        try? selectionReceipts.publish(
+            selection: selection,
+            received: received ?? session.receivedApplicationContext,
+            outgoing: session.applicationContext,
+            update: session.updateApplicationContext
+        )
     }
 
     fileprivate func reachabilityDidChange() {

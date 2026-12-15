@@ -1944,6 +1944,35 @@ enum RideSharedTests {
         )
         let phone = try WatchSelectedBikeComputerV1(revision: 11, deviceID: deviceID)
         let watchClear = try WatchSelectedBikeComputerV1(revision: 23, deviceID: nil)
+        var publisher = WatchSelectionReceiptPublisherV1()
+        let receiptKey = WatchSelectedBikeComputerV1.receiptContextKey
+        let selectionKey = WatchSelectedBikeComputerV1.applicationContextKey
+        var outgoing: [String: Any] = [receiptKey: try watchClear.encoded(), "other": 7]
+        let stale = [selectionKey: try phone.encoded()]
+        var sends = 0
+        func sendReceipt(_ context: [String: Any]) throws {
+            try publisher.publish(selection: watchClear, received: context, outgoing: outgoing) {
+                outgoing = $0
+                sends += 1
+            }
+        }
+        expectThrows(WatchControllerContractError.invalidEnvelope, "failed receipt remains retryable") {
+            try publisher.publish(selection: watchClear, received: stale, outgoing: outgoing) { _ in
+                throw WatchControllerContractError.invalidEnvelope
+            }
+        }
+        try sendReceipt(stale)
+        try sendReceipt(stale)
+        expect(sends == 1 && outgoing["other"] as? Int == 7 &&
+               outgoing["watchSelectionReplayV1"] is String,
+               "already published receipt replays once for a restored phone and preserves other fields")
+        try sendReceipt([selectionKey: try WatchSelectedBikeComputerV1(
+            revision: 23, deviceID: deviceID).encoded()])
+        expect(sends == 2, "equal revision conflict gets its own reply")
+        try sendReceipt([selectionKey: try watchClear.encoded()])
+        expect(sends == 2, "matching selection stops replay")
+        try sendReceipt(stale)
+        expect(sends == 3, "another rollback after convergence can recover")
         let repaired = try WatchSelectedBikeComputerV1.phoneSelection(
             deviceID: deviceID, current: phone, watchReceipt: watchClear.encoded())
         expect(repaired.revision == 24 && repaired.selects(credential),

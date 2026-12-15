@@ -874,6 +874,51 @@ struct WatchSelectedBikeComputerV1: Codable, Equatable, Sendable {
     }
 }
 
+/// A cached outgoing WCSession context is not proof a restored phone still
+/// has it. Send a distinct update once per disagreement, even when the Watch
+/// kept its selection. Repeated stale contexts from older phones must settle.
+struct WatchSelectionReceiptPublisherV1 {
+    private enum Mismatch: Equatable {
+        case invalid
+        case staleOrConflicting(WatchSelectedBikeComputerV1)
+    }
+
+    private var lastMismatch: Mismatch?
+
+    mutating func publish(
+        selection: WatchSelectedBikeComputerV1,
+        received: [String: Any],
+        outgoing: [String: Any],
+        update: ([String: Any]) throws -> Void
+    ) throws {
+        typealias Selection = WatchSelectedBikeComputerV1
+        let mismatch: Mismatch?
+        if let value = received[Selection.applicationContextKey] {
+            if let data = value as? Data, let incoming = try? Selection.decode(data) {
+                mismatch = incoming == selection ? nil : .staleOrConflicting(incoming)
+            } else {
+                mismatch = .invalid
+            }
+        } else {
+            mismatch = nil
+        }
+        let existing = (outgoing[Selection.receiptContextKey] as? Data)
+            .flatMap { try? Selection.decode($0) }
+        let needsReplay = mismatch != nil && mismatch != lastMismatch
+        if existing != selection || needsReplay {
+            var context = outgoing
+            context[Selection.receiptContextKey] = try selection.encoded()
+            if needsReplay {
+                // A repeated payload can be coalesced by WatchConnectivity.
+                context["watchSelectionReplayV1"] = UUID().uuidString
+            }
+            try update(context)
+        }
+        // Only suppress duplicates after WCSession accepts the update.
+        lastMismatch = mismatch
+    }
+}
+
 struct WatchControllerAvailabilityV1: Equatable, Sendable {
     var isSupported = false
     var isActivated = false

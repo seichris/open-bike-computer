@@ -510,7 +510,11 @@ The Watch echoes its retained selection, including an explicit clear, in
 `watchAcceptedBikeComputerV1` in its application context. The phone uses this
 only to advance its revision if behind or in conflict at the same revision.
 It republishes its own selection above both counters. A matching receipt or
-older duplicate is stable. This repairs divergent counters after restoration
+older duplicate is stable. A distinct mismatch gets one fresh Watch reply
+even if the previous outgoing context already contained the receipt. A
+`watchSelectionReplayV1` nonce distinguishes this delivery. Repeated stale
+contexts from an old phone do not trigger a reply loop. A first explicit
+clear retires a legacy single-credential session. This repairs divergent counters after restoration
 without accepting stale phone messages, importing Watch choices or changing
 credentials. Older peers can omit or ignore the receipt.
 

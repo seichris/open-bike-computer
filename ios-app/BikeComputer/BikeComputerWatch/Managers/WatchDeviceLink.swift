@@ -75,6 +75,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
     )
 
     private var demand = WatchRideDemandStateV1()
+    private var selectionFailedClosed = false
     private(set) var selectedBikeComputerEnvelope:
         WatchSelectedBikeComputerV1?
     private var credentials: [WatchControllerCredentialV1] = []
@@ -275,22 +276,30 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                     )
                     return
                 }
-                return
+                if !selectionFailedClosed { return }
             }
         }
 
-        let previousDeviceID = selectedBikeComputerEnvelope?.deviceID
+        // A first explicit clear must retire a legacy single-credential
+        // connection. A valid correction can also restore the same device
+        // after failClosedSelection tore down the transport.
+        let previous = selectedBikeComputerEnvelope
+        let recovering = selectionFailedClosed
+        selectionFailedClosed = false
+        if recovering { lastError = nil }
         selectedBikeComputerEnvelope = incoming
         defaults.set(data, forKey: selectedBikeComputerKey)
-        guard previousDeviceID != incoming.deviceID else { return }
+        if let previous, previous.deviceID == incoming.deviceID, !recovering { return }
         defer { completeDeferredRestorationIfNeeded() }
 
         releasePhonePreparationIfNeeded()
-        if previousDeviceID != nil { discardUndeliverableReleases() }
+        if previous?.deviceID != nil || incoming.deviceID == nil {
+            discardUndeliverableReleases()
+        }
         phoneNavigationHandback = nil
 
         let canRetainReadySession = transportStateMachine.isReady &&
-            credential?.deviceID == incoming.deviceID
+            incoming.deviceID != nil && credential?.deviceID == incoming.deviceID
         if !canRetainReadySession {
             reconnectTask?.cancel()
             reconnectTask = nil
@@ -792,6 +801,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
     private func eligibleCredentials(
         from allCredentials: [WatchControllerCredentialV1]
     ) -> [WatchControllerCredentialV1] {
+        guard !selectionFailedClosed else { return [] }
         guard let selectedBikeComputerEnvelope else {
             // Backward compatibility while an older paired iPhone has not yet
             // published the versioned selected-device field. A single
@@ -1045,6 +1055,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
     }
 
     private func failClosedSelection(_ message: String) {
+        selectionFailedClosed = true
         lastError = message
         reconnectTask?.cancel()
         reconnectTask = nil
