@@ -919,6 +919,9 @@ struct NavigationProtocolTests {
             return
         }
         if CommandLine.arguments.contains("--diagnostics-entry-only") {
+            testDeviceNetworkJoinTimeoutPolicy()
+            await testDeviceNetworkApplyGate()
+            await testDiagnosticsHotspotRestart()
             testDeviceTransferHandshakePolicy()
             await testDeviceDiagnosticsWaitsForDelayedReadiness()
             await testDeviceDiagnosticsFailsFastOnFirmwareRejection()
@@ -1164,6 +1167,10 @@ struct NavigationProtocolTests {
         await testFirmwareTransferSurfacesFreshRejectionAndExits()
         await testFirmwareTransferCancellationExits()
         await testFirmwareMaintenancePreparationFlow()
+        // Keep suspending Wi-Fi tests after the synchronous RunLoop-based
+        // relay checks, which require the process's initial main thread.
+        await testDeviceNetworkApplyGate()
+        await testDiagnosticsHotspotRestart()
         await testDeviceDiagnosticsTransferPolicy()
         await testDeviceDiagnosticsInterruptedChunk()
         await testDeviceDiagnosticsWaitsForDelayedReadiness()
