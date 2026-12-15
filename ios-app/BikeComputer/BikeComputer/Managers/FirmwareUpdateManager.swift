@@ -1147,8 +1147,10 @@ final class FirmwareUpdateManager: ObservableObject {
                     status: self.statusMessage,
                     stage: .rebooting
                 )
-                try await self.waitForPostRebootVerification(bleManager: bleManager,
-                                                             manifest: manifest)
+                try await self.waitForPostRebootVerification(
+                    bleManager: bleManager, manifest: manifest,
+                    deviceID: transferDeviceID, transferEpoch: transferEpoch
+                )
                 self.reconcileStorageMigrationStatus(bleManager: bleManager)
                 self.setStatus(
                     self.storageMigrationNotice == nil
@@ -1488,18 +1490,24 @@ final class FirmwareUpdateManager: ObservableObject {
         }
     }
 
-    private func waitForPostRebootVerification(bleManager: BLEManager,
-                                               manifest: FirmwareReleaseManifest) async throws {
-        var sawDeviceUnavailable = !bleManager.isNavigationReady
+    private func waitForPostRebootVerification(
+        bleManager: BLEManager, manifest: FirmwareReleaseManifest,
+        deviceID: String, transferEpoch: UInt64
+    ) async throws {
+        // The board may have already rebooted while finalize() was in flight.
+        var probe = FirmwareReconnectProbe(deviceID: deviceID, originalEpoch: transferEpoch)
         for attempt in 0..<90 {
             if bleManager.isNavigationReady {
-                bleManager.requestDeviceTransferStatus()
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                if sawDeviceUnavailable && isDeviceRunning(manifest, bleManager: bleManager) {
+                guard bleManager.connectedDeviceID == deviceID else {
+                    throw FirmwareUpdateError.postRebootVerificationFailed
+                }
+                probe.request(on: bleManager, maintenance: false)
+                try await Task.sleep(nanoseconds: 500_000_000)
+                if probe.hasFreshStatus(on: bleManager),
+                   isDeviceRunning(manifest, bleManager: bleManager) {
                     return
                 }
             } else {
-                sawDeviceUnavailable = true
                 if attempt % 4 == 0 {
                     bleManager.reconnectToLastDevice()
                 }

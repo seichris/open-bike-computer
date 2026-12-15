@@ -1136,6 +1136,40 @@ enum DeviceTransferFreshFailurePolicy {
     }
 }
 
+/// A reboot can finish between two polls. Request a fresh status on the
+/// replacement link, never comparing revision numbers across connections.
+@MainActor
+struct FirmwareReconnectProbe {
+    let deviceID: String
+    let originalEpoch: UInt64
+    private var baseline: (epoch: UInt64, revision: UInt64)?
+
+    init(deviceID: String, originalEpoch: UInt64) {
+        self.deviceID = deviceID
+        self.originalEpoch = originalEpoch
+    }
+
+    mutating func request(on ble: BLEManager, maintenance: Bool) {
+        let epoch = ble.transferConnectionEpoch
+        guard epoch != originalEpoch, ble.isNavigationReady,
+              ble.connectedDeviceID == deviceID else { return }
+        let revision = ble.deviceTransferStatusRevision
+        if ble.requestDeviceTransferStatus(forMaintenanceReconnect: maintenance),
+           baseline?.epoch != epoch {
+            // A reply delayed past one polling interval still belongs to
+            // the first accepted request on this connection.
+            baseline = (epoch, revision)
+        }
+    }
+
+    func hasFreshStatus(on ble: BLEManager) -> Bool {
+        guard let baseline else { return false }
+        return ble.isNavigationReady && ble.connectedDeviceID == deviceID &&
+            ble.transferConnectionEpoch == baseline.epoch &&
+            ble.deviceTransferStatusRevision != baseline.revision
+    }
+}
+
 @MainActor
 final class DeviceTransferManager {
     weak var diagnosticsRecorder: (any RideDiagnosticsEventSink)?
@@ -1980,14 +2014,15 @@ final class DeviceTransferManager {
     ) async throws -> DeviceTransferSession {
         record(mode: .firmware, event: "transfer_requested")
         status(String(localized: "requesting firmware transfer mode"))
-        guard bleManager.isNavigationReady else {
+        guard bleManager.isNavigationReady, let expectedDeviceID = bleManager.connectedDeviceID else {
             throw FirmwareUpdateError.deviceNotReady
         }
         let initialDeviceTransferStatusRevision =
             bleManager.deviceTransferStatusRevision
         let initialDeviceTransferErrorSequence =
             bleManager.deviceTransferLastErrorSequence
-        let expectedDeviceID = bleManager.connectedDeviceID
+        let entryEpoch = bleManager.transferConnectionEpoch
+        var probe = FirmwareReconnectProbe(deviceID: expectedDeviceID, originalEpoch: entryEpoch)
         let expectedMaintenanceCorrelation: UInt32? = bleManager.firmwareMaintenanceActive
             ? bleManager.firmwareMaintenanceCorrelation : nil
         var enterWasQueued = false
@@ -1999,7 +2034,6 @@ final class DeviceTransferManager {
             enterWasQueued = true
             remoteAcceptancePossible = true
 
-            var sawDisconnect = false
             for attempt in 0..<DeviceTransferHandshakePolicy.firmwareAttemptCount {
                 guard let lease = operationLease, coordinator.owns(lease),
                       bleManager.connectedDeviceID == nil || bleManager.connectedDeviceID == expectedDeviceID else {
@@ -2009,7 +2043,6 @@ final class DeviceTransferManager {
                     guard expectedMaintenanceCorrelation != nil else {
                         throw DeviceOperationCoordinator.Failure.staleOwner
                     }
-                    sawDisconnect = true
                     if attempt % 8 == 0 { bleManager.reconnectToLastDevice() }
                     try await Task.sleep(nanoseconds: DeviceTransferHandshakePolicy.firmwareRetryIntervalNanoseconds)
                     continue
@@ -2017,27 +2050,29 @@ final class DeviceTransferManager {
                 guard bleManager.connectedDeviceID == expectedDeviceID else {
                     throw DeviceOperationCoordinator.Failure.staleOwner
                 }
-                if lease.connectionEpoch != bleManager.transferConnectionEpoch {
-                    guard sawDisconnect, let expectedMaintenanceCorrelation else {
+                let epoch = bleManager.transferConnectionEpoch
+                if lease.connectionEpoch != epoch {
+                    guard let expectedMaintenanceCorrelation, expectedMaintenanceCorrelation != 0 else {
                         throw DeviceOperationCoordinator.Failure.staleOwner
                     }
-                    // A new authenticated BLE connection must independently
-                    // confirm the exact maintenance boot before reusing ownership.
-                    let revision = bleManager.deviceTransferStatusRevision
-                    _ = bleManager.requestDeviceTransferStatus(forMaintenanceReconnect: true)
+                    probe.request(on: bleManager, maintenance: true)
                     try await Task.sleep(nanoseconds: DeviceTransferHandshakePolicy.firmwareRetryIntervalNanoseconds)
-                    guard bleManager.isNavigationReady,
-                          bleManager.connectedDeviceID == expectedDeviceID,
-                          bleManager.deviceTransferStatusRevision != revision,
+                    guard probe.hasFreshStatus(on: bleManager),
                           bleManager.firmwareMaintenanceActive,
                           bleManager.firmwareMaintenanceCorrelation == expectedMaintenanceCorrelation else {
                         continue
                     }
-                    operationLease = try coordinator.rebindAfterMaintenance(lease, epoch: bleManager.transferConnectionEpoch)
+                    operationLease = try coordinator.rebindAfterMaintenance(lease, epoch: epoch)
                 }
-                let hasFreshDeviceStatus =
-                    bleManager.deviceTransferStatusRevision !=
-                    initialDeviceTransferStatusRevision
+                if epoch != entryEpoch {
+                    guard bleManager.firmwareMaintenanceActive,
+                          bleManager.firmwareMaintenanceCorrelation == expectedMaintenanceCorrelation else {
+                        throw FirmwareUpdateError.maintenanceReconnectFailed
+                    }
+                }
+                let hasFreshDeviceStatus = epoch == entryEpoch
+                    ? bleManager.deviceTransferStatusRevision != initialDeviceTransferStatusRevision
+                    : probe.hasFreshStatus(on: bleManager)
                 if hasFreshDeviceStatus,
                    let session = try secureSession(
                     mode: .firmware,
@@ -2061,7 +2096,7 @@ final class DeviceTransferManager {
 
                 if hasFreshDeviceStatus,
                    let failure = DeviceTransferFreshFailurePolicy.failure(
-                    after: initialDeviceTransferErrorSequence,
+                    after: epoch == entryEpoch ? initialDeviceTransferErrorSequence : nil,
                     currentSequence:
                         bleManager.deviceTransferLastErrorSequence,
                     code: bleManager.deviceTransferLastErrorCode,
@@ -2073,22 +2108,10 @@ final class DeviceTransferManager {
                     )
                 }
 
-                if !bleManager.isNavigationReady {
-                    sawDisconnect = true
-                    if attempt % 8 == 0 {
-                        bleManager.reconnectToLastDevice()
-                    }
-                } else if expectedDeviceID == nil ||
-                            bleManager.connectedDeviceID == expectedDeviceID {
-                    if sawDisconnect {
-                        _ = bleManager.requestDeviceTransferStatus(
-                            forMaintenanceReconnect: true
-                        )
-                    } else if DeviceTransferHandshakePolicy.shouldRequestStatus(
-                        attempt: attempt
-                    ) {
-                        _ = bleManager.requestDeviceTransferStatus()
-                    }
+                if epoch != entryEpoch {
+                    probe.request(on: bleManager, maintenance: true)
+                } else if DeviceTransferHandshakePolicy.shouldRequestStatus(attempt: attempt) {
+                    _ = bleManager.requestDeviceTransferStatus()
                 }
                 try await Task.sleep(
                     nanoseconds:
@@ -2253,9 +2276,7 @@ final class DeviceTransferManager {
 
         progress(.rebootPending(expectedCorrelation))
         status(String(localized: "waiting for firmware maintenance"))
-        // A complete disconnect and reconnect can occur between polls. The
-        // connection epoch survives the gap, unlike a sample of readiness.
-        var probe: (epoch: UInt64, revision: UInt64)?
+        var probe = FirmwareReconnectProbe(deviceID: expectedDeviceID, originalEpoch: epoch)
         for attempt in 0..<120 {
             let currentEpoch = bleManager.transferConnectionEpoch
             if !bleManager.isNavigationReady {
@@ -2264,19 +2285,9 @@ final class DeviceTransferManager {
                 }
             } else if currentEpoch != epoch,
                       bleManager.connectedDeviceID == expectedDeviceID {
-                let revision = bleManager.deviceTransferStatusRevision
-                if bleManager.requestDeviceTransferStatus(forMaintenanceReconnect: true),
-                   probe?.epoch != currentEpoch {
-                    // Keep the first request's baseline so a slow reply can
-                    // still satisfy a later poll on the same connection.
-                    probe = (currentEpoch, revision)
-                }
+                probe.request(on: bleManager, maintenance: true)
                 try await Task.sleep(nanoseconds: 250_000_000)
-                if let probe, probe.epoch == currentEpoch,
-                   bleManager.isNavigationReady,
-                   bleManager.transferConnectionEpoch == currentEpoch,
-                   bleManager.connectedDeviceID == expectedDeviceID,
-                   bleManager.deviceTransferStatusRevision != probe.revision,
+                if probe.hasFreshStatus(on: bleManager),
                    bleManager.firmwareMaintenanceActive,
                    bleManager.firmwareMaintenanceCorrelation == expectedCorrelation {
                     status(String(localized: "firmware maintenance ready"))

@@ -7843,7 +7843,7 @@ extension NavigationProtocolTests {
         )
 
         var sentPackets: [Data] = []
-        bleManager.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+        let endpoint = NavigationWriteEndpoint(
             maximumWriteLength: 96,
             canSend: { true },
             write: { packet in
@@ -7857,7 +7857,8 @@ extension NavigationProtocolTests {
                     }
                 }
             }
-        ))
+        )
+        bleManager.installNavigationWriteEndpoint(endpoint)
 
         let task = Task {
             try await manager.enterFirmwareTransfer(
@@ -7874,12 +7875,17 @@ extension NavigationProtocolTests {
             "maintenance firmware entry uses the authenticated fallback"
         )
 
-        bleManager.isConnected = false
-        bleManager.isNavigationReady = false
-        try? await Task.sleep(nanoseconds: 600_000_000)
+        // Drop and restore BLE without yielding during Wi-Fi startup. The
+        // first status on each connection deliberately has the same revision.
+        let entryEpoch = bleManager.transferConnectionEpoch
+        let entryRevision = bleManager.deviceTransferStatusRevision
+        bleManager.clearConnectionStateForTesting()
+        bleManager.setConnectedDeviceIDForTesting("device-a")
         bleManager.isConnected = true
         bleManager.isNavigationReady = true
-        for _ in 0..<100 where
+        bleManager.installNavigationWriteEndpoint(endpoint)
+        assert(bleManager.transferConnectionEpoch != entryEpoch, "network startup changed BLE epoch")
+        for _ in 0..<500 where
             !sentPackets.dropFirst().contains(Data("DSTS".utf8)) {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
@@ -7897,6 +7903,8 @@ extension NavigationProtocolTests {
                 Data(readyStatus.utf8)
         )
 
+        assertEqual(bleManager.deviceTransferStatusRevision, entryRevision,
+                    "status revision repeats across independent connections")
         do {
             let session = try await task.value
             assertEqual(session.mode, .firmware,
@@ -8038,7 +8046,50 @@ extension NavigationProtocolTests {
     }
 
     @MainActor
+    static func testFirmwareReconnectProbe() {
+        let ble = BLEManager()
+        var requests = 0
+        let endpoint = NavigationWriteEndpoint(
+            maximumWriteLength: 96, canSend: { true },
+            write: { if $0 == Data("DSTS".utf8) { requests += 1 } }
+        )
+        func connect(_ id: String) {
+            ble.setConnectedDeviceIDForTesting(id)
+            ble.isConnected = true
+            ble.isNavigationReady = true
+            ble.installNavigationWriteEndpoint(endpoint)
+        }
+        func report() {
+            _ = ble.handleDeviceTransferStatusNotification(Data(#"DSTS{"enabled":false,"mode":""}"#.utf8))
+        }
+        connect("device-a")
+        var probe = FirmwareReconnectProbe(deviceID: "device-a", originalEpoch: ble.transferConnectionEpoch)
+        probe.request(on: ble, maintenance: false)
+        report()
+        assert(!probe.hasFreshStatus(on: ble), "original connection cannot confirm a reboot")
+        ble.clearConnectionStateForTesting()
+        connect("device-b")
+        probe.request(on: ble, maintenance: false)
+        report()
+        assertEqual(requests, 0, "no verification request to the original link or another bike")
+        assert(!probe.hasFreshStatus(on: ble), "a different bike cannot confirm the reboot")
+        ble.clearConnectionStateForTesting()
+        connect("device-a")
+        report()
+        probe.request(on: ble, maintenance: false)
+        assert(!probe.hasFreshStatus(on: ble), "a pre-request status is insufficient")
+        report()
+        probe.request(on: ble, maintenance: false)
+        assert(probe.hasFreshStatus(on: ble), "a delayed reply survives a retry on the same link")
+        ble.clearConnectionStateForTesting()
+        connect("device-a")
+        report()
+        assert(!probe.hasFreshStatus(on: ble), "a second reconnect invalidates the first probe")
+    }
+
+    @MainActor
     static func testFirmwareMaintenancePreparationFlow() async {
+        testFirmwareReconnectProbe()
         let suiteName = "transfer-fixture.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
