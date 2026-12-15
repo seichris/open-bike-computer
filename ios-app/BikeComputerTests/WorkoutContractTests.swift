@@ -6025,7 +6025,11 @@ private struct WorkoutContractTestSuite {
             reducer.presentation.connectionState == .launchingWatch,
             "a late callback from an old launch must not fail the retry"
         )
+        expect(reducer.presentation.waitingForWatchStart && !reducer.presentation.canStartNewWorkout,
+               "a launch reservation blocks duplicate starts without presenting live metrics")
         reducer.attachMirroredSession(at: now.addingTimeInterval(7))
+        expect(reducer.presentation.waitingForWatchStart,
+               "attaching the mirror alone does not confirm a Watch workout")
         expect(
             !reducer.timeOutWatchLaunch(id: secondID, at: now.addingTimeInterval(20)),
             "a delivered mirrored session must cancel its launch timeout"
@@ -8973,7 +8977,16 @@ private struct WorkoutContractTestSuite {
                     ".interactiveDismissDisabled()"
                 )
                 && compactNavigation.contains(
-                    "compactSheetMetricContent:someView{ifworkoutStore.presentation.isWorkoutActive{workoutStatusBannerworkoutMetrics}ifisNavigating{navigationMetrics}}"
+                    "compactSheetMetricContent:someView{ifworkoutStore.presentation.isWorkoutActive{workoutStatusBannerif!waitingForWatchStart{workoutMetrics}}ifisNavigating{navigationMetrics}}"
+                )
+                && compactNavigation.contains(
+                    "workoutStatusBannerif!waitingForWatchStart{expandedWorkoutMetrics}"
+                )
+                && compactNavigation.contains(
+                    "elseifwaitingForWatchStart{ProgressView().accessibilityLabel("
+                )
+                && compactNavigation.contains(
+                    "waitingForWatchStart:Bool{workoutStore.recordingOwner==.watch&&workoutStore.presentation.waitingForWatchStart}"
                 )
                 && !compactNavigation.contains("Text(\"RideStats\")")
                 && !compactNavigation.contains("chevron.up")
