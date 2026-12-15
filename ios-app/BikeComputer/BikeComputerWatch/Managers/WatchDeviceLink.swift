@@ -75,7 +75,8 @@ final class WatchDeviceLink: NSObject, ObservableObject {
     )
 
     private var demand = WatchRideDemandStateV1()
-    private var selectedBikeComputerEnvelope:
+    private var selectionFailedClosed = false
+    private(set) var selectedBikeComputerEnvelope:
         WatchSelectedBikeComputerV1?
     private var credentials: [WatchControllerCredentialV1] = []
     private var credential: WatchControllerCredentialV1?
@@ -161,6 +162,8 @@ final class WatchDeviceLink: NSObject, ObservableObject {
     private var phonePreparationReleasePending = false
     private var phonePreparationAttempt = 0
     private var phonePreparationRetryTask: Task<Void, Never>?
+    private static let preparationSilenceLimit = 2
+    private var unansweredPreparations = 0
     private var phonePreparationResponseTimeoutTask: Task<Void, Never>?
     private var phonePreparationRestorationGate =
         WatchDirectRidePreparationRestorationGateV1(
@@ -275,23 +278,32 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                     )
                     return
                 }
-                return
+                if !selectionFailedClosed { return }
             }
         }
 
-        let previousDeviceID = selectedBikeComputerEnvelope?.deviceID
+        // A first explicit clear must retire a legacy single-credential
+        // connection. A valid correction can also restore the same device
+        // after failClosedSelection tore down the transport.
+        let previous = selectedBikeComputerEnvelope
+        let recovering = selectionFailedClosed
+        selectionFailedClosed = false
+        if recovering { lastError = nil }
         selectedBikeComputerEnvelope = incoming
         defaults.set(data, forKey: selectedBikeComputerKey)
-        guard previousDeviceID != incoming.deviceID else { return }
+        if let previous, previous.deviceID == incoming.deviceID, !recovering { return }
         defer { completeDeferredRestorationIfNeeded() }
 
         releasePhonePreparationIfNeeded()
-        if previousDeviceID != nil { discardUndeliverableReleases() }
+        if previous?.deviceID != nil || incoming.deviceID == nil {
+            discardUndeliverableReleases()
+        }
         phoneNavigationHandback = nil
 
         let canRetainReadySession = transportStateMachine.isReady &&
-            credential?.deviceID == incoming.deviceID
+            incoming.deviceID != nil && credential?.deviceID == incoming.deviceID
         if !canRetainReadySession {
+            if state == .scanning { central.stopScan() }
             reconnectTask?.cancel()
             reconnectTask = nil
             operationTimeoutTask?.cancel()
@@ -445,6 +457,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         phonePreparationResponseTimeoutTask?.cancel()
         phonePreparationResponseTimeoutTask = nil
         pendingPreparationRequestID = nil
+        unansweredPreparations = 0
         if response.accepted {
             phonePreparationAccepted = true
             phonePreparationAttempt = 0
@@ -792,6 +805,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
     private func eligibleCredentials(
         from allCredentials: [WatchControllerCredentialV1]
     ) -> [WatchControllerCredentialV1] {
+        guard !selectionFailedClosed else { return [] }
         guard let selectedBikeComputerEnvelope else {
             // Backward compatibility while an older paired iPhone has not yet
             // published the versioned selected-device field. A single
@@ -833,6 +847,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         if preparedPhoneDeviceID != deviceID {
             guard releasePhonePreparationIfNeeded() else { return }
             preparedPhoneDeviceID = deviceID
+            unansweredPreparations = 0
             preparedPhonePreparationID = UUID()
             phonePreparationAccepted = false
             pendingPreparationRequestID = nil
@@ -890,6 +905,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         phonePreparationResponseTimeoutTask = nil
         pendingPreparationRequestID = nil
         phonePreparationAccepted = false
+        unansweredPreparations = 0
         phonePreparationReleasePending = true
         persistPhonePreparationIntent(operation: .release)
         let disposition = onDirectRidePreparationChange?(
@@ -1013,6 +1029,15 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                   self.pendingPreparationRequestID == requestID else { return }
             self.phonePreparationResponseTimeoutTask = nil
             self.pendingPreparationRequestID = nil
+            // Ignore a single delayed reply. Repeated silence allows a BLE
+            // attempt, still gated by authentication and the writer lease.
+            self.unansweredPreparations = min(Self.preparationSilenceLimit,
+                                               self.unansweredPreparations + 1)
+            if self.unansweredPreparations == Self.preparationSilenceLimit,
+               self.phoneNavigationHandback == .deferring {
+                self.recordTransportDiagnostic(kind: .recovery, reason: "phonePreparationTimeout")
+                self.suspendPhoneNavigationDeferral()
+            }
             self.schedulePhonePreparationRetry()
         }
     }
@@ -1045,6 +1070,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
     }
 
     private func failClosedSelection(_ message: String) {
+        selectionFailedClosed = true
         lastError = message
         reconnectTask?.cancel()
         reconnectTask = nil
@@ -2268,6 +2294,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
 
     private func recordTransportDiagnostic(
         kind: WatchBLETransportDiagnosticKindV1,
+        reason: String? = nil,
         latencyMs: Int? = nil
     ) {
         guard connectionGeneration != 0 else { return }
@@ -2293,7 +2320,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             sequence: transportDiagnosticSequence,
             kind: kind,
             phase: transportStateMachine.phase.rawValue,
-            reason: transportStateMachine.lastFailure?.rawValue,
+            reason: reason ?? transportStateMachine.lastFailure?.rawValue,
             connectionGeneration: connectionGeneration,
             queueDepth: queued,
             queueHighWater: min(metrics.highWaterFrames, 64),

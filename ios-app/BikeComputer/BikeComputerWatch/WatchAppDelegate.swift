@@ -92,6 +92,9 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate {
             }
         )
         super.init()
+        connectivityCoordinator.acceptedBikeComputer = { [weak deviceLink] in
+            deviceLink?.selectedBikeComputerEnvelope
+        }
         connectivityCoordinator.onApplicationContext = {
             [weak heartRateZoneSettingsReceiver, weak favoriteStore,
              weak routeLibrary, weak deviceLink] context in

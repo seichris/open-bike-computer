@@ -24,12 +24,16 @@ struct LegacyRideTelemetry {
   // Watch and have their own freshness (phone_ride_totals.hpp): position
   // freshness may come from the board's receiver instead.
   bool totalsFresh = true;
+  bool writerConnected = false;
+  bool waitingForFix = false;
 };
 
 struct ViewModel {
   bool usesWorkout = false;
   bool hasActiveNavigation = false;
   bool stale = false;
+  bool writerConnected = false;
+  bool waitingForFix = false;
   bool sensorsStale = false;
   workout_zones::State zones{};
   SessionState sessionState = SessionState::Idle;
@@ -101,6 +105,8 @@ inline ViewModel makeViewModel(
     const workout_telemetry::Snapshot &workout,
     const LegacyRideTelemetry &legacy) {
   ViewModel model{};
+  model.writerConnected = legacy.writerConnected;
+  model.waitingForFix = !legacy.gpsFresh && legacy.waitingForFix;
   // Stale phone totals never show Route Left: the route may have ended, or
   // the rider moved on, while the phone could not say so.
   const bool routeRemainingLive =
@@ -407,8 +413,14 @@ inline bool shouldShowStatus(const ViewModel &model) {
 inline const char *statusLabel(const ViewModel &model) {
   using i18n::Text;
   if (!shouldShowStatus(model)) return "";
-  if (!model.usesWorkout) return i18n::tr(Text::RideStatusGpsStale);
-  if (model.stale) return i18n::tr(Text::RideStatusLinkLost);
+  if (!model.usesWorkout) {
+    return i18n::tr(model.waitingForFix ? Text::RideStatusGpsWaiting
+                                       : Text::RideStatusGpsStale);
+  }
+  if (model.stale) {
+    return i18n::tr(model.writerConnected ? Text::RideStatusDataStale
+                                          : Text::RideStatusLinkLost);
+  }
   switch (model.sessionState) {
   case SessionState::Starting:
     return i18n::tr(Text::RideStatusStarting);

@@ -43,6 +43,7 @@ extension WatchDeviceLink {
         WatchDirectBLEProtocolV1.rideAutomationFeature |
         (appACK ? WatchDirectBLEProtocolV1.rideDeliveryAcknowledgementFeature : 0)
     }
+    func testUseLegacySelection() { selectedBikeComputerEnvelope = nil }
     var testCentral: CBCentralManager { central }
     var testDemand: WatchRideDemandStateV1 { demand }
     var testPreparationID: UUID? { preparedPhonePreparationID }

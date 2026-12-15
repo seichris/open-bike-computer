@@ -506,6 +506,18 @@ to that exact DeviceID; if the field has not arrived, only a single
 unambiguous credential may be used. Changing or clearing the iPhone selection
 disconnects any different direct session before another credential is tried.
 
+The Watch echoes its retained selection, including an explicit clear, in
+`watchAcceptedBikeComputerV1` in its application context. The phone uses this
+only to advance its revision if behind or in conflict at the same revision.
+It republishes its own selection above both counters. A matching receipt or
+older duplicate is stable. A distinct mismatch gets one fresh Watch reply
+even if the previous outgoing context already contained the receipt. A
+`watchSelectionReplayV1` nonce distinguishes this delivery. Repeated stale
+contexts from an old phone do not trigger a reply loop. A first explicit
+clear retires a legacy single-credential session. This repairs divergent counters after restoration
+without accepting stale phone messages, importing Watch choices or changing
+credentials. Older peers can omit or ignore the receipt.
+
 With a matching active credential, Watch requests a direct ride over interactive
 WatchConnectivity. The request binds a random preparation ID, the selected
 DeviceID, and `prepare` or `release`. Each attempt has its own request ID. Only
@@ -542,8 +554,11 @@ The handback ends when iPhone accepts a later preparation, when ride demand ends
 or when the selected Bicino changes. It survives a Watch app relaunch; restoring
 no ride demand clears it. A preparation request that cannot be delivered, a
 failed reply or an unreachable iPhone suspends the hold so the ride is not
-stranded. A five-second response timeout only retries, a Watch session that is
-still activating waits for activation, and a reachability change asks at once.
+stranded. One five-second response timeout retries. Two unanswered submissions
+in the same preparation suspend the hold on the retry backoff. A matching
+answer resets that count. Watch must still authenticate and obtain the writer
+lease. A Watch session still activating waits for activation, and a reachability
+change asks at once.
 Before ride restoration a relaunched Watch keeps a newly authenticated link it
 already holds because iPhone may be answering for its own workout recovery. iPhone's next
 `phone_navigation_active` answer during the same handback restores the hold and

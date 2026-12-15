@@ -179,6 +179,7 @@ uint64_t gpsSignature(uint32_t nowMs) {
   hashScalar(hash, isGpsFixed);
   hashScalar(hash, gps.gpsData.altitude);
   hashScalar(hash, gps.gpsData.speed);
+  hashScalar(hash, gps.presentationSample.source);
   hashScalar(hash, sourceSample.speedTenthsKmh);
   hashScalar(hash, gps.gpsData.distanceTraveled);
   hashScalar(hash, gps.gpsData.elapsedSeconds);
@@ -200,6 +201,8 @@ uint64_t workoutSignature(uint32_t nowMs) {
       workout_telemetry_runtime::snapshot(nowMs);
   const workout_telemetry::State &state = snapshot.state;
   uint64_t hash = FNV_OFFSET;
+  // A lease change can change Ride Stats while the last sample stays put.
+  hashScalar(hash, bleNavServer.hasRideWriter());
   hashScalar(hash, state.sessionState);
   hashScalar(hash, state.sessionToken);
   hashScalar(hash, state.lastCoreReceivedAtMs);

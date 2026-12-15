@@ -30,6 +30,7 @@ private final class WatchConnectivityBackgroundWorkTracker:
 @MainActor
 final class WatchConnectivityCoordinator: NSObject {
     var onApplicationContext: (([String: Any]) -> Void)?
+    var acceptedBikeComputer: (() -> WatchSelectedBikeComputerV1?)?
     var onControllerCredentialsChanged: (() -> Void)?
     var onDirectRidePreparationResponse:
         ((WatchDirectRidePreparationRequestV1,
@@ -41,6 +42,7 @@ final class WatchConnectivityCoordinator: NSObject {
         ((WatchDirectRideReconciliationRequestV1) -> Void)?
     var onBackgroundContentStateChanged: (() -> Void)?
 
+    private var selectionReceipts = WatchSelectionReceiptPublisherV1()
     private let session: WCSession?
     private let routeLibrary: WatchRouteLibrary
     private let controllerCredentialStore: WatchControllerCredentialStore
@@ -133,6 +135,7 @@ final class WatchConnectivityCoordinator: NSObject {
                 flushPendingDirectRideReleases(using: session)
                 flushPendingTransportDiagnostics(using: session)
                 publishDeviceMetadata(using: session)
+                publishSelectionReceiptIfNeeded()
                 cyclingSensorPublisher.flush()
             }
             return
@@ -147,6 +150,7 @@ final class WatchConnectivityCoordinator: NSObject {
         guard let session,
               session.activationState == .activated else { return }
         publishDeviceMetadata(using: session)
+        publishSelectionReceiptIfNeeded()
         cyclingSensorPublisher.flush()
     }
 
@@ -243,11 +247,28 @@ final class WatchConnectivityCoordinator: NSObject {
         flushPendingTransportDiagnostics(using: session)
         publishDeviceMetadata(using: session)
         cyclingSensorPublisher.flush()
-        onApplicationContext?(session.receivedApplicationContext)
+        receivePhoneContext(session.receivedApplicationContext)
         onBackgroundContentStateChanged?()
     }
 
+    private func receivePhoneContext(_ context: [String: Any]) {
+        onApplicationContext?(context)
+        publishSelectionReceiptIfNeeded(received: context)
+    }
+
+    private func publishSelectionReceiptIfNeeded(received: [String: Any]? = nil) {
+        guard let session, session.activationState == .activated,
+              let selection = acceptedBikeComputer?() else { return }
+        try? selectionReceipts.publish(
+            selection: selection,
+            received: received ?? session.receivedApplicationContext,
+            outgoing: session.applicationContext,
+            update: session.updateApplicationContext
+        )
+    }
+
     fileprivate func reachabilityDidChange() {
+        publishSelectionReceiptIfNeeded()
         onDirectRidePreparationAvailabilityChanged?()
         cyclingSensorPublisher.flush()
         if let session {
@@ -823,7 +844,7 @@ extension WatchConnectivityCoordinator: WCSessionDelegate {
         backgroundWorkTracker.begin()
         Task { @MainActor [weak self] in
             guard let self else { return }
-            self.onApplicationContext?(applicationContext)
+            self.receivePhoneContext(applicationContext)
             self.backgroundContentWorkDidFinish()
         }
     }
