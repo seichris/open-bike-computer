@@ -93,9 +93,18 @@ struct WorkoutRecordingStatusView: View {
     private var recordingStatus: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let record = coordinator.record {
-                Label("Recorder: \(record.owner.displayName)",
-                      systemImage: record.owner == .iphone ? "iphone" : "applewatch")
-                    .font(.subheadline.weight(.semibold))
+                if record.owner == .watch, record.phase == .starting {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Label(String(localized: "Starting on Apple Watch"), systemImage: "applewatch")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .accessibilityElement(children: .combine)
+                } else {
+                    Label("Recorder: \(record.owner.displayName)",
+                          systemImage: record.owner == .iphone ? "iphone" : "applewatch")
+                        .font(.subheadline.weight(.semibold))
+                }
                 if let continuation = record.continuation {
                     Text("Continued from Apple Watch at \(continuation.handoffAt.formatted(date: .omitted, time: .shortened)).")
                         .font(.caption).foregroundStyle(.secondary)

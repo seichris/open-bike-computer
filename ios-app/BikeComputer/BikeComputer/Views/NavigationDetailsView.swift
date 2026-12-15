@@ -317,7 +317,7 @@ struct RideMetricsPanel: View {
     private var compactSheetMetricContent: some View {
         if workoutStore.presentation.isWorkoutActive {
             workoutStatusBanner
-            workoutMetrics
+            if !waitingForWatchStart { workoutMetrics }
         }
 
         if isNavigating {
@@ -331,7 +331,7 @@ struct RideMetricsPanel: View {
                 VStack(alignment: .leading, spacing: 14) {
                     sheetSectionTitle("Workout", systemImage: "figure.outdoor.cycle")
                     workoutStatusBanner
-                    expandedWorkoutMetrics
+                    if !waitingForWatchStart { expandedWorkoutMetrics }
                 }
             }
 
@@ -370,7 +370,7 @@ struct RideMetricsPanel: View {
     private var metricContent: some View {
         if workoutStore.presentation.isWorkoutActive {
             workoutStatusBanner
-            workoutMetrics
+            if !waitingForWatchStart { workoutMetrics }
         }
 
         if isNavigating {
@@ -750,11 +750,17 @@ struct RideMetricsPanel: View {
         }
     }
 
+    private var waitingForWatchStart: Bool {
+        workoutStore.recordingOwner == .watch && workoutStore.presentation.waitingForWatchStart
+    }
+
     @ViewBuilder
     private var workoutControls: some View {
         let presentation = workoutStore.presentation
         if presentation.connectionState == .disconnected && recordingCoordinator.canCheckFitness {
             WorkoutFitnessCheckView(coordinator: recordingCoordinator)
+        } else if waitingForWatchStart {
+            ProgressView().accessibilityLabel("Waiting for Watch metrics")
         } else if presentation.isWorkoutActive {
             Button(action: onMarkSegment) {
                 RideSegmentControlLabel(
