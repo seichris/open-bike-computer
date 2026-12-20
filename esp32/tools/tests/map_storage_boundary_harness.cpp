@@ -364,6 +364,12 @@ public:
     block->readCode = map_probe_diagnostics::Code::Ok;
     return block;
   }
+  unsigned buildingPageDirectoryReads = 0;
+  // Production reads the block's own "<base>.fmd" sidecar, beside the block
+  // on the same storage root; the boundary checks here concern the block.
+  void readBuildingPageDirectory(MapBlock *, const std::string &) {
+    ++buildingPageDirectoryReads;
+  }
   void parseStrUntil(char *, char, char *out) { out[0] = '\0'; }
   int16_t parseInt16(char *) { return 0; }
   bool parseCoords(char *, std::vector<Point16> &) { return false; }

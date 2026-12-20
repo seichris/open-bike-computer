@@ -125,6 +125,8 @@ public:
   bool isMapFound=false;
   unsigned idx=0;
   MapBlock *readMapBlock(String);
+  // The FMD1 sidecar read has its own host tests (test_map_building_pages).
+  void readBuildingPageDirectory(MapBlock *, const std::string &) {}
 #ifdef REAL_BINARY_READER
   MapBlock *readMapBlockBinary(MapFile,size_t);
 #else

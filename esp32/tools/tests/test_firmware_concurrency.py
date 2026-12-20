@@ -1014,6 +1014,8 @@ struct Maps {
     if(!x && (++attempts==1 || persist)) throw std::bad_alloc();
     return new MapBlock();
   }
+  // Page residency has its own host tests (test_map_building_pages).
+  bool refreshBuildingPages(const BBox&,MemCache&) {return true;}
   bool getMapBlocks(BBox&,MemCache&);
 };
 ''' + blocks + r'''
