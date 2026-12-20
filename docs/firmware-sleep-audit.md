@@ -125,7 +125,11 @@ The event uses the **existing closed field vocabulary** (`schemaVersion`,
 versioned semicolon-separated `key=value` hardware-state record, at most 256
 characters. No new fields need to be accepted by an older companion app.
 Domain values are `context`, `pmic_registers`, `pmic_read`, `battery`, `resume`,
-`checkpoint`, and `api_results`. Phases are `request`, `retained_request`,
+`checkpoint`, and `api_results`. On 1.75 PWR wake test images, a retained
+attempt also emits `wake/pwr_key` from the saved wake snapshot after the
+early battery sample. This records polling health without a new bus read.
+See the [battery comparison](pwr-wake-battery-test.md) for interpretation.
+Phases are `request`, `retained_request`,
 `early_boot`, and `wake`. Existing boot identifiers and firmware metadata remain
 part of the recorder envelope. The C++/Swift/Python field allowlists are not
 relaxed or extended.
