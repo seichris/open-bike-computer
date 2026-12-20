@@ -1147,6 +1147,7 @@ _PATHOLOGICAL_BLOCK_FAILURE_CODES = frozenset(
 MAX_FINAL_ASSEMBLY_ARCHIVE_BYTES = 512 * 1024 * 1024
 MAX_FINAL_ASSEMBLY_MANIFEST_BYTES = 16 * 1024 * 1024
 MAX_FINAL_ASSEMBLY_FMB_BYTES = 2 * 1024 * 1024
+MAX_FINAL_ASSEMBLY_FMD_BYTES = 16 * 1024 * 1024
 _FINAL_ASSEMBLY_METADATA_PATHS = frozenset(
     {
         "manifest.json",
@@ -1357,6 +1358,12 @@ def validate_final_assembly_artifact(
                     invalid("final map archive contains an empty FMB block")
                 if byte_count > MAX_FINAL_ASSEMBLY_FMB_BYTES:
                     too_large("final map archive contains an oversized FMB block")
+            for path in declared_files:
+                if path.endswith(".fmd"):
+                    if path[:-4] + ".fmb" not in declared_files:
+                        invalid("final map archive has building pages without a block")
+                    if declared_files[path][0] > MAX_FINAL_ASSEMBLY_FMD_BYTES:
+                        too_large("final map archive contains oversized building pages")
 
             preview_path: str | None = None
             preview_identity: tuple[int, str] | None = None
@@ -1572,6 +1579,7 @@ _LIMIT_DIAGNOSTIC_SUBTYPES = frozenset(
     {
         "building_records",
         "building_points",
+        "building_pages",
         "base_features",
         "block_bytes",
         "poi_records",
@@ -2231,6 +2239,7 @@ class MapBuildPipeline:
                 scope_plan=scope_plan,
                 calibration_generation=calibration_generation,
                 allow_dense_buildings=self._allow_dense_buildings(job),
+                building_pages=self._building_pages_enabled(job),
             )
             building_block_cache_identity_path = (
                 job_dir / "building-block-cache-identity.json"
@@ -2633,6 +2642,7 @@ class MapBuildPipeline:
                     scope_plan=attempt_scope_plan,
                     calibration_generation=calibration_generation,
                     allow_dense_buildings=self._allow_dense_buildings(job),
+                    building_pages=self._building_pages_enabled(job),
                 )
                 building_block_cache_identity_path.write_bytes(
                     canonical_building_json(block_cache_identity) + b"\n"
@@ -2991,6 +3001,7 @@ class MapBuildPipeline:
                 scope_plan=global_plan,
                 calibration_generation=dict(calibration_generation),
                 allow_dense_buildings=self._allow_dense_buildings(job),
+                building_pages=self._building_pages_enabled(job),
             )
             partition_path = parent_root / "partition-plan.json"
             if partition_path.is_file():
@@ -4380,6 +4391,7 @@ class MapBuildPipeline:
                 scope_plan=scope_plan,
                 calibration_generation=calibration_document,
                 allow_dense_buildings=self._allow_dense_buildings(job),
+                building_pages=self._building_pages_enabled(job),
             )
         except (OSError, TypeError, ValueError, KeyError) as exc:
             raise BuildingScopeError(
@@ -4897,6 +4909,7 @@ class MapBuildPipeline:
             scope_plan=scope_plan,
             calibration_generation=dict(calibration_generation_document),
             allow_dense_buildings=self._allow_dense_buildings(job),
+            building_pages=self._building_pages_enabled(job),
         )
         block_cache_identity_path.write_bytes(
             canonical_building_json(block_cache_identity) + b"\n"
@@ -5520,6 +5533,7 @@ class MapBuildPipeline:
                 build_manifest(
                     job, pack_root, self._pipeline_metadata(),
                     allow_dense_buildings=self._allow_dense_buildings(job),
+                    allow_building_pages=self._building_pages_enabled(job),
                 )
             return True
         except (OSError, RuntimeError, SubsetReuseUnavailable, ValueError,
@@ -5697,6 +5711,7 @@ class MapBuildPipeline:
             build_manifest(
                 job, pack_root, self._pipeline_metadata(),
                 allow_dense_buildings=self._allow_dense_buildings(job),
+                allow_building_pages=self._building_pages_enabled(job),
             )
         except (OSError, RuntimeError, ValueError) as exc:
             raise SubsetReuseUnavailable(
@@ -6188,6 +6203,7 @@ class MapBuildPipeline:
                 else None
             ),
             allow_dense_buildings=self._allow_dense_buildings(job),
+            allow_building_pages=self._building_pages_enabled(job),
         )
         if "compatibility" in manifest:
             metrics[COMPATIBILITY_CONTRACT_METRIC] = self.compatibility_contract.contract
@@ -7931,6 +7947,18 @@ class MapBuildPipeline:
             and renderer_format_version(job.request) == BUILDING_RENDERER_FORMAT_VERSION
         )
 
+    def _building_pages_enabled(self, job: MapJob) -> bool:
+        """Whether this job may store crowded blocks as FMD1 building pages.
+
+        Pages need readers that report the building-pages feature, which
+        firmware enables only in development-trust profiles until each
+        board's physical gate passes, so production jobs keep the standard
+        tiers and fail typed when a block exceeds them.
+        """
+        return self.deployment_channel == "development" and renderer_has_buildings(
+            renderer_format_version(job.request)
+        )
+
     def _extract_features(
         self,
         job: MapJob,
@@ -7973,6 +8001,8 @@ class MapBuildPipeline:
             )
         if self._allow_dense_buildings(job):
             args.append("--allow-dense-building-blocks")
+        if self._building_pages_enabled(job):
+            args.append("--building-pages")
         if scope_plan_path is not None:
             args.extend(["--scope-plan", str(scope_plan_path)])
             if planned_scope_marker is not None:

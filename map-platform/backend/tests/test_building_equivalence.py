@@ -142,6 +142,32 @@ class BuildingEquivalenceTests(unittest.TestCase):
                 candidate["artifacts"][0]["sha256"],
             )
 
+    def test_building_pages_are_part_of_the_equivalence_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archives = []
+            for index, pages in enumerate((b"FMD1-reference", b"FMD1-changed")):
+                archive = Path(tmp) / f"map-{index}.zip"
+                with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as value:
+                    value.writestr("VECTMAP/map/0/0.fmb", b"FMB4-paged-parent")
+                    value.writestr("VECTMAP/map/0/0.fmd", pages)
+                archives.append(build_equivalence_record_from_zip(archive))
+            self.assertEqual(
+                sorted(archives[0]["fmbSha256ByPath"]),
+                ["VECTMAP/map/0/0.fmb", "VECTMAP/map/0/0.fmd"],
+            )
+            # Identical blocks with different pages are not equivalent.
+            self.assertEqual(
+                validate_partition_equivalence(archives[0], archives[0])["status"],
+                "pass",
+            )
+            with self.assertRaisesRegex(BuildingEquivalenceError, r"0\.fmd"):
+                validate_partition_equivalence(archives[0], archives[1])
+            pages_only = Path(tmp) / "pages-only.zip"
+            with zipfile.ZipFile(pages_only, "w") as value:
+                value.writestr("VECTMAP/map/0/0.fmd", b"FMD1")
+            with self.assertRaisesRegex(BuildingEquivalenceError, "no FMB"):
+                build_equivalence_record_from_zip(pages_only)
+
     def test_zip_without_fmb_entries_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / "labels-only.zip"

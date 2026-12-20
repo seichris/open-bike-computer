@@ -47,7 +47,16 @@ bool PackedBlock::index(const map_block_format::ValidatedBlock &block,
   const auto section = block.section(map_block_format::SectionType::Buildings);
   if (section.length == 0)
     return true;
-  bytes_ = block.data() + section.offset;
+  return indexSection(block.data() + section.offset, section.length, cancelled);
+}
+
+bool PackedBlock::indexSection(const uint8_t *section, size_t length,
+                               bool (*cancelled)()) {
+  offsets_.clear();
+  stats = {};
+  if (section == nullptr || length < 8)
+    return false;
+  bytes_ = section;
   stats.records = le16(bytes_);
   offsets_.reserve(stats.records);
   const uint8_t *record = bytes_ + 8;

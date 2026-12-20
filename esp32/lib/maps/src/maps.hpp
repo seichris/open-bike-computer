@@ -26,6 +26,7 @@
 #include "lvgl.h"
 #include "../../gui/src/mapAvailabilityMessage.hpp"
 #include "mapBuildingBlock.hpp"
+#include "mapBuildingPages.hpp"
 #include "mapBuildingCoverage.hpp"
 #include "mapPoiBlock.hpp"
 #include "mapPoiLayout.hpp"
@@ -174,6 +175,22 @@ private:
     GeometryView binaryGeometryAt(uint32_t offset, bool line) const;
     map_label_block::Block labelData;
     map_building_block::PackedBlock buildingData;
+    // FMD1 building pages of a crowded block (docs/fmd-building-pages.md).
+    // The directory is read with the block; pages near the view are loaded
+    // and dropped by refreshBuildingPages within a fixed byte budget.
+    struct BuildingPage {
+      uint16_t page = 0;
+      MapFile bytes{nullptr, &free};
+      map_building_block::PackedBlock data;
+    };
+    std::string buildingPagesPath;
+    map_building_pages::Directory buildingPageDirectory;
+    std::vector<std::unique_ptr<BuildingPage>> residentBuildingPages;
+    // Building source 0 is buildingData; page p is source p + 1.
+    const map_building_block::PackedBlock *buildingSource(uint32_t source) const;
+    size_t buildingSourceCount() const { return 1U + residentBuildingPages.size(); }
+    const map_building_block::PackedBlock &buildingSourceAt(size_t slot) const;
+    uint32_t buildingSourceIdAt(size_t slot) const;
     map_poi_block::Block poiData;
     map_contour_block::Block contourData;
 #if FIRMWARE_DIAGNOSTICS
@@ -474,6 +491,11 @@ private:
   void drawLine(lv_obj_t *canvas, int16_t x1, int16_t y1, int16_t x2,
                 int16_t y2, uint16_t color, uint8_t width);
   bool getMapBlocks(BBox &bbox, MemCache &memCache);
+  // Keeps the FMD1 building pages nearest the view resident within
+  // map_building_pages::kResidentBudgetBytes. Returns false only when
+  // cancelled; a page that cannot be read or validated is skipped.
+  bool refreshBuildingPages(const BBox &bbox, MemCache &memCache);
+  void readBuildingPageDirectory(MapBlock *block, const std::string &basePath);
   bool readVectorMap(ViewPort &viewPort, MemCache &memCache,
                      map_surface::Rgb565Surface surface, uint8_t zoom,
                      double rotation,

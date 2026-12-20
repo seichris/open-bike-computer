@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mapBlockFormat.hpp"
+#include "mapBuildingPages.hpp"
 #include "mapFontAssetFormat.hpp"
 #include "mapPoiIndex.hpp"
 #include "mapTerrain.hpp"
@@ -16,6 +17,10 @@ inline bool isFontAssetPath(const std::string &path) {
   const size_t suffixBytes = std::char_traits<char>::length(suffix);
   return path.size() >= suffixBytes &&
          path.compare(path.size() - suffixBytes, suffixBytes, suffix) == 0;
+}
+
+inline bool isBuildingPagesPath(const std::string &path) {
+  return path.size() >= 4 && path.compare(path.size() - 4, 4, ".fmd") == 0;
 }
 
 inline bool isPoiIndexPath(const std::string &path) {
@@ -35,9 +40,15 @@ public:
                           path.compare(path.size() - 4, 4, ".fmh") == 0),
         fontAsset_(isFontAssetPath(path)),
         poiIndex_(isPoiIndexPath(path)),
-        blockValidator_((fontAsset_ || poiIndex_) ? std::string() : path) {}
+        buildingPages_(isBuildingPagesPath(path)),
+        blockValidator_((fontAsset_ || poiIndex_ || buildingPages_)
+                            ? std::string()
+                            : path) {}
 
   bool feed(const uint8_t *data, size_t size) {
+    if (buildingPages_)
+      return MAP_BUILDING_PAGES_RUNTIME_ENABLED &&
+             pagesValidator_.feed(data, size);
     if (terrain_)
       return terrainValidator_.feed(data, size);
     return fontAsset_ ? fontValidator_.feed(data, size)
@@ -46,6 +57,8 @@ public:
   }
 
   bool finish() {
+    if (buildingPages_)
+      return MAP_BUILDING_PAGES_RUNTIME_ENABLED && pagesValidator_.finish();
     if (terrain_) return terrainValidator_.finish();
     return fontAsset_ ? fontValidator_.finish()
                       : (poiIndex_ ? poiValidator_.finish()
@@ -53,6 +66,8 @@ public:
   }
 
   bool failed() const {
+    if (buildingPages_)
+      return !MAP_BUILDING_PAGES_RUNTIME_ENABLED || pagesValidator_.failed();
     if (terrain_) return terrainValidator_.failed();
     return fontAsset_ ? fontValidator_.failed()
                       : (poiIndex_ ? poiValidator_.failed()
@@ -64,7 +79,9 @@ private:
   map_terrain::StreamValidator terrainValidator_;
   bool fontAsset_ = false;
   bool poiIndex_ = false;
+  bool buildingPages_ = false;
   map_block_format::StreamValidator blockValidator_;
+  map_building_pages::StreamValidator pagesValidator_;
   map_font_asset_format::StreamValidator fontValidator_;
   map_poi_index::StreamValidator poiValidator_;
 };

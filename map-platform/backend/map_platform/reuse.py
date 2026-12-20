@@ -27,7 +27,7 @@ _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 _IMAGE_DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
 _BLOCK_PATH_RE = re.compile(
     r"VECTMAP/[^/]+/(?P<folder>[+-]\d{3,}[+-]\d{3,})/"
-    r"(?P<block_x>\d{1,2})_(?P<block_y>\d{1,2})\.(?P<extension>fmb|fmp)"
+    r"(?P<block_x>\d{1,2})_(?P<block_y>\d{1,2})\.(?P<extension>fmb|fmp|fmd)"
 )
 
 
@@ -343,7 +343,7 @@ def block_from_pack_path(path: str) -> MapBlock | None:
 
 
 def child_pack_path(map_id: str, block: MapBlock, extension: str) -> str:
-    if extension not in {"fmb", "fmp"}:
+    if extension not in {"fmb", "fmp", "fmd"}:
         raise ValueError("unsupported map block extension")
     return (
         f"VECTMAP/{map_id}/{block.folder_name}/"

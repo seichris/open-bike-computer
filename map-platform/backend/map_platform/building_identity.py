@@ -35,6 +35,12 @@ BUILDING_NORMALIZATION_ALGORITHM_VERSION = 2
 # omits such buildings from those blocks and must not be reused.
 BUILDING_BLOCK_ENCODING_ALGORITHM_VERSION = 3
 DENSE_BUILDING_BLOCK_ENCODING_ALGORITHM_VERSION = 4
+# Blocks over the standard limits become FMD1 building pages (the cached
+# section is then the page sidecar), so paged jobs use their own cache
+# namespace instead of reusing dense or standard-only entries. Version 5 was
+# taken by an unreleased dense-block experiment whose local cache entries
+# must never be read as pages.
+BUILDING_PAGES_BLOCK_ENCODING_ALGORITHM_VERSION = 6
 BUILDING_FMB_VERSION = 4
 BUILDING_GEOMETRY_ENGINE_VERSION = "2.0.7"
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
@@ -156,6 +162,7 @@ def selected_building_block_cache_identity(
     scope_plan: ScopePlan,
     calibration_generation: dict[str, Any],
     allow_dense_buildings: bool = False,
+    building_pages: bool = False,
 ) -> dict[str, Any]:
     """Return the request-independent identity for canonical building blocks."""
     calibration = selected_calibration_identity(
@@ -194,8 +201,11 @@ def selected_building_block_cache_identity(
         "maxGeometryBufferMeters": scope_policy["maxGeometryBufferMeters"],
         "normalizationAlgorithmVersion": BUILDING_NORMALIZATION_ALGORITHM_VERSION,
         "blockEncodingAlgorithmVersion": (
-            DENSE_BUILDING_BLOCK_ENCODING_ALGORITHM_VERSION
-            if allow_dense_buildings else BUILDING_BLOCK_ENCODING_ALGORITHM_VERSION
+            BUILDING_PAGES_BLOCK_ENCODING_ALGORITHM_VERSION
+            if building_pages
+            else DENSE_BUILDING_BLOCK_ENCODING_ALGORITHM_VERSION
+            if allow_dense_buildings
+            else BUILDING_BLOCK_ENCODING_ALGORITHM_VERSION
         ),
         "geometryEngine": {
             "name": "shapely",

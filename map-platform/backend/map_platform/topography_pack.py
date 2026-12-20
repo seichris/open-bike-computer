@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable
 
-from .map_artifact_validation import validate_fma1, validate_fmb5, validate_fmb6
+from .map_artifact_validation import validate_fma1, validate_fmb5, validate_fmb6, validate_fmd1
 from .reuse import MapBlock, block_from_pack_path
 from .topography_artifacts import (
     TOPOGRAPHY_PROFILE_VERSION, ContourSection, empty_fmb5, upgrade_fmb4,
@@ -68,6 +68,17 @@ def assemble_topographic_pack(vector_root: Path, output: Path, map_id: str,
         blocks[key.x, key.y] = path
     if output_blocks is not None and not set(blocks).issubset(output_blocks):
         raise ValueError("vector blocks lie outside the target-5 output blocks")
+    # FMD1 building pages travel unchanged beside their block (the block's own
+    # building section is then empty); contours never touch them.
+    building_pages = {}
+    for path in sorted(source.rglob("*.fmd")):
+        cancel()
+        if path.is_symlink():
+            raise ValueError("vector input must not contain symlinks")
+        key = block_from_pack_path(path.relative_to(vector_root).as_posix())
+        if key is None or (key.x, key.y) not in blocks or (key.x, key.y) in building_pages:
+            raise ValueError("building pages have no unique vector block")
+        building_pages[key.x, key.y] = path
     terrain_grids = {}
     terrain_keys = set()
     encoded_grids = sample.get("terrainGrids", [])
@@ -153,6 +164,14 @@ def assemble_topographic_pack(vector_root: Path, output: Path, map_id: str,
                 destination.with_suffix(".fmh").write_bytes(shade_data)
                 files.append({"path": shade_relative, "bytes": len(shade_data),
                               "sha256": hashlib.sha256(shade_data).hexdigest()})
+            if (bx, by) in building_pages:
+                page_data = building_pages[bx, by].read_bytes()
+                page_metadata = validate_fmd1(page_data)
+                page_relative = relative[:-4] + ".fmd"
+                (device / page_relative).write_bytes(page_data)
+                files.append({"path": page_relative, "bytes": len(page_data),
+                              "sha256": hashlib.sha256(page_data).hexdigest()})
+                totals["buildingCount"] += page_metadata.building_records
             metadata = (validate_fmb6 if combined else validate_fmb5)(destination)
             if (metadata.profile_fingerprint != profile.profile_fingerprint
                     or metadata.maximum_glyph_id > profile.glyph_count

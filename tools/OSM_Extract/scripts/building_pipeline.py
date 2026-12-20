@@ -44,9 +44,11 @@ from building_calibration_cache import (
 from feature_types import get_type_id
 from funcs import parse_tags
 from map_format import (
+    LIMIT_SUBTYPE_BUILDING_PAGES,
     LIMIT_SUBTYPE_BUILDING_POINTS,
     LIMIT_SUBTYPE_BUILDING_RECORDS,
     MAX_BLOCK_BUILDINGS,
+    MAX_BUILDING_PAGES,
     MAX_BUILDING_POINTS,
     MAX_BUILDING_RINGS,
     MAX_DENSE_BLOCK_BUILDINGS,
@@ -1251,46 +1253,209 @@ def building_block_stats(
     }
 
 
+# Building pages split a crowded block into spatial pages (FMD1). A page is
+# split while it exceeds any of these targets and its cell is larger than the
+# minimum, so a reader can keep only the pages near the rider resident. The
+# targets bound residency granularity; the hard page limits are the standard
+# per-block building limits every FMB v4 reader already enforces.
+BUILDING_PAGE_TARGET_RECORDS = 1024
+BUILDING_PAGE_TARGET_POINTS = 16384
+BUILDING_PAGE_TARGET_BYTES = 64 * 1024
+BUILDING_PAGE_MINIMUM_CELL_METERS = 64
+_BLOCK_METERS = 4096
+
+
+def encoded_building_record_bytes(record: Mapping[str, Any]) -> int:
+    """Return the FMB v4 encoded size of one building record."""
+    return 18 + sum(
+        4 + 4 * len(ring["points"]) + (len(ring["points"]) + 7) // 8
+        for ring in record["rings"]
+    )
+
+
+def page_building_records(
+    records: list[dict[str, Any]],
+    *,
+    min_x: int,
+    min_y: int,
+) -> list[list[dict[str, Any]]]:
+    """Split one block's records into spatial pages by an adaptive quadtree.
+
+    Each record belongs to exactly one page: the leaf cell containing the
+    centre of its bounds, the point readers measure distance from. A cell is
+    split into quadrants while its records exceed a page target and the cell
+    is larger than the minimum, so sparse parts of a block stay in one page
+    and dense parts get small pages. The order is deterministic: quadrants
+    are visited south-west, south-east, north-west, north-east, and records
+    keep their original order inside a page. Nothing is dropped or changed.
+
+    A leaf that still exceeds a standard per-block building limit (only
+    possible for a single minimum cell or a single record) raises the typed
+    limit error, as does a block needing more pages than readers accept.
+    """
+    if not records:
+        return []
+    # Doubled coordinates keep bounds centres integral.
+    centres = []
+    for index, record in enumerate(records):
+        bbox = tuple(int(value) for value in record["bbox"])
+        x = min(max(bbox[0] + bbox[2], 0), 2 * _BLOCK_METERS - 1)
+        y = min(max(bbox[1] + bbox[3], 0), 2 * _BLOCK_METERS - 1)
+        centres.append((x, y, index))
+    record_points = [building_record_point_count((record,)) for record in records]
+    record_bytes = [encoded_building_record_bytes(record) for record in records]
+    leaves: list[list[int]] = []
+    minimum_cell = 2 * BUILDING_PAGE_MINIMUM_CELL_METERS
+
+    def visit(cell_x: int, cell_y: int, size: int, members: list[tuple[int, int, int]]):
+        indexes = [member[2] for member in members]
+        points = sum(record_points[index] for index in indexes)
+        encoded = 8 + sum(record_bytes[index] for index in indexes)
+        if (
+            len(indexes) == 1
+            or size <= minimum_cell
+            or (
+                len(indexes) <= BUILDING_PAGE_TARGET_RECORDS
+                and points <= BUILDING_PAGE_TARGET_POINTS
+                and encoded <= BUILDING_PAGE_TARGET_BYTES
+            )
+        ):
+            if len(indexes) > MAX_BLOCK_BUILDINGS:
+                raise MapFormatLimitError(
+                    "building page record count exceeds FMB v4 limits",
+                    subtype=LIMIT_SUBTYPE_BUILDING_RECORDS,
+                    measured=len(indexes),
+                    limit=MAX_BLOCK_BUILDINGS,
+                    block=(min_x, min_y),
+                )
+            if points > MAX_BUILDING_POINTS:
+                raise MapFormatLimitError(
+                    "building page point count exceeds FMB v4 limits",
+                    subtype=LIMIT_SUBTYPE_BUILDING_POINTS,
+                    measured=points,
+                    limit=MAX_BUILDING_POINTS,
+                    block=(min_x, min_y),
+                )
+            leaves.append(sorted(indexes))
+            return
+        half = size // 2
+        mid_x = cell_x + half
+        mid_y = cell_y + half
+        quadrants: list[list[tuple[int, int, int]]] = [[], [], [], []]
+        for member in members:
+            quadrants[(1 if member[0] >= mid_x else 0) + (2 if member[1] >= mid_y else 0)].append(member)
+        for quadrant, (origin_x, origin_y) in enumerate(
+            ((cell_x, cell_y), (mid_x, cell_y), (cell_x, mid_y), (mid_x, mid_y))
+        ):
+            if quadrants[quadrant]:
+                visit(origin_x, origin_y, half, quadrants[quadrant])
+
+    visit(0, 0, 2 * _BLOCK_METERS, centres)
+    if len(leaves) > MAX_BUILDING_PAGES:
+        raise MapFormatLimitError(
+            "building page count exceeds FMD1 limits",
+            subtype=LIMIT_SUBTYPE_BUILDING_PAGES,
+            measured=len(leaves),
+            limit=MAX_BUILDING_PAGES,
+            block=(min_x, min_y),
+        )
+    return [[records[index] for index in leaf] for leaf in leaves]
+
+
 def fit_block_building_records(
     records: list[dict[str, Any]],
     stats: dict[str, int],
     *,
-    allow_dense: bool,
+    allow_pages: bool = False,
+    allow_dense: bool = False,
     min_x: int,
     min_y: int,
-) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, int] | None]:
-    """Make one block's building records fit the FMB v4 per-block limits.
+) -> tuple[
+    list[dict[str, Any]],
+    dict[str, int],
+    dict[str, Any] | None,
+    list[list[dict[str, Any]]] | None,
+]:
+    """Choose how one block's building records are stored, by reader tier.
 
-    Blocks within the limits are returned unchanged, byte for byte, so every
-    existing block and cache entry keeps its content. Only a block over a
-    limit is coalesced: touching buildings with the same class, flags, height
-    provenance and heights become one record with the same footprint and
-    height. Nothing is dropped, simplified or re-heighted; only the hidden
-    shared walls between equal-height neighbors disappear.
+    Returns ``(records, stats, report, pages)``. Tiers are tried in order of
+    reader compatibility, never by dropping, simplifying or re-heighting a
+    building:
 
-    The per-block limit belongs to one 4096 m block, so splitting the chunk
-    cannot help. A block still over a limit after coalescing raises a typed,
-    deterministic MapFormatLimitError carrying the subtype, block origin,
-    measured value and limit.
+    1. A block within the standard limits is returned unchanged, byte for
+       byte, so every existing block and cache entry keeps its content.
+    2. Otherwise touching buildings with the same class, flags, height
+       provenance and heights become one record with the same footprint and
+       height (only hidden shared walls between equal-height neighbours
+       disappear). If that fits the standard limits, every reader accepts it.
+    3. Building pages (``allow_pages``): the original records, split into
+       FMD1 spatial pages by ``page_building_records``. The block's own
+       building section is then empty and readers that report the
+       ``building-pages`` feature keep only nearby pages resident, so this
+       tier scales with density instead of moving a fixed limit.
+    4. The legacy dense tier (``allow_dense``), kept for producers that do
+       not page: the original or coalesced records within the dense limits.
+
+    A block that fits no permitted tier raises a typed, deterministic
+    MapFormatLimitError carrying the subtype, block origin, measured value
+    and the limit of the highest permitted tier.
     """
-    maximum_records, maximum_points = block_building_limits(allow_dense=allow_dense)
+    standard_records, standard_points = block_building_limits(allow_dense=False)
     points_before = building_record_point_count(records)
-    if len(records) <= maximum_records and points_before <= maximum_points:
-        return records, stats, None
+    if len(records) <= standard_records and points_before <= standard_points:
+        return records, stats, None, None
     coalesced, merged_records, merged_sources = coalesce_touching_building_records(
         records
     )
     points_after = building_record_point_count(coalesced)
-    report = {
-        "blockMinX": int(min_x),
-        "blockMinY": int(min_y),
-        "recordsBefore": len(records),
-        "recordsAfter": len(coalesced),
-        "pointsBefore": points_before,
-        "pointsAfter": points_after,
-        "coalescedRecordCount": merged_records,
-        "coalescedSourceRecordCount": merged_sources,
-    }
+
+    def result(chosen, tier, pages=None):
+        chosen_is_coalesced = chosen is coalesced and merged_records > 0
+        report = {
+            "blockMinX": int(min_x),
+            "blockMinY": int(min_y),
+            "tier": tier,
+            "recordsBefore": len(records),
+            "recordsAfter": len(chosen),
+            "pointsBefore": points_before,
+            "pointsAfter": building_record_point_count(chosen),
+            "coalescedRecordCount": merged_records if chosen_is_coalesced else 0,
+            "coalescedSourceRecordCount": (
+                merged_sources if chosen_is_coalesced else 0
+            ),
+            "pageCount": len(pages) if pages is not None else 0,
+        }
+        if chosen is records:
+            chosen_stats = dict(stats)
+        else:
+            chosen_stats = building_block_stats(
+                chosen,
+                dropped_hole_count=int(stats.get("droppedHoleCount", 0)),
+            )
+        if chosen_is_coalesced:
+            # Carried with the block (and its cache entry) so every later
+            # assembly of this block still reports the coalescing.
+            chosen_stats["coalescedRecordCount"] = merged_records
+            chosen_stats["coalescedSourceRecordCount"] = merged_sources
+        if pages is not None:
+            chosen_stats["buildingPageCount"] = len(pages)
+        return chosen, chosen_stats, report, pages
+
+    if len(coalesced) <= standard_records and points_after <= standard_points:
+        return result(coalesced, "standard")
+    if allow_pages:
+        return result(
+            records, "paged", page_building_records(records, min_x=min_x, min_y=min_y)
+        )
+    if allow_dense:
+        dense_records, dense_points = block_building_limits(allow_dense=True)
+        if len(records) <= dense_records and points_before <= dense_points:
+            return result(records, "dense")
+        if len(coalesced) <= dense_records and points_after <= dense_points:
+            return result(coalesced, "dense")
+        maximum_records, maximum_points = dense_records, dense_points
+    else:
+        maximum_records, maximum_points = standard_records, standard_points
     if len(coalesced) > maximum_records:
         raise MapFormatLimitError(
             "building record count exceeds FMB v4 limits",
@@ -1300,28 +1465,13 @@ def fit_block_building_records(
             block=(min_x, min_y),
             measured_before_coalescing=len(records),
         )
-    if points_after > maximum_points:
-        raise MapFormatLimitError(
-            "building point count exceeds FMB v4 limits",
-            subtype=LIMIT_SUBTYPE_BUILDING_POINTS,
-            measured=points_after,
-            limit=maximum_points,
-            block=(min_x, min_y),
-            measured_before_coalescing=points_before,
-        )
-    return (
-        coalesced,
-        {
-            **building_block_stats(
-                coalesced,
-                dropped_hole_count=int(stats.get("droppedHoleCount", 0)),
-            ),
-            # Carried with the block (and its cache entry) so every later
-            # assembly of this block still reports the coalescing.
-            "coalescedRecordCount": merged_records,
-            "coalescedSourceRecordCount": merged_sources,
-        },
-        report,
+    raise MapFormatLimitError(
+        "building point count exceeds FMB v4 limits",
+        subtype=LIMIT_SUBTYPE_BUILDING_POINTS,
+        measured=points_after,
+        limit=maximum_points,
+        block=(min_x, min_y),
+        measured_before_coalescing=points_before,
     )
 
 

@@ -457,6 +457,12 @@ def stream_reader_features(manifest: dict[str, Any]) -> tuple[str, ...]:
         from .fine_hillshade import READER_FEATURE
 
         features.add(READER_FEATURE)
+    if any(file["path"].endswith(".fmd") for file in files):
+        # Only a block over the standard building limits is paged, so like
+        # fine-hillshade this requirement follows the signed files.
+        from .map_artifact_validation import BUILDING_PAGES_READER_FEATURE
+
+        features.add(BUILDING_PAGES_READER_FEATURE)
     return tuple(sorted(features))
 
 

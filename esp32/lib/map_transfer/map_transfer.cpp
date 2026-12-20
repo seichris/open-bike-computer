@@ -80,7 +80,10 @@ static bool isMapBlockPath(std::string_view path) {
     return false;
   const auto extension = path.substr(path.size() - 4);
 // Terrain sidecars remain authenticated on production, which ignores their rendering.
-  return extension == ".fme" || extension == ".fmh" || extension == ".fmb" || extension == ".fmp";
+  // Building pages are admitted only where the renderer can draw them.
+  return extension == ".fme" || extension == ".fmh" || extension == ".fmb" ||
+         extension == ".fmp" ||
+         (MAP_BUILDING_PAGES_RUNTIME_ENABLED && extension == ".fmd");
 }
 
 static bool isFontAssetPath(const std::string &path,
@@ -1395,13 +1398,23 @@ MapTransferInstaller::validateManifestText(const std::string &manifestText,
         (manifest.formatVersion != 4 || file.bytes != map_terrain::SHADE_BYTES))
       return fail("manifest_terrain", "fine hillshade requires renderer 4 and a complete grid");
     const bool isBlock = isMapBlockPath(file.path);
+    const bool isBuildingPages = map_renderer_format::isBuildingPagesPath(file.path);
     if (!isBlock && !isFontAsset && !isPoiIndex)
       return fail("manifest_path", "manifest contains an unsupported map file");
+    if (isBuildingPages &&
+        (manifest.formatVersion < 3 || manifest.formatVersion > 5 ||
+         manifest.files.empty() ||
+         manifest.files.back().path !=
+             file.path.substr(0, file.path.size() - 4) + ".fmb"))
+      return fail("manifest_building_pages",
+                  "building pages require their block in a 3D-building format");
     if (file.bytes == 0 ||
         file.bytes > (isFontAsset
                           ? map_font_asset_format::kMaximumFontAssetBytes
                           : (isPoiIndex ? map_poi_index::kMaximumBytes
-                                        : map_block_format::kMaximumBlockBytes)))
+                                        : (isBuildingPages
+                                               ? map_building_pages::kMaximumFileBytes
+                                               : map_block_format::kMaximumBlockBytes))))
       return fail("manifest_bytes", "map file byte count is invalid");
     if (!isHexSha256(file.sha256))
       return fail("manifest_sha256", "map file sha256 is invalid");
@@ -4738,6 +4751,8 @@ InstallStatus MapTransferInstaller::validateLabelContracts(
 
   uint64_t buildingRecords = 0;
   std::array<uint64_t, 5> buildingProvenance = {};
+  std::string lastBlockPath;
+  uint64_t lastBlockBuildings = 0;
 #if MAP_POIS_RUNTIME_ENABLED
   uint64_t poiRecords = 0;
   std::array<uint64_t, 5> poiCategories = {};
@@ -4764,6 +4779,56 @@ InstallStatus MapTransferInstaller::validateLabelContracts(
       poiIndexFile = &file;
     }
 #endif
+    if (map_renderer_format::isBuildingPagesPath(file.path)) {
+      // The manifest admits a page file only directly after its block, and
+      // a paged block carries no inline buildings (FMD1 contract).
+      if (manifest.formatVersion < 3 || lastBlockPath.empty() ||
+          lastBlockPath != file.path.substr(0, file.path.size() - 4) + ".fmb" ||
+          lastBlockBuildings != 0)
+        return fail("building_pages_contract", "building pages need an unpaged block");
+      const std::string path = resolvedPath(file);
+      uint64_t size = 0;
+      if (path.empty() || !fileSize(path, size) || size != file.bytes ||
+          size > map_building_pages::kMaximumFileBytes)
+        return fail("building_pages_open", "could not read building pages");
+      FileHandle input(path.c_str(), O_RDONLY);
+      if (!input)
+        return fail("building_pages_open", "could not read building pages");
+      std::vector<uint8_t> directory(map_building_pages::kHeaderBytes);
+      if (!descriptor_file::readExact(input.get(), directory.data(), directory.size()))
+        return fail("building_pages_contract", "building pages are truncated");
+      const uint16_t pageCount = map_building_pages::pageCount(
+          directory.data(), directory.size(), static_cast<size_t>(size));
+      if (pageCount == 0)
+        return fail("building_pages_contract", "building pages header is invalid");
+      directory.resize(map_building_pages::kHeaderBytes +
+                       map_building_pages::kEntryBytes * pageCount);
+      map_building_pages::Directory pages;
+      if (!descriptor_file::readExact(input.get(),
+                                      directory.data() + map_building_pages::kHeaderBytes,
+                                      directory.size() - map_building_pages::kHeaderBytes) ||
+          !map_building_pages::parseDirectory(directory.data(), directory.size(),
+                                              static_cast<size_t>(size), pages))
+        return fail("building_pages_contract", "building pages directory is invalid");
+      std::vector<uint8_t> section;
+      uint64_t points = 0;
+      for (const auto &entry : pages.pages) {
+        section.resize(entry.length);
+        if (!descriptor_file::readExact(input.get(), section.data(), section.size()) ||
+            !map_building_pages::validatePage(section.data(), section.size(), entry,
+                                              buildingProvenance.data()))
+          return fail("building_pages_contract", "building page is invalid");
+        points += static_cast<uint32_t>(section[4]) |
+                  (static_cast<uint32_t>(section[5]) << 8U) |
+                  (static_cast<uint32_t>(section[6]) << 16U) |
+                  (static_cast<uint32_t>(section[7]) << 24U);
+      }
+      if (points != pages.points)
+        return fail("building_pages_contract", "building pages totals are invalid");
+      buildingRecords += pages.records;
+      lastBlockPath.clear();
+      continue;
+    }
     if (file.path.size() < 4 ||
         file.path.compare(file.path.size() - 4, 4, ".fmb") != 0)
       continue;
@@ -4805,7 +4870,9 @@ InstallStatus MapTransferInstaller::validateLabelContracts(
       buildingRecords += buildings.stats.records;
       for (size_t index = 0; index < buildingProvenance.size(); ++index)
         buildingProvenance[index] += buildings.stats.provenance[index];
+      lastBlockBuildings = buildings.stats.records;
     }
+    lastBlockPath = file.path;
 #if MAP_POIS_RUNTIME_ENABLED
     if (manifest.formatVersion == 5) {
       int32_t blockX = 0, blockY = 0;
