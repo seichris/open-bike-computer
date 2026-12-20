@@ -5,6 +5,7 @@ lines:
     highway:
       path: [sac_scale, trail_visibility] # <- tags to extract
       track: [tracktype]
+      cycleway: []
       residential: [width]
       service: []
       footway: []

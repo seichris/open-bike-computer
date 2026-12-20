@@ -46,13 +46,20 @@ class OSMConfigTests(unittest.TestCase):
         self.assertIn("tertiary", highway_types)
         self.assertEqual(list(highway_types.keys()).count("tertiary"), 1)
 
-    def test_style_configs_parse(self):
+    def test_cycleway_style_precedes_generic_highway_in_both_palettes(self):
         for path in [
             ROOT / "conf" / "conf_styles.yaml",
             ROOT / "conf" / "conf_styles_apple.yaml",
         ]:
             with self.subTest(path=path.name):
-                self.assertIsInstance(load_yaml_unique(path), dict)
+                styles = load_yaml_unique(path)
+                # The first matching rule wins, including the highway fallback.
+                cycleway = next(
+                    rule for rule in styles["lines"]
+                    if {"highway.cycleway", "highway"}.intersection(rule["features"])
+                )
+                self.assertIn("highway.cycleway", cycleway["features"])
+                self.assertEqual(styles["colors"][cycleway["color"]], "0x042E")
 
 
 if __name__ == "__main__":

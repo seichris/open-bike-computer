@@ -3,6 +3,7 @@ import math
 import os
 import pathlib
 import random
+import struct
 import subprocess
 import sys
 import tempfile
@@ -179,6 +180,58 @@ class ClipLinesTests(unittest.TestCase):
                 )
         for shape in ("LineString", "MultiLineString", "GeometryCollection"):
             self.assertGreater(shapes[shape], 10, shape)
+
+    def test_dedicated_cycleway_survives_extraction_across_blocks(self):
+        font = next(path for path in HOST_FONT_CANDIDATES if path.is_file())
+        # Keep a painted lane on its parent street. Only the separately
+        # mapped cycleway crosses the block boundary at x = 4096 metres.
+        features = [
+            {
+                "type": "Feature",
+                "properties": {"osm_id": 1, "highway": "cycleway", "name": "Vía Verde"},
+                "geometry": {"type": "LineString", "coordinates": [[100, 100], [5000, 100]]},
+            },
+            {
+                "type": "Feature",
+                "properties": {
+                    "osm_id": 2, "highway": "residential", "other_tags": '"cycleway"=>"lane"',
+                },
+                "geometry": {"type": "LineString", "coordinates": [[100, 200], [500, 200]]},
+            },
+        ]
+        line_header = struct.Struct("<HBxB8xH")  # Skip max zoom and bounding box.
+        for target in (2, 3):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                for layer, items in (("lines", features), ("polygons", [])):
+                    (root / f"features_{layer}.geojson").write_text(
+                        json.dumps({"type": "FeatureCollection", "features": items}),
+                        encoding="utf-8",
+                    )
+                result = subprocess.run(
+                    [
+                        sys.executable, "extract_features.py", "0", "0", "0.05", "0.01",
+                        str(root / "features"), str(root / "map"),
+                        "--renderer-format", str(target), "--preferred-language", "es",
+                    ],
+                    cwd=ROOT / "scripts",
+                    env=dict(os.environ, OBC_LABEL_LATIN_FONT=str(font), OBC_LABEL_CJK_FONT=str(font)),
+                    text=True, capture_output=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                for x, expected in ((0, [7, 51]), (1, [51])):
+                    block = (root / "map" / "+000+000" / f"{x}_0.fmb").read_bytes()
+                    version, polygons, lines = struct.unpack_from("<BHH", block, 3)
+                    self.assertEqual((version, polygons, lines), (target + 1, 0, len(expected)))
+                    offset = 8
+                    types = []
+                    for _ in range(lines):
+                        color, width, type_id, points = line_header.unpack_from(block, offset)
+                        types.append(type_id)
+                        if type_id == 51:
+                            self.assertEqual((color, width), (0x042E, 3))
+                        offset += line_header.size + points * 4
+                    self.assertCountEqual(types, expected)
 
     def test_extract_features_keeps_an_edge_touching_road_and_counts_a_ulp_short_one(self):
         host_font = next(
