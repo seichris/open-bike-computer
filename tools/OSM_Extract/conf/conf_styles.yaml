@@ -16,6 +16,11 @@
 ##### Lines #####
 lines:
 - features:
+  - highway.cycleway
+  color: cycleway
+  width: 3
+
+- features:
   - highway.path
   - highway.footway
   color: red
@@ -148,6 +153,7 @@ polygons:
 
 # Map to colors, dependent of display type.
 colors:
+  cycleway: '0x042E'  # Teal, RGB565
   white: '0xFFFF'
   black: '0x0000'
   red: '0xFA45'

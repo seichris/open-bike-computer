@@ -754,6 +754,32 @@
           "publicKeySha256": "8042e4bbac215fcebb44a157849b252a844f195e634f89a9b8fdd989cf681c12"
         }
       ]
+    },
+    {
+      "promotionId": "msr-20261220-worker-d1925e18",
+      "candidateGitSha": "d1925e18392f1f76885edc24ece557f1b7ca8b24",
+      "producerBuildSha256": "e1157059d8c40433604f20163f84c9f9fa7d1395c7f01e0f9e2f0ea566764162",
+      "workerImageDigest": "sha256:47548f8ad23ab81e8695b2650c2f207b3aba329d4e91b6dabb9b773551f8912e",
+      "firmwareVersion": "0.3.4",
+      "firmwareBuild": 107,
+      "firmwareGitSha": "5f76f445d4943c0984ed08eb299bba14a8b12cfd",
+      "iosBuild": "30",
+      "iosGitSha": "25107bf69edab1a62b092ee16bd5500ebe9bbdeb",
+      "iosBuildSha256": "95f7eb0f2df99197c4683e883231d00c216d018dbdeb5c92845b31be1f5bcb05",
+      "reportSha256": "8ba088a6e40086c2d8f1e964761440e49be35243965963a0991545d6fd2d0da1",
+      "requirementsSha256": "05e65f81f161d27bfd3f32f28fda42a5ca8519632d95846c6791b57a30dd08ae",
+      "approvedAt": "2026-12-20T15:11:29Z",
+      "approvedBy": "Codex acting on Chris’s explicit instruction to deploy the dedicated cycleway fix to production. Optional hardware matrix omitted. No hardware runs on this digest.",
+      "targets": [
+        "WAVESHARE_AMOLED_175",
+        "WAVESHARE_AMOLED_206"
+      ],
+      "signingKeys": [
+        {
+          "keyId": "map-prod-2026-08",
+          "publicKeySha256": "8042e4bbac215fcebb44a157849b252a844f195e634f89a9b8fdd989cf681c12"
+        }
+      ]
     }
   ]
 }
