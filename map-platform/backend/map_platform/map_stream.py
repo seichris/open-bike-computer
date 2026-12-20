@@ -40,6 +40,8 @@ MAX_FILE_COUNT = 100_000
 MAX_PAYLOAD_BYTES = 512 * 1024 * 1024
 MAX_BLOCK_BYTES = 2 * 1024 * 1024
 MAX_FONT_ASSET_BYTES = 16 * 1024 * 1024
+# FMD1 building pages: the sidecar of a crowded block (docs/fmd-building-pages.md).
+MAX_BUILDING_PAGES_BYTES = 16 * 1024 * 1024
 COORDINATE_E7_SCALE = Decimal("10000000")
 
 _HEADER = struct.Struct("<8sHHIHHIQ")
@@ -301,6 +303,14 @@ class MapStreamArtifactBuild:
     timings: dict[str, float]
 
 
+def _maximum_file_bytes(path: str) -> int:
+    if path.endswith("/assets/street-labels.fma"):
+        return MAX_FONT_ASSET_BYTES
+    if path.endswith(".fmd"):
+        return MAX_BUILDING_PAGES_BYTES
+    return MAX_BLOCK_BYTES
+
+
 def canonical_manifest_bytes(manifest: dict[str, Any]) -> bytes:
     normalized = deepcopy(manifest)
     _normalize_bounds_e7(normalized)
@@ -336,11 +346,7 @@ def canonical_manifest_bytes(manifest: dict[str, Any]) -> bytes:
             or not isinstance(byte_count, int)
             or not 0
             < byte_count
-            <= (
-                MAX_FONT_ASSET_BYTES
-                if path.endswith("/assets/street-labels.fma")
-                else MAX_BLOCK_BYTES
-            )
+            <= _maximum_file_bytes(path)
         ):
             raise MapStreamFormatError("map stream manifest file size is invalid")
         payload_bytes += byte_count
