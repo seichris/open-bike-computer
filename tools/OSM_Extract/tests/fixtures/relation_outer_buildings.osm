@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="open-bike-computer-tests">
+  <!-- GDAL hides closed outers of assembled area relations. r200 (campus)
+       and r400 (landuse) hide buildings w10, w30 and w50. Old-style r300
+       (type only) takes the tags of its tagged outer w41, so its own
+       geometry carries that building and w41 must not be duplicated. -->
+  <node id="1" lat="0.0010" lon="0.0010" version="1" />
+  <node id="2" lat="0.0010" lon="0.0020" version="1" />
+  <node id="3" lat="0.0020" lon="0.0020" version="1" />
+  <node id="4" lat="0.0020" lon="0.0010" version="1" />
+  <node id="5" lat="0.0010" lon="0.0040" version="1" />
+  <node id="6" lat="0.0010" lon="0.0050" version="1" />
+  <node id="7" lat="0.0020" lon="0.0050" version="1" />
+  <node id="8" lat="0.0020" lon="0.0040" version="1" />
+  <node id="9" lat="0.0040" lon="0.0010" version="1" />
+  <node id="10" lat="0.0040" lon="0.0020" version="1" />
+  <node id="11" lat="0.0050" lon="0.0020" version="1" />
+  <node id="12" lat="0.0050" lon="0.0010" version="1" />
+  <node id="13" lat="0.0040" lon="0.0040" version="1" />
+  <node id="14" lat="0.0040" lon="0.0050" version="1" />
+  <node id="15" lat="0.0050" lon="0.0050" version="1" />
+  <node id="16" lat="0.0050" lon="0.0040" version="1" />
+  <node id="17" lat="0.0070" lon="0.0070" version="1" />
+  <node id="18" lat="0.0070" lon="0.0080" version="1" />
+  <node id="19" lat="0.0080" lon="0.0080" version="1" />
+  <node id="20" lat="0.0080" lon="0.0070" version="1" />
+  <way id="10" version="1">
+    <nd ref="1" /> <nd ref="2" /> <nd ref="3" /> <nd ref="4" /> <nd ref="1" />
+    <tag k="building" v="hospital" />
+  </way>
+  <way id="30" version="1">
+    <nd ref="5" /> <nd ref="6" /> <nd ref="7" /> <nd ref="8" /> <nd ref="5" />
+    <tag k="building" v="university" />
+  </way>
+  <way id="40" version="1">
+    <nd ref="9" /> <nd ref="10" /> <nd ref="11" /> <nd ref="12" /> <nd ref="9" />
+  </way>
+  <way id="41" version="1">
+    <nd ref="13" /> <nd ref="14" /> <nd ref="15" /> <nd ref="16" /> <nd ref="13" />
+    <tag k="building" v="yes" />
+  </way>
+  <way id="50" version="1">
+    <nd ref="17" /> <nd ref="18" /> <nd ref="19" /> <nd ref="20" /> <nd ref="17" />
+    <tag k="building" v="yes" />
+  </way>
+  <relation id="200" version="1">
+    <member type="way" ref="10" role="outer" />
+    <member type="way" ref="30" role="outer" />
+    <tag k="type" v="multipolygon" />
+    <tag k="amenity" v="university" />
+  </relation>
+  <relation id="300" version="1">
+    <member type="way" ref="40" role="outer" />
+    <member type="way" ref="41" role="outer" />
+    <tag k="type" v="multipolygon" />
+  </relation>
+  <relation id="400" version="1">
+    <member type="way" ref="50" role="outer" />
+    <tag k="type" v="multipolygon" />
+    <tag k="landuse" v="grass" />
+  </relation>
+</osm>

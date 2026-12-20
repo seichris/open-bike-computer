@@ -53,6 +53,8 @@ rm -f "${output_prefix}_lines.geojson"
 rm -f "${output_prefix}_polygons.geojson"
 rm -f "${output_prefix}_points.geojson"
 rm -f "${output_prefix}_building_relations.json"
+rm -f "${output_prefix}_relation_buildings.geojson"
+rm -f "${output_prefix}_relation_buildings.osm.pbf"
 ogr_options=(--config OGR_INTERLEAVED_READING YES)
 if [ "$#" -eq 3 ]; then
     # Selected mode has already bounded the PBF and rehydrated the exact source-index
@@ -78,4 +80,15 @@ elif [ "$#" -eq 4 ]; then
         --closure-plan "$4"
 else
     python "$(dirname "$0")/extract_building_relations.py" "$source_pbf" "${output_prefix}_building_relations.json"
+fi
+# GDAL never reports a building way on its own while it is an outer of an
+# assembled multipolygon or boundary relation (a campus, hospital site or
+# estate). Convert the listed candidates from a relation-free copy with the same
+# options; extract_features.py restores the ones GDAL's output really lost.
+python "$(dirname "$0")/restore_relation_buildings.py" "$source_pbf" \
+    "${output_prefix}_building_relations.json" "${output_prefix}_relation_buildings.osm.pbf"
+if [ -s "${output_prefix}_relation_buildings.osm.pbf" ]; then
+    ogr2ogr "${ogr_options[@]}" -t_srs EPSG:3857 -spat "$min_lon" "$min_lat" "$max_lon" "$max_lat" \
+        "${output_prefix}_relation_buildings.geojson" "${output_prefix}_relation_buildings.osm.pbf" multipolygons
+    rm -f "${output_prefix}_relation_buildings.osm.pbf"
 fi

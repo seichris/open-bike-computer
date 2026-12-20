@@ -84,6 +84,95 @@ class BuildingRelationIngressTests(unittest.TestCase):
             members=[SimpleNamespace(**member) for member in members],
         )
 
+    def test_lists_buildings_gdal_may_hide_behind_area_relations(self):
+        def square(first_node, way_id, tags, closed=True):
+            nodes = [first_node + offset for offset in range(4)]
+            refs = nodes + ([nodes[0]] if closed else [])
+            node_xml = "".join(
+                f'<node id="{node}" version="1" lat="{0.001 * node}" '
+                f'lon="{0.001 * (node % 4)}"/>'
+                for node in nodes
+            )
+            way_xml = (
+                f'<way id="{way_id}" version="1">'
+                + "".join(f'<nd ref="{ref}"/>' for ref in refs)
+                + "".join(f'<tag k="{k}" v="{v}"/>' for k, v in tags.items())
+                + "</way>"
+            )
+            return node_xml, way_xml
+
+        def relation(relation_id, members, tags):
+            return (
+                f'<relation id="{relation_id}" version="1">'
+                + "".join(
+                    f'<member type="way" ref="{ref}" role="{role}"/>'
+                    for ref, role in members
+                )
+                + "".join(f'<tag k="{k}" v="{v}"/>' for k, v in tags.items())
+                + "</relation>"
+            )
+
+        building = {"building": "yes"}
+        ways = [
+            square(1, 11, building),  # outer of a campus only: hidden
+            square(5, 12, {"building:part": "yes"}),  # part outer of an estate
+            square(9, 13, building),  # outer of a campus and a building MP
+            square(13, 14, building),  # inner of a campus: GDAL emits it
+            square(17, 15, building, closed=False),  # not an area
+            square(21, 16, {}),  # untagged closed outer
+            square(25, 17, building),  # outer of an administrative boundary
+            square(29, 18, building),  # outer of a site relation only
+            square(33, 19, building),  # one of two outers of a building MP
+            square(37, 20, building),  # old-style MP takes this way's tags
+            square(41, 21, {}),  # old-style first outer without a building
+            square(45, 22, building),  # so this second outer is hidden
+            square(49, 23, building),  # created_by keeps a relation old-style
+        ]
+        relations = [
+            relation(
+                901,
+                [(11, "outer"), (13, "outer"), (14, "inner"), (15, "outer"),
+                 (16, "outer")],
+                {"type": "multipolygon", "amenity": "university"},
+            ),
+            relation(902, [(12, "outer")], {"type": "multipolygon", "landuse": "residential"}),
+            relation(903, [(13, "outer"), (19, "outer")], {"type": "multipolygon", "building": "yes"}),
+            relation(904, [(17, "outer")], {"type": "boundary", "boundary": "administrative"}),
+            relation(905, [(18, "outer")], {"type": "site", "amenity": "hospital"}),
+            relation(906, [(20, "outer")], {"type": "multipolygon"}),
+            relation(907, [(21, "outer"), (22, "outer")], {"type": "multipolygon"}),
+            relation(908, [(23, "outer")], {"type": "multipolygon", "created_by": "x"}),
+        ]
+        document = (
+            '<?xml version="1.0"?><osm version="0.6">'
+            + "".join(node for node, _ in ways)
+            + "".join(way for _, way in ways)
+            + "".join(relations)
+            + "</osm>"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source.osm"
+            source.write_text(document, encoding="utf-8")
+            for closure in (None, {"requiredRelationKeys": ["r901"]}):
+                handler = BuildingRelationHandler(expected_closure=closure)
+                handler.apply_file(str(source), locations=False)
+                handler.finalize()
+                # Tagged building relations carry their outers (w13, w19);
+                # inner, open, untagged and non-area memberships never hide
+                # a way. Old-style relations (w20, w22, w23) stay listed:
+                # conversion checks GDAL's output for the carried building.
+                self.assertEqual(
+                    handler.relation_outer_building_ways,
+                    {
+                        "w11": ["r901"],
+                        "w12": ["r902"],
+                        "w17": ["r904"],
+                        "w20": ["r906"],
+                        "w22": ["r907"],
+                        "w23": ["r908"],
+                    },
+                )
+
     def test_single_outer_and_building_part_roles_are_safe_aliases(self):
         handler = BuildingRelationHandler(
             expected_closure={"requiredRelationKeys": ["r104"]}
@@ -622,6 +711,8 @@ class BuildingRelationIngressTests(unittest.TestCase):
                     },
                     "relations": 3,
                     "ambiguousParts": 1,
+                    # r102 is an old-style multipolygon around building w10.
+                    "relationOuterBuildingWays": {"w10": ["r102"]},
                 },
             )
             self.assertEqual(
@@ -629,6 +720,7 @@ class BuildingRelationIngressTests(unittest.TestCase):
                 '{"ambiguousParts":1,"parentTags":{"w10":{"type":"building"},'
                 '"w11":{"type":"building"},"w12":{"type":"building"}},'
                 '"partParents":{"w20":"w10","w21":"w12","w22":"w12"},'
+                '"relationOuterBuildingWays":{"w10":["r102"]},'
                 '"relations":3,"schemaVersion":1}\n',
             )
 

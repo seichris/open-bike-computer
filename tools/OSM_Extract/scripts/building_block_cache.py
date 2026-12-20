@@ -109,6 +109,7 @@ def load_building_block_cache_identity(path: str | Path) -> dict[str, Any]:
             <= body["maxGeometryBufferMeters"]
         )
         or any(not _SHA256_RE.fullmatch(str(item or "")) for item in hashes)
+        or not _positive_int(body.get("extractionAlgorithmVersion"))
         or not _positive_int(body.get("normalizationAlgorithmVersion"))
         or not _positive_int(body.get("blockEncodingAlgorithmVersion"))
         or body.get("geometryEngine")

@@ -16,6 +16,10 @@ from building_source_index import BuildingSourceIndex, BuildingSourceIndexError
 from build_building_closure import output_bounds_e7
 
 
+# Relation types GDAL assembles into the multipolygons layer.
+AREA_RELATION_TYPES = frozenset({"multipolygon", "boundary"})
+
+
 def member_key(member) -> str:
     return f"{member.type}{member.ref}"
 
@@ -53,6 +57,22 @@ class BuildingRelationHandler(osmium.SimpleHandler):
         self.single_part_wrappers: set[str] = set()
         self.exact_part_geometry_sources: set[str] = set()
         self.redundant_part_sources: set[str] = set()
+        # GDAL's OSM driver never emits a closed way on its own when it is an
+        # "outer" member of an assembled multipolygon or boundary relation;
+        # only the relation geometry is reported. That is correct when the
+        # relation carries the building, but a building drawn as one outer of
+        # a campus, hospital or estate multipolygon disappears entirely. Track
+        # closed building ways and their area-relation outer memberships
+        # (independent of the closure audit, by integer id to stay small on
+        # large extracts). Relations tagged as buildings carry their outers;
+        # every other membership is listed so conversion can restore the way
+        # unless GDAL's own output shows the relation carrying a building
+        # (an old-style multipolygon takes tags from one of its outers).
+        self.closed_building_way_ids: set[int] = set()
+        self.area_outer_relations: dict[int, list[str]] = {}
+        self.building_carrier_outer_ids: set[int] = set()
+        self.relation_outer_building_ways: dict[str, list[str]] = {}
+        self.old_style_geometry_source_candidates: dict[str, set[str]] = {}
 
     def node(self, node) -> None:
         key = f"n{node.id}"
@@ -60,9 +80,14 @@ class BuildingRelationHandler(osmium.SimpleHandler):
             self.seen_nodes.add(key)
 
     def way(self, way) -> None:
+        key = f"w{way.id}"
+        if (
+            way.tags.get("building") not in (None, "", "no")
+            or way.tags.get("building:part") not in (None, "", "no")
+        ) and len(way.nodes) >= 4 and way.nodes[0].ref == way.nodes[-1].ref:
+            self.closed_building_way_ids.add(way.id)
         if not self.audit_enabled:
             return
-        key = f"w{way.id}"
         if key not in self.required_ways:
             return
         self.way_nodes[key] = [f"n{node.ref}" for node in way.nodes]
@@ -76,6 +101,18 @@ class BuildingRelationHandler(osmium.SimpleHandler):
     def relation(self, relation) -> None:
         relation_key = f"r{relation.id}"
         relation_tags = {tag.k: tag.v for tag in relation.tags}
+        old_style = is_old_style_multipolygon(relation_tags)
+        if relation_tags.get("type") in AREA_RELATION_TYPES:
+            carries_building = is_building_relation(relation_tags)
+            for member in relation.members:
+                if member.type != "w" or member.role != "outer":
+                    continue
+                if carries_building:
+                    self.building_carrier_outer_ids.add(member.ref)
+                else:
+                    self.area_outer_relations.setdefault(member.ref, []).append(
+                        relation_key
+                    )
         if self.audit_enabled:
             if relation_key not in self.required_relations:
                 return
@@ -98,6 +135,19 @@ class BuildingRelationHandler(osmium.SimpleHandler):
             # under its own way identity after conversion. Multi-outer
             # relations remain fail-closed because no one relation geometry
             # can safely stand in for an individual outer member.
+            # An old-style multipolygon (only type=multipolygon) takes its
+            # sole outer's tags and geometry in GDAL, so it hides that way
+            # exactly like a tagged building multipolygon does. It is only a
+            # fallback provider: a tagged building multipolygon keeps
+            # precedence so no existing association becomes ambiguous.
+            if (
+                old_style
+                and not is_building_relation(relation_tags)
+                and len(outer_members) == 1
+            ):
+                self.old_style_geometry_source_candidates.setdefault(
+                    outer_members[0], set()
+                ).add(relation_key)
             if (
                 relation_tags.get("type") == "multipolygon"
                 and is_building_relation(relation_tags)
@@ -215,6 +265,18 @@ class BuildingRelationHandler(osmium.SimpleHandler):
         their own building tags. Redundant wrappers need an exact tagged
         source for their sole member and no other explicit associations.
         """
+
+        # A building way that is an outer of a tagged building multipolygon
+        # is represented by that relation's geometry (and, as a type=building
+        # outline, by parentGeometrySources).
+        self.relation_outer_building_ways = {
+            f"w{way_id}": sorted(set(self.area_outer_relations[way_id]))
+            for way_id in self.closed_building_way_ids
+            if way_id in self.area_outer_relations
+            and way_id not in self.building_carrier_outer_ids
+        }
+        for parent, sources in self.old_style_geometry_source_candidates.items():
+            self.parent_geometry_source_candidates.setdefault(parent, sources)
 
         if self.audit_enabled:
             self._coalesce_duplicate_part_memberships()
@@ -610,6 +672,20 @@ def _building_tag_state(tags: dict[str, str] | None, key: str) -> str:
     return "0" if tags.get(key) in (None, "", "no") else "1"
 
 
+def is_old_style_multipolygon(tags: dict[str, str]) -> bool:
+    """Whether GDAL 3.4 tags this multipolygon from one of its tagged outers.
+
+    Probed against the pinned worker GDAL: only ``type`` and ``created_by``
+    leave a relation untagged; any other key (even ``source`` or ``note``)
+    makes GDAL keep the relation's own tags.
+    """
+
+    return tags.get("type") == "multipolygon" and set(tags) <= {
+        "type",
+        "created_by",
+    }
+
+
 def is_building_relation(tags: dict[str, str]) -> bool:
     return (
         tags.get("type") == "building"
@@ -693,6 +769,10 @@ def main() -> None:
     if handler.parent_geometry_sources:
         result["parentGeometrySources"] = dict(
             sorted(handler.parent_geometry_sources.items())
+        )
+    if handler.relation_outer_building_ways:
+        result["relationOuterBuildingWays"] = dict(
+            sorted(handler.relation_outer_building_ways.items())
         )
     if closure_audit is not None:
         result["closureAudit"] = closure_audit

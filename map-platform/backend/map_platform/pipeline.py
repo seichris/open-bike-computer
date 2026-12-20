@@ -6690,6 +6690,7 @@ class MapBuildPipeline:
                 summary["blockCache"]["geometryBufferMeters"],
                 summary["blockCache"]["relationRetryBufferMeters"],
                 summary["blockCache"]["maxGeometryBufferMeters"],
+                summary["blockCache"]["extractionAlgorithmVersion"],
                 summary["blockCache"]["normalizationAlgorithmVersion"],
                 summary["blockCache"]["blockEncodingAlgorithmVersion"],
                 summary["blockCache"]["sourceIndex"]["schemaVersion"],

@@ -214,6 +214,26 @@ A missing or non-unique geometry provider, a part outside every declared
 outline tolerance, or a part shared across different building relations still
 fails closed.
 
+GDAL also never reports a closed way on its own while it is an `outer` of an
+assembled multipolygon or boundary relation. When that relation is not itself
+a building (a university campus, a hospital site, an estate), every building
+drawn as one of its outers would vanish, including explicit `type=building`
+outlines. The relation index therefore lists each closed building way that is
+an outer of an area relation not tagged as a building, with those relations,
+as `relationOuterBuildingWays`. `restore_relation_buildings.py` copies exactly
+those ways and their present nodes into a relation-free PBF, `ogr2ogr`
+converts it with the same options to `*_relation_buildings.geojson`, and
+`extract_features.py` adds a way only when GDAL's own output lost it: the way
+is absent (a relation cut by clipping leaves its ways in place) and none of
+its relations was emitted carrying a building. GDAL 3.4 gives an old-style
+multipolygon (tagged only `type`/`created_by`) the tags of a tagged outer, so
+such a relation can carry the footprint itself; deciding from the output
+avoids re-implementing that heuristic. A sole outer of an old-style
+multipolygon is also a fallback geometry provider for an explicit outline,
+after any tagged building multipolygon. Every layer sees restored buildings
+like any other closed building way. The building block cache binds this
+through `extractionAlgorithmVersion` 2.
+
 Buildings are clipped only when FMB blocks are emitted; new clip edges receive
 a cleared wall bit so adjacent blocks do not render artificial seam facades.
 Plan-aware builds cache the canonical FMB building section for each global

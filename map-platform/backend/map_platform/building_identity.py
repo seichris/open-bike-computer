@@ -13,7 +13,10 @@ from .map_buildings import BUILDING_PROFILE_VERSION
 
 
 BUILDING_PREPROCESSING_IDENTITY_SCHEMA_VERSION = 1
-BUILDING_EXTRACTION_ALGORITHM_VERSION = 1
+# v2 restores buildings GDAL reports only through a non-building
+# multipolygon/boundary relation's geometry (campus, hospital and estate
+# outers). The block cache binds this version: a v1 section omits them.
+BUILDING_EXTRACTION_ALGORITHM_VERSION = 2
 BUILDING_SOURCE_INDEX_SCHEMA_VERSION = 1
 # v3 excludes multipolygons for other mapped features from building-parent
 # closure, so an unrelated clipped relation cannot poison a source index.
@@ -199,6 +202,7 @@ def selected_building_block_cache_identity(
         "geometryBufferMeters": scope_policy["geometryBufferMeters"],
         "relationRetryBufferMeters": scope_policy["relationRetryBufferMeters"],
         "maxGeometryBufferMeters": scope_policy["maxGeometryBufferMeters"],
+        "extractionAlgorithmVersion": BUILDING_EXTRACTION_ALGORITHM_VERSION,
         "normalizationAlgorithmVersion": BUILDING_NORMALIZATION_ALGORITHM_VERSION,
         "blockEncodingAlgorithmVersion": (
             BUILDING_PAGES_BLOCK_ENCODING_ALGORITHM_VERSION

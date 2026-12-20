@@ -33,6 +33,8 @@ from building_pipeline import (
     collect_building_features,
     load_relation_index,
     load_rules,
+    merge_relation_suppressed_buildings,
+    relation_outer_building_ways,
     prepare_buildings,
     projected_selection_geometry,
 )
@@ -124,6 +126,7 @@ if args.output_blocks is not None and args.renderer_format != 5:
 LINES_INPUT_FILE = "{}_lines.geojson".format(args.geojson_prefix)
 POLYGONS_INPUT_FILE = "{}_polygons.geojson".format(args.geojson_prefix)
 POINTS_INPUT_FILE = "{}_points.geojson".format(args.geojson_prefix)
+RELATION_BUILDINGS_INPUT_FILE = "{}_relation_buildings.geojson".format(args.geojson_prefix)
 CONF_FEATURES = '../conf/conf_extract.yaml'
 CONF_STYLES = '../conf/conf_styles.yaml'
 CONF_POIS = '../conf/poi_categories.yaml'
@@ -386,6 +389,17 @@ print("  Step 1/5 reading lines files")
 lines = json.load( open( LINES_INPUT_FILE, "r"))
 print("  Step 2/5 reading polygons files")
 polygons = json.load( open( POLYGONS_INPUT_FILE, "r"))
+if os.path.isfile(RELATION_BUILDINGS_INPUT_FILE):
+    # Buildings GDAL reported only through a non-building relation's geometry
+    # (see restore_relation_buildings.py) rejoin the polygon layer under their
+    # own way identity, so every map layer sees them like any closed building.
+    with open(RELATION_BUILDINGS_INPUT_FILE, "r") as restored_file:
+        restored_buildings = json.load(restored_file)["features"]
+    with open(f"{args.geojson_prefix}_building_relations.json", "r") as relations_file:
+        outer_relations = relation_outer_building_ways(json.load(relations_file))
+    polygons["features"] = merge_relation_suppressed_buildings(
+        polygons["features"], restored_buildings, outer_relations
+    )
 points = {"features": []}
 if includes_pois:
     print("  Step 2/5 reading points file")
