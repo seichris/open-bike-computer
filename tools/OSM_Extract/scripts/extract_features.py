@@ -23,6 +23,7 @@ from label_pipeline import join_named_roads, normalize_preferred_languages, prep
 from block_progress import BlockProgressReporter
 from building_pipeline import (
     clip_buildings,
+    fit_block_building_records,
     collect_building_features,
     load_relation_index,
     load_rules,
@@ -44,6 +45,7 @@ from poi_pipeline import (
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from itertools import product
 from shapely import box
+from shapely.strtree import STRtree
 from shapely.geometry import shape
 import argparse, hashlib, json, yaml
 import os, sys, threading, time
@@ -136,7 +138,17 @@ includes_buildings = args.renderer_format >= 3
 includes_pois = args.renderer_format == 5
 
 
-def fail_building_preprocess(code, message):
+def building_failure_payload(code, message, diagnostic=None):
+    payload = {
+        "code": code,
+        "message": str(message)[:1024],
+    }
+    if diagnostic is not None:
+        payload["diagnostic"] = diagnostic
+    return payload
+
+
+def fail_building_preprocess(code, message, diagnostic=None):
     """Emit a machine-readable target-3 preflight failure before exiting.
 
     Scope-plan, relation-closure, and calibration validation happens before
@@ -149,10 +161,7 @@ def fail_building_preprocess(code, message):
     print(
         "BUILDING_PREPROCESS_FAILURE:"
         + json.dumps(
-            {
-                "code": code,
-                "message": str(message)[:1024],
-            },
+            building_failure_payload(code, message, diagnostic),
             sort_keys=True,
             separators=(",", ":"),
         ),
@@ -178,13 +187,15 @@ def fail_generic_geometry(error):
 
 
 def fail_poi(error):
+    diagnostic = error.diagnostic() if isinstance(error, MapFormatError) else None
     print(
         "POI_FAILURE:"
         + json.dumps(
-            {
-                "code": getattr(error, "code", "poi_artifact_validation_failed"),
-                "message": str(error)[:1024],
-            },
+            building_failure_payload(
+                getattr(error, "code", "poi_artifact_validation_failed"),
+                error,
+                diagnostic,
+            ),
             sort_keys=True,
             separators=(",", ":"),
         ),
@@ -437,6 +448,52 @@ building_cache_generation_seconds = 0.0
 # block loop; cache workers fold their counts in under the lock.
 geometry_diagnostics = {}
 geometry_diagnostics_lock = threading.Lock()
+def report_building_coalescing(report):
+    """Print a block this run coalesced; the counters also stay in its stats."""
+    print(
+        "BUILDING_BLOCK_COALESCED:"
+        + json.dumps(report, sort_keys=True, separators=(",", ":")),
+        flush=True,
+    )
+
+
+def densest_blocks_first(buildings, positions):
+    """Order blocks by how many building footprints reach them, densest first.
+
+    The output does not depend on this order: each block is encoded on its own
+    and stored by position. Starting with the densest blocks surfaces a
+    deterministic per-block limit failure at the start of the cache pass
+    instead of after every other block of the chunk has been encoded.
+    """
+    positions = list(positions)
+    geometries = [
+        building.geometry
+        for building in buildings
+        if building.resolved is not None and (building.extrude or building.flat_base)
+    ]
+    if len(positions) < 2 or not geometries:
+        return positions
+    tree = STRtree(geometries)
+    counts = {
+        position: len(
+            tree.query(box(position[0], position[1], position[0] + 4096, position[1] + 4096))
+        )
+        for position in positions
+    }
+    return sorted(positions, key=lambda position: (-counts[position], position))
+
+
+def fit_block_buildings(records, stats, min_x, min_y):
+    records, stats, coalescing = fit_block_building_records(
+        records,
+        stats,
+        allow_dense=args.allow_dense_building_blocks,
+        min_x=min_x,
+        min_y=min_y,
+    )
+    if coalescing is not None:
+        report_building_coalescing(coalescing)
+    return records, stats
 if includes_buildings:
     rules_path = os.path.join(os.path.dirname(__file__), "..", "conf", "building_height_rules.yaml")
     building_rules, building_rules_sha256 = load_rules(rules_path)
@@ -686,9 +743,15 @@ if includes_buildings:
                         merge_geometry_diagnostics(
                             geometry_diagnostics, block_diagnostics
                         )
-                    section, section_metadata = encode_building_section(
-                        records, allow_dense=args.allow_dense_building_blocks
-                    )
+                    try:
+                        records, block_stats = fit_block_buildings(
+                            records, block_stats, min_x, min_y
+                        )
+                        section, section_metadata = encode_building_section(
+                            records, allow_dense=args.allow_dense_building_blocks
+                        )
+                    except MapFormatError as exc:
+                        raise exc.with_block(min_x, min_y)
                     if (
                         section_metadata["buildings"] != block_stats["recordCount"]
                         or section_metadata["buildingPoints"]
@@ -716,24 +779,34 @@ if includes_buildings:
             with ThreadPoolExecutor(max_workers=worker_count) as executor:
                 futures = [
                     executor.submit(materialize_building_block, position)
-                    for position in missing_building_blocks
+                    for position in densest_blocks_first(
+                        buildings, missing_building_blocks
+                    )
                 ]
-                for future in as_completed(futures):
-                    position, entry = future.result()
-                    building_block_cache_entries[position] = entry
-                    building_cache_report[
-                        "builtCount" if entry.outcome == "built" else "raceHitCount"
-                    ] += 1
-                    building_cache_report["lockWaitMilliseconds"] += max(
-                        0,
-                        int(round(entry.lock_wait_seconds * 1000)),
-                    )
-                    completed += 1
-                    publish_preprocess_progress(
-                        "building_cache_generation",
-                        completed,
-                        len(missing_building_blocks),
-                    )
+                try:
+                    for future in as_completed(futures):
+                        position, entry = future.result()
+                        building_block_cache_entries[position] = entry
+                        building_cache_report[
+                            "builtCount" if entry.outcome == "built" else "raceHitCount"
+                        ] += 1
+                        building_cache_report["lockWaitMilliseconds"] += max(
+                            0,
+                            int(round(entry.lock_wait_seconds * 1000)),
+                        )
+                        completed += 1
+                        publish_preprocess_progress(
+                            "building_cache_generation",
+                            completed,
+                            len(missing_building_blocks),
+                        )
+                except BaseException:
+                    # A block limit failure is deterministic. Cancel the
+                    # queued blocks instead of encoding the rest of the chunk
+                    # before reporting it; running blocks finish normally.
+                    for pending in futures:
+                        pending.cancel()
+                    raise
             building_cache_generation_seconds = (
                 time.perf_counter() - cache_generation_started
             )
@@ -751,7 +824,11 @@ if includes_buildings:
         print(
             "BUILDING_PREPROCESS_FAILURE:"
             + json.dumps(
-                {"code": code, "message": str(exc)},
+                building_failure_payload(
+                    code,
+                    exc,
+                    exc.diagnostic() if isinstance(exc, MapFormatError) else None,
+                ),
                 sort_keys=True,
                 separators=(",", ":"),
             ),
@@ -836,6 +913,11 @@ building_totals = {
     "inheritedHeightCount": 0,
     "localMedianHeightCount": 0,
     "classDefaultHeightCount": 0,
+    # Blocks whose records were coalesced to fit the per-block limits,
+    # whether encoded by this run or read back from the block cache.
+    "coalescedBlockCount": 0,
+    "coalescedRecordCount": 0,
+    "coalescedSourceRecordCount": 0,
 }
 
 building_block_encoding_started = (
@@ -886,6 +968,12 @@ for init_x, init_y in progress.track(block_positions):
                     min_y,
                     geometry_diagnostics=geometry_diagnostics,
                 )
+                try:
+                    clipped_buildings, building_block_stats = fit_block_buildings(
+                        clipped_buildings, building_block_stats, min_x, min_y
+                    )
+                except MapFormatError as exc:
+                    fail_building_preprocess(exc.code, exc, exc.diagnostic())
         building_record_count = building_block_stats.get("recordCount", 0)
         poi_block_records = poi_records_by_block.get((min_x, min_y), ())
         if (
@@ -993,11 +1081,12 @@ for init_x, init_y in progress.track(block_positions):
                 **fmb_kwargs,
             )
         except MapFormatError as exc:
+            exc.with_block(min_x, min_y)
             if getattr(exc, "code", "").startswith("poi_"):
                 fail_poi(exc)
             if not includes_buildings:
                 raise
-            fail_building_preprocess(exc.code, exc)
+            fail_building_preprocess(exc.code, exc, exc.diagnostic())
         fmb_writing_seconds += time.perf_counter() - block_write_started
         if font_builder is not None:
             label_totals["blocks"] += 1
@@ -1021,6 +1110,14 @@ for init_x, init_y in progress.track(block_positions):
                 "localMedianHeightCount", "classDefaultHeightCount",
             ):
                 building_totals[key] += building_block_stats[key]
+            if building_block_stats.get("coalescedRecordCount"):
+                building_totals["coalescedBlockCount"] += 1
+                building_totals["coalescedRecordCount"] += building_block_stats[
+                    "coalescedRecordCount"
+                ]
+                building_totals["coalescedSourceRecordCount"] += (
+                    building_block_stats["coalescedSourceRecordCount"]
+                )
             building_totals["maximumBlockRecords"] = max(
                 building_totals["maximumBlockRecords"],
                 building_block_stats["recordCount"],

@@ -531,6 +531,46 @@ class BinaryMapFormatTests(unittest.TestCase):
             encode_building_section([building] * (MAX_BLOCK_BUILDINGS + 1))
         self.assertEqual(raised.exception.code, "building_artifact_too_large")
 
+    def test_limit_failures_carry_a_bounded_operator_diagnostic(self):
+        _polygon, _road, building = golden_features()
+        with self.assertRaises(MapFormatLimitError) as records:
+            encode_building_section([building] * (MAX_BLOCK_BUILDINGS + 5))
+        self.assertEqual(
+            records.exception.with_block(-4096, 6664192).diagnostic(),
+            {
+                "subtype": "building_records",
+                "measured": MAX_BLOCK_BUILDINGS + 5,
+                "limit": MAX_BLOCK_BUILDINGS,
+                "block": [-4096, 6664192],
+            },
+        )
+        # The innermost block wins; a later attachment does not overwrite it.
+        records.exception.with_block(0, 0)
+        self.assertEqual(records.exception.diagnostic()["block"], [-4096, 6664192])
+
+        large = dict(building)
+        large["rings"] = [
+            {
+                "flags": 0,
+                "points": [(index, index % 2) for index in range(2_000)],
+                "walls": [True] * 2_000,
+            }
+        ]
+        with self.assertRaises(MapFormatLimitError) as points:
+            encode_building_section([large] * 66)
+        self.assertEqual(points.exception.code, "building_artifact_too_large")
+        self.assertEqual(
+            points.exception.diagnostic(),
+            {"subtype": "building_points", "measured": 132_000, "limit": 131_072},
+        )
+
+        with self.assertRaises(PoiMapFormatLimitError) as pois:
+            encode_poi_section([(0, 0, 1, 0, 0, 0)] * (MAX_BLOCK_POIS + 1))
+        self.assertEqual(pois.exception.diagnostic()["subtype"], "poi_records")
+
+        # Free-form validation failures have no structured diagnostic.
+        self.assertIsNone(MapFormatError("building ring is invalid").diagnostic())
+
     def test_opt_in_dense_fmb_v4_retains_all_records_with_a_bounded_ceiling(self):
         _polygon, _road, building = golden_features()
         records = [building] * MAX_DENSE_BLOCK_BUILDINGS

@@ -43,7 +43,16 @@ from building_calibration_cache import (
 )
 from feature_types import get_type_id
 from funcs import parse_tags
-from map_format import MAX_BUILDING_RINGS
+from map_format import (
+    LIMIT_SUBTYPE_BUILDING_POINTS,
+    LIMIT_SUBTYPE_BUILDING_RECORDS,
+    MAX_BLOCK_BUILDINGS,
+    MAX_BUILDING_POINTS,
+    MAX_BUILDING_RINGS,
+    MAX_DENSE_BLOCK_BUILDINGS,
+    MAX_DENSE_BUILDING_POINTS,
+    MapFormatLimitError,
+)
 
 
 BUILDING_PROFILE_VERSION = 1
@@ -53,6 +62,11 @@ RELATION_PARENT_TOLERANCE_METERS = 0.25
 RING_FLAG_HOLE = 1 << 0
 EARTH_RADIUS_METERS = 6_378_137
 MAX_BUILDING_COMPLEXITY_PRODUCT = 9_000_000_000_000_000
+# A coalesced record stays far below the firmware's per-record render bound
+# (kMaximumRenderedBuildingPointsPerRecord = 1024, which skips larger records)
+# so every coalesced building is still drawn and extruded on the device.
+COALESCED_BUILDING_MAXIMUM_POINTS = 256
+FIRMWARE_RENDERED_BUILDING_MAXIMUM_POINTS = 1024
 
 
 @dataclass(frozen=True)
@@ -1197,3 +1211,395 @@ def _canonical_rotation(
 ) -> tuple[list[tuple[int, int]], int]:
     rotation = min(range(len(points)), key=lambda index: (points[index], points[(index + 1) % len(points)]))
     return points[rotation:] + points[:rotation], rotation
+
+
+def block_building_limits(*, allow_dense: bool) -> tuple[int, int]:
+    """Return the FMB v4 per-block (record, point) limits the reader enforces."""
+    if allow_dense:
+        return MAX_DENSE_BLOCK_BUILDINGS, MAX_DENSE_BUILDING_POINTS
+    return MAX_BLOCK_BUILDINGS, MAX_BUILDING_POINTS
+
+
+def building_record_point_count(records: Iterable[Mapping[str, Any]]) -> int:
+    return sum(len(ring["points"]) for record in records for ring in record["rings"])
+
+
+def building_block_stats(
+    records: list[dict[str, Any]],
+    *,
+    dropped_hole_count: int,
+) -> dict[str, int]:
+    """Recompute clip_buildings' block statistics from final records."""
+    provenance_counts = {name + "Count": 0 for name in PROVENANCE_NAMES.values()}
+    emitted = 0
+    suppressed = 0
+    for record in records:
+        provenance_counts[
+            PROVENANCE_NAMES[HeightProvenance(int(record["provenance"]))] + "Count"
+        ] += 1
+        for ring in record["rings"]:
+            walls = sum(1 for wall in ring["walls"] if wall)
+            emitted += walls
+            suppressed += len(ring["walls"]) - walls
+    return {
+        "recordCount": len(records),
+        "pointCount": building_record_point_count(records),
+        "emittedWallCount": emitted,
+        "suppressedWallCount": suppressed,
+        "droppedHoleCount": dropped_hole_count,
+        **provenance_counts,
+    }
+
+
+def fit_block_building_records(
+    records: list[dict[str, Any]],
+    stats: dict[str, int],
+    *,
+    allow_dense: bool,
+    min_x: int,
+    min_y: int,
+) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, int] | None]:
+    """Make one block's building records fit the FMB v4 per-block limits.
+
+    Blocks within the limits are returned unchanged, byte for byte, so every
+    existing block and cache entry keeps its content. Only a block over a
+    limit is coalesced: touching buildings with the same class, flags, height
+    provenance and heights become one record with the same footprint and
+    height. Nothing is dropped, simplified or re-heighted; only the hidden
+    shared walls between equal-height neighbors disappear.
+
+    The per-block limit belongs to one 4096 m block, so splitting the chunk
+    cannot help. A block still over a limit after coalescing raises a typed,
+    deterministic MapFormatLimitError carrying the subtype, block origin,
+    measured value and limit.
+    """
+    maximum_records, maximum_points = block_building_limits(allow_dense=allow_dense)
+    points_before = building_record_point_count(records)
+    if len(records) <= maximum_records and points_before <= maximum_points:
+        return records, stats, None
+    coalesced, merged_records, merged_sources = coalesce_touching_building_records(
+        records
+    )
+    points_after = building_record_point_count(coalesced)
+    report = {
+        "blockMinX": int(min_x),
+        "blockMinY": int(min_y),
+        "recordsBefore": len(records),
+        "recordsAfter": len(coalesced),
+        "pointsBefore": points_before,
+        "pointsAfter": points_after,
+        "coalescedRecordCount": merged_records,
+        "coalescedSourceRecordCount": merged_sources,
+    }
+    if len(coalesced) > maximum_records:
+        raise MapFormatLimitError(
+            "building record count exceeds FMB v4 limits",
+            subtype=LIMIT_SUBTYPE_BUILDING_RECORDS,
+            measured=len(coalesced),
+            limit=maximum_records,
+            block=(min_x, min_y),
+            measured_before_coalescing=len(records),
+        )
+    if points_after > maximum_points:
+        raise MapFormatLimitError(
+            "building point count exceeds FMB v4 limits",
+            subtype=LIMIT_SUBTYPE_BUILDING_POINTS,
+            measured=points_after,
+            limit=maximum_points,
+            block=(min_x, min_y),
+            measured_before_coalescing=points_before,
+        )
+    return (
+        coalesced,
+        {
+            **building_block_stats(
+                coalesced,
+                dropped_hole_count=int(stats.get("droppedHoleCount", 0)),
+            ),
+            # Carried with the block (and its cache entry) so every later
+            # assembly of this block still reports the coalescing.
+            "coalescedRecordCount": merged_records,
+            "coalescedSourceRecordCount": merged_sources,
+        },
+        report,
+    )
+
+
+def coalesce_touching_building_records(
+    records: list[dict[str, Any]],
+    *,
+    maximum_record_points: int = COALESCED_BUILDING_MAXIMUM_POINTS,
+) -> tuple[list[dict[str, Any]], int, int]:
+    """Merge edge-sharing records with identical metadata, deterministically.
+
+    Returns the new record list, the number of coalesced records and the
+    number of source records they replace. A candidate is merged only when
+    the union is one valid polygon on the same integer grid, keeps at most
+    MAX_BUILDING_RINGS rings and maximum_record_points points, and every
+    resulting edge inherits a wall flag from a source edge; otherwise the
+    source records are kept unchanged.
+    """
+    if maximum_record_points >= FIRMWARE_RENDERED_BUILDING_MAXIMUM_POINTS:
+        raise ValueError("coalesced records must stay renderable on the device")
+    polygons = [_record_polygon(record) for record in records]
+    groups: dict[tuple[int, ...], list[int]] = defaultdict(list)
+    for index, record in enumerate(records):
+        if polygons[index] is None:
+            continue
+        groups[
+            (
+                int(record["type_id"]),
+                int(record["flags"]),
+                int(record["provenance"]),
+                int(record["height_dm"]),
+                int(record["minimum_height_dm"]),
+            )
+        ].append(index)
+    consumed = [False] * len(records)
+    output: list[dict[str, Any]] = []
+    merged_records = 0
+    merged_sources = 0
+    for key in sorted(groups):
+        members = groups[key]
+        if len(members) < 2:
+            continue
+        tree = STRtree([polygons[index] for index in members])
+        for index in members:
+            if consumed[index]:
+                continue
+            consumed[index] = True
+            component = [index]
+            merged = polygons[index]
+            frontier = [index]
+            while frontier:
+                current = frontier.pop(0)
+                current_polygon = polygons[current]
+                for position in sorted(int(value) for value in tree.query(current_polygon)):
+                    candidate = members[position]
+                    if consumed[candidate]:
+                        continue
+                    candidate_polygon = polygons[candidate]
+                    if not _shares_edge(
+                        current_polygon, candidate_polygon
+                    ) or not merged.touches(candidate_polygon):
+                        continue
+                    trial = _integer_union(merged, candidate_polygon)
+                    if (
+                        trial is None
+                        or len(trial.interiors) + 1 > MAX_BUILDING_RINGS
+                        or _polygon_point_count(trial) > maximum_record_points
+                    ):
+                        continue
+                    merged = trial
+                    consumed[candidate] = True
+                    component.append(candidate)
+                    frontier.append(candidate)
+            if len(component) == 1:
+                consumed[index] = False
+                continue
+            record = _coalesced_record(
+                [records[item] for item in component],
+                merged,
+                maximum_record_points=maximum_record_points,
+            )
+            if record is None:
+                for item in component:
+                    consumed[item] = False
+                continue
+            output.append(record)
+            merged_records += 1
+            merged_sources += len(component)
+            for item in component:
+                consumed[item] = True
+    output.extend(record for index, record in enumerate(records) if not consumed[index])
+    output.sort(
+        key=lambda item: (
+            item["bbox"], item["height_dm"], item["source_key"], item["flags"]
+        )
+    )
+    return output, merged_records, merged_sources
+
+
+def _record_polygon(record: Mapping[str, Any]) -> Polygon | None:
+    rings = record.get("rings") or []
+    if not rings or int(rings[0].get("flags", 0)) != 0:
+        return None
+    try:
+        polygon = Polygon(
+            [tuple(point) for point in rings[0]["points"]],
+            [[tuple(point) for point in ring["points"]] for ring in rings[1:]],
+        )
+    except (TypeError, ValueError):
+        return None
+    if polygon.is_empty or not polygon.is_valid or polygon.area <= 0:
+        return None
+    return polygon
+
+
+def _shares_edge(first: Polygon, second: Polygon) -> bool:
+    """True when the footprints meet along a wall without overlapping."""
+    if not first.touches(second):
+        return False
+    return first.boundary.intersection(second.boundary).length > 0
+
+
+def _integer_union(first: Polygon, second: Polygon) -> Polygon | None:
+    union = unary_union([first, second])
+    if not isinstance(union, Polygon) or union.is_empty or not union.is_valid:
+        return None
+    for ring in (union.exterior, *union.interiors):
+        for x, y in ring.coords:
+            if not float(x).is_integer() or not float(y).is_integer():
+                return None
+    return union
+
+
+def _polygon_point_count(polygon: Polygon) -> int:
+    return sum(
+        len(ring.coords) - 1 for ring in (polygon.exterior, *polygon.interiors)
+    )
+
+
+def _coalesced_record(
+    members: list[dict[str, Any]],
+    polygon: Polygon,
+    *,
+    maximum_record_points: int,
+) -> dict[str, Any] | None:
+    exact_walls: dict[tuple[tuple[int, int], tuple[int, int]], bool] = {}
+    source_edges: list[tuple[tuple[int, int], tuple[int, int], bool]] = []
+    for member in members:
+        for ring in member["rings"]:
+            points = [(int(x), int(y)) for x, y in ring["points"]]
+            for index, start in enumerate(points):
+                end = points[(index + 1) % len(points)]
+                wall = bool(ring["walls"][index])
+                for edge in ((start, end), (end, start)):
+                    exact_walls[edge] = exact_walls.get(edge, False) or wall
+                source_edges.append((start, end, wall))
+    oriented = orient(polygon, sign=1.0)
+    rings: list[tuple[float, dict[str, Any]]] = []
+    for ring_index, ring in enumerate((oriented.exterior, *oriented.interiors)):
+        coordinates = [(int(x), int(y)) for x, y in ring.coords]
+        if len(coordinates) > 1 and coordinates[0] == coordinates[-1]:
+            coordinates.pop()
+        walls: list[bool] = []
+        for index, start in enumerate(coordinates):
+            end = coordinates[(index + 1) % len(coordinates)]
+            wall = exact_walls.get((start, end))
+            if wall is None:
+                wall = _wall_from_containing_edge(start, end, source_edges)
+            if wall is None:
+                return None
+            walls.append(wall)
+        coordinates, walls = _without_collinear_vertices(coordinates, walls)
+        if len(coordinates) < 3 or len(coordinates) > 65535:
+            return None
+        coordinates, rotation = _canonical_rotation(coordinates)
+        walls = walls[rotation:] + walls[:rotation]
+        rings.append(
+            (
+                abs(Polygon(ring).area),
+                {
+                    "flags": RING_FLAG_HOLE if ring_index > 0 else 0,
+                    "points": coordinates,
+                    "walls": walls,
+                },
+            )
+        )
+    outer, holes = rings[0], rings[1:]
+    holes.sort(key=lambda item: (-item[0], tuple(item[1]["points"])))
+    selected = [outer[1], *(item[1] for item in holes)]
+    if len(selected) > MAX_BUILDING_RINGS:
+        return None
+    if sum(len(ring["points"]) for ring in selected) > maximum_record_points:
+        return None
+    first = members[0]
+    if int(first["flags"]) & BUILDING_FLAG_FLAT_BASE and any(
+        wall for ring in selected for wall in ring["walls"]
+    ):
+        return None
+    bounds = [point for ring in selected for point in ring["points"]]
+    return {
+        "type_id": first["type_id"],
+        "flags": first["flags"],
+        "provenance": first["provenance"],
+        "height_dm": first["height_dm"],
+        "minimum_height_dm": first["minimum_height_dm"],
+        "bbox": (
+            min(point[0] for point in bounds),
+            min(point[1] for point in bounds),
+            max(point[0] for point in bounds),
+            max(point[1] for point in bounds),
+        ),
+        "rings": selected,
+        "source_key": (
+            min(str(member["source_key"]) for member in members)
+            + f"+{len(members) - 1}"
+        ),
+    }
+
+
+def _wall_from_containing_edge(
+    start: tuple[int, int],
+    end: tuple[int, int],
+    source_edges: list[tuple[tuple[int, int], tuple[int, int], bool]],
+) -> bool | None:
+    """Return the wall flag of the source edge that contains a split edge."""
+    found = None
+    for source_start, source_end, wall in source_edges:
+        if _point_on_segment(start, source_start, source_end) and _point_on_segment(
+            end, source_start, source_end
+        ):
+            if found is not None and found != wall:
+                return None
+            found = wall
+    return found
+
+
+def _point_on_segment(
+    point: tuple[int, int],
+    start: tuple[int, int],
+    end: tuple[int, int],
+) -> bool:
+    cross = (end[0] - start[0]) * (point[1] - start[1]) - (
+        end[1] - start[1]
+    ) * (point[0] - start[0])
+    if cross != 0:
+        return False
+    return (
+        min(start[0], end[0]) <= point[0] <= max(start[0], end[0])
+        and min(start[1], end[1]) <= point[1] <= max(start[1], end[1])
+    )
+
+
+def _without_collinear_vertices(
+    points: list[tuple[int, int]],
+    walls: list[bool],
+) -> tuple[list[tuple[int, int]], list[bool]]:
+    """Drop a vertex between two collinear edges that share a wall flag.
+
+    The footprint and every emitted wall stay identical; only the vertex left
+    behind where a shared wall used to meet the facade disappears.
+    """
+    changed = True
+    while changed and len(points) > 3:
+        changed = False
+        for index in range(len(points)):
+            previous = points[index - 1]
+            current = points[index]
+            following = points[(index + 1) % len(points)]
+            cross = (current[0] - previous[0]) * (following[1] - current[1]) - (
+                current[1] - previous[1]
+            ) * (following[0] - current[0])
+            same_direction = (
+                (current[0] - previous[0]) * (following[0] - current[0])
+                + (current[1] - previous[1]) * (following[1] - current[1])
+            ) > 0
+            if cross == 0 and same_direction and walls[index - 1] == walls[index]:
+                del points[index]
+                del walls[index]
+                # walls[index - 1] already covers previous -> following.
+                changed = True
+                break
+    return points, walls

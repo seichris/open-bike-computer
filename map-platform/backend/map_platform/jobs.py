@@ -47,6 +47,20 @@ class JobRecordEnumerationError(RuntimeError):
         )
 
 
+class MapJobNotReadyForReceiptError(ValueError):
+    """A new download receipt was sent for a job that is no longer ready.
+
+    The job has ended (expired, failed or cancelled) or is still running, so
+    no artifact can be downloaded from it. This is a conflict with the job's
+    state, not a malformed request, and retrying it cannot succeed while the
+    job stays in that state.
+    """
+
+    def __init__(self, status: str) -> None:
+        super().__init__("map job is not ready")
+        self.status = status
+
+
 class UnsupportedRendererTargetError(ValueError):
     code = "unsupported_renderer_target"
 
@@ -2158,8 +2172,17 @@ class MapJobService:
         job = self.get_job_for_installation(job_id, client_installation_id)
         if job.client_installation_id is None:
             raise ValueError("legacy unowned jobs cannot store download receipts")
+        # A receipt the server already accepted stays accepted after the job
+        # expires: replaying it is an idempotent success, so a client that
+        # lost the acknowledgment can settle it instead of retrying forever.
+        replayed_receipt_id = payload.get("receiptId")
+        if isinstance(replayed_receipt_id, str) and any(
+            existing.receipt_id == replayed_receipt_id
+            for existing in job.download_receipts
+        ):
+            return job
         if job.status != JobStatus.READY:
-            raise ValueError("map job is not ready")
+            raise MapJobNotReadyForReceiptError(job.status.value)
         required_fields = {"receiptId", "artifactFormat", "bytes"}
         if not required_fields.issubset(payload) or not set(payload).issubset(
             required_fields | {"sha256"}

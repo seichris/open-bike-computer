@@ -37,6 +37,13 @@ _BLOCK_STATS_KEYS = {
     "classDefaultHeightCount",
     "sectionBytes",
 }
+# Present only on a block whose records were coalesced to fit the FMB v4
+# per-block limits, so a cache hit still reports that coalescing. Blocks
+# within the limits keep exactly the keys above.
+_BLOCK_COALESCING_STATS_KEYS = {
+    "coalescedRecordCount",
+    "coalescedSourceRecordCount",
+}
 
 
 class BuildingBlockCacheError(RuntimeError):
@@ -297,7 +304,8 @@ class BuildingBlockCache:
     def _validate_stats(value: Any, section_bytes: int) -> dict[str, int]:
         if (
             not isinstance(value, Mapping)
-            or set(value) != _BLOCK_STATS_KEYS
+            or set(value)
+            not in (_BLOCK_STATS_KEYS, _BLOCK_STATS_KEYS | _BLOCK_COALESCING_STATS_KEYS)
             or any(
                 isinstance(item, bool) or not isinstance(item, int) or item < 0
                 for item in value.values()
@@ -314,9 +322,17 @@ class BuildingBlockCache:
                 )
             )
             != value.get("recordCount")
+            or (
+                "coalescedRecordCount" in value
+                and not (
+                    1 <= value["coalescedRecordCount"] <= value["recordCount"]
+                    and value["coalescedSourceRecordCount"]
+                    >= 2 * value["coalescedRecordCount"]
+                )
+            )
         ):
             raise BuildingBlockCacheError("building block statistics are invalid")
-        return {key: int(value[key]) for key in sorted(_BLOCK_STATS_KEYS)}
+        return {key: int(value[key]) for key in sorted(value)}
 
     @staticmethod
     def _block_coordinates(min_x: int, min_y: int) -> tuple[int, int]:

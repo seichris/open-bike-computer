@@ -26,6 +26,7 @@ MAX_BUILDING_RINGS = 32
 MAX_BUILDING_POINTS = 131072
 MAX_DENSE_BUILDING_POINTS = 147456
 MAX_BLOCK_POIS = 16384
+MAX_BLOCK_BYTES = 2 * 1024 * 1024
 
 _DIRECTORY_HEADER = struct.Struct("<4sB3x")
 _DIRECTORY_ENTRY = struct.Struct("<BBHIII")
@@ -47,8 +48,69 @@ _VARIANT_KIND = {
 }
 
 
+# Bounded subtypes a limit failure reports, so operators can tell which
+# per-block FMB bound was exceeded without the producer's free-form text.
+LIMIT_SUBTYPE_BUILDING_RECORDS = "building_records"
+LIMIT_SUBTYPE_BUILDING_POINTS = "building_points"
+LIMIT_SUBTYPE_BASE_FEATURES = "base_features"
+LIMIT_SUBTYPE_BLOCK_BYTES = "block_bytes"
+LIMIT_SUBTYPE_POI_RECORDS = "poi_records"
+LIMIT_SUBTYPES = frozenset(
+    {
+        LIMIT_SUBTYPE_BUILDING_RECORDS,
+        LIMIT_SUBTYPE_BUILDING_POINTS,
+        LIMIT_SUBTYPE_BASE_FEATURES,
+        LIMIT_SUBTYPE_BLOCK_BYTES,
+        LIMIT_SUBTYPE_POI_RECORDS,
+    }
+)
+
+
 class MapFormatError(ValueError):
     code = "building_artifact_validation_failed"
+
+    def __init__(
+        self,
+        message,
+        *,
+        subtype=None,
+        measured=None,
+        limit=None,
+        block=None,
+        measured_before_coalescing=None,
+    ):
+        super().__init__(message)
+        self.subtype = subtype
+        self.measured = measured
+        self.limit = limit
+        self.block = block
+        self.measured_before_coalescing = measured_before_coalescing
+
+    def with_block(self, min_x, min_y):
+        """Attach the block origin once; the innermost raise site wins."""
+        if self.block is None:
+            self.block = (int(min_x), int(min_y))
+        return self
+
+    def diagnostic(self):
+        """Return the bounded operator diagnostic, or None for free-form errors.
+
+        Every value is a closed-set string or an integer: no geometry, tags or
+        paths, so it is safe to carry into job errors and task records.
+        """
+        if self.subtype not in LIMIT_SUBTYPES:
+            return None
+        value = {"subtype": self.subtype}
+        for key, item in (
+            ("measured", self.measured),
+            ("limit", self.limit),
+            ("measuredBeforeCoalescing", self.measured_before_coalescing),
+        ):
+            if isinstance(item, int) and not isinstance(item, bool):
+                value[key] = item
+        if self.block is not None:
+            value["block"] = [int(self.block[0]), int(self.block[1])]
+        return value
 
 
 class MapFormatLimitError(MapFormatError):
@@ -308,7 +370,12 @@ def _label_sections(polylines, min_x, min_y, font_builder):
 def encode_building_section(records, *, allow_dense=False):
     maximum_records = MAX_DENSE_BLOCK_BUILDINGS if allow_dense else MAX_BLOCK_BUILDINGS
     if len(records) > maximum_records:
-        raise MapFormatLimitError("building record count exceeds FMB v4 limits")
+        raise MapFormatLimitError(
+            "building record count exceeds FMB v4 limits",
+            subtype=LIMIT_SUBTYPE_BUILDING_RECORDS,
+            measured=len(records),
+            limit=maximum_records,
+        )
     maximum_points = MAX_DENSE_BUILDING_POINTS if allow_dense else MAX_BUILDING_POINTS
     total_points = 0
     section = bytearray(_BUILDING_SECTION_HEADER.pack(len(records), 0, 0))
@@ -361,7 +428,16 @@ def encode_building_section(records, *, allow_dense=False):
                 raise MapFormatError("building ring is invalid")
             total_points += len(points)
             if total_points > maximum_points:
-                raise MapFormatLimitError("building point count exceeds FMB v4 limits")
+                raise MapFormatLimitError(
+                    "building point count exceeds FMB v4 limits",
+                    subtype=LIMIT_SUBTYPE_BUILDING_POINTS,
+                    measured=sum(
+                        len(item["points"])
+                        for building in records
+                        for item in building["rings"]
+                    ),
+                    limit=maximum_points,
+                )
             section.extend(_BUILDING_RING.pack(len(points), flags, 0))
             for x, y in points:
                 section.extend(struct.pack("<hh", x, y))
@@ -390,10 +466,20 @@ def _validated_building_section(section, metadata, *, allow_dense):
     record_count, reserved, point_count = _BUILDING_SECTION_HEADER.unpack_from(section)
     maximum_records = MAX_DENSE_BLOCK_BUILDINGS if allow_dense else MAX_BLOCK_BUILDINGS
     if record_count > maximum_records:
-        raise MapFormatLimitError("building record count exceeds FMB v4 limits")
+        raise MapFormatLimitError(
+            "building record count exceeds FMB v4 limits",
+            subtype=LIMIT_SUBTYPE_BUILDING_RECORDS,
+            measured=record_count,
+            limit=maximum_records,
+        )
     maximum_points = MAX_DENSE_BUILDING_POINTS if allow_dense else MAX_BUILDING_POINTS
     if point_count > maximum_points:
-        raise MapFormatLimitError("building point count exceeds FMB v4 limits")
+        raise MapFormatLimitError(
+            "building point count exceeds FMB v4 limits",
+            subtype=LIMIT_SUBTYPE_BUILDING_POINTS,
+            measured=point_count,
+            limit=maximum_points,
+        )
     if (
         reserved != 0
         or metadata["buildings"] != record_count
@@ -423,7 +509,12 @@ def encode_poi_section(records):
         raise PoiMapFormatError("target-5 POI records are required")
     records = list(records)
     if len(records) > MAX_BLOCK_POIS:
-        raise PoiMapFormatLimitError("POI record count exceeds FMB v6 limits")
+        raise PoiMapFormatLimitError(
+            "POI record count exceeds FMB v6 limits",
+            subtype=LIMIT_SUBTYPE_POI_RECORDS,
+            measured=len(records),
+            limit=MAX_BLOCK_POIS,
+        )
     category_mask = 0
     encoded_records = bytearray()
     previous = None
@@ -550,7 +641,12 @@ def write_fmb(
     if renderer_target != 5 and poi_records is not None:
         raise PoiMapFormatError("renderer target does not support POIs")
     if len(polygons) + len(polylines) > MAX_BLOCK_FEATURES:
-        raise MapFormatLimitError("base polygon and line counts exceed the tile feature limit")
+        raise MapFormatLimitError(
+            "base polygon and line counts exceed the tile feature limit",
+            subtype=LIMIT_SUBTYPE_BASE_FEATURES,
+            measured=len(polygons) + len(polylines),
+            limit=MAX_BLOCK_FEATURES,
+        ).with_block(min_x, min_y)
     version = renderer_target + 1
     data = bytearray(b"FMB" + bytes((version,)))
     data.extend(struct.pack("<H", len(polygons)))
@@ -624,8 +720,13 @@ def write_fmb(
         else:
             _append_directory(data, b"EXT3", sections)
 
-    if len(data) > 2 * 1024 * 1024:
-        raise MapFormatLimitError("FMB block exceeds the 2 MiB renderer limit")
+    if len(data) > MAX_BLOCK_BYTES:
+        raise MapFormatLimitError(
+            "FMB block exceeds the 2 MiB renderer limit",
+            subtype=LIMIT_SUBTYPE_BLOCK_BYTES,
+            measured=len(data),
+            limit=MAX_BLOCK_BYTES,
+        ).with_block(min_x, min_y)
     with open(path, "wb") as file:
         file.write(data)
     return {"bytes": len(data), "version": version, **metadata}

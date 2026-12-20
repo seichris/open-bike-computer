@@ -1129,6 +1129,13 @@ _CHUNK_SPLIT_FAILURE_CODES = frozenset(
         "generic_geometry_invalid",
     }
 )
+# Limits of one 4096 m output block (FMB record, point, feature and byte
+# bounds). Splitting the chunk into smaller workloads cannot change a single
+# block's content, so these are never split or retried: the producer already
+# coalesces what it can losslessly before reporting one.
+_SINGLE_BLOCK_LIMIT_FAILURE_CODES = frozenset(
+    {"building_artifact_too_large", "poi_artifact_too_large"}
+)
 _PATHOLOGICAL_BLOCK_FAILURE_CODES = frozenset(
     {
         "building_object_limit_exceeded",
@@ -1559,7 +1566,74 @@ def parse_building_complexity(line: str) -> dict[str, int] | None:
     return value
 
 
-def parse_building_failure(output: str) -> dict[str, str] | None:
+# Closed set of per-block FMB limits a producer limit failure may name. They
+# mirror tools/OSM_Extract/scripts/map_format.py and the firmware reader.
+_LIMIT_DIAGNOSTIC_SUBTYPES = frozenset(
+    {
+        "building_records",
+        "building_points",
+        "base_features",
+        "block_bytes",
+        "poi_records",
+    }
+)
+_LIMIT_DIAGNOSTIC_MAXIMUM_VALUE = 2**31 - 1
+
+
+def _bounded_diagnostic_int(value: Any, *, signed: bool = False) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    minimum = -_LIMIT_DIAGNOSTIC_MAXIMUM_VALUE - 1 if signed else 0
+    if not minimum <= value <= _LIMIT_DIAGNOSTIC_MAXIMUM_VALUE:
+        return None
+    return value
+
+
+def sanitize_limit_diagnostic(value: Any) -> dict[str, Any] | None:
+    """Keep only the bounded, typed fields of a producer limit diagnostic.
+
+    The result holds a closed-set subtype plus integers, so it is safe to put
+    into job errors, task-attempt records and operator reports. Anything
+    else the producer printed is dropped.
+    """
+    if not isinstance(value, dict):
+        return None
+    subtype = value.get("subtype")
+    if subtype not in _LIMIT_DIAGNOSTIC_SUBTYPES:
+        return None
+    sanitized: dict[str, Any] = {"subtype": subtype}
+    for key in ("measured", "limit", "measuredBeforeCoalescing"):
+        number = _bounded_diagnostic_int(value.get(key))
+        if number is not None:
+            sanitized[key] = number
+    block = value.get("block")
+    if isinstance(block, list) and len(block) == 2:
+        coordinates = [_bounded_diagnostic_int(item, signed=True) for item in block]
+        if all(item is not None for item in coordinates):
+            sanitized["block"] = coordinates
+    return sanitized
+
+
+def format_limit_diagnostic(diagnostic: dict[str, Any] | None) -> str | None:
+    """Render a sanitized limit diagnostic as stable key=value text."""
+    diagnostic = sanitize_limit_diagnostic(diagnostic)
+    if diagnostic is None:
+        return None
+    parts = [f"limit={diagnostic['subtype']}"]
+    if "measured" in diagnostic:
+        parts.append(f"measured={diagnostic['measured']}")
+    if "limit" in diagnostic:
+        parts.append(f"maximum={diagnostic['limit']}")
+    if "measuredBeforeCoalescing" in diagnostic:
+        parts.append(
+            f"measuredBeforeCoalescing={diagnostic['measuredBeforeCoalescing']}"
+        )
+    if "block" in diagnostic:
+        parts.append(f"block={diagnostic['block'][0]},{diagnostic['block'][1]}")
+    return "; ".join(parts)
+
+
+def parse_building_failure(output: str) -> dict[str, Any] | None:
     for line in output.splitlines():
         for prefix in _PIPELINE_FAILURE_PREFIXES:
             marker = line.find(prefix)
@@ -1578,7 +1652,14 @@ def parse_building_failure(output: str) -> dict[str, str] | None:
                 and isinstance(value.get("message"), str)
                 and 0 < len(value["message"]) <= 1_024
             ):
-                return {"code": value["code"], "message": value["message"]}
+                failure: dict[str, Any] = {
+                    "code": value["code"],
+                    "message": value["message"],
+                }
+                diagnostic = sanitize_limit_diagnostic(value.get("diagnostic"))
+                if diagnostic is not None:
+                    failure["diagnostic"] = diagnostic
+                return failure
     return None
 
 
@@ -1697,6 +1778,13 @@ def safe_build_failure(job: MapJob, exc: Exception) -> tuple[str, str]:
         detail = re.sub(r"\s+", " ", str(exc)).strip()
         if detail and detail != message:
             message += f"; detail={detail[:512]}"
+    # A format-limit failure names the exact per-block bound that was hit:
+    # subtype, block origin, measured value and limit. The sanitizer admits
+    # only a closed-set subtype and integers, never producer text.
+    if code in _SINGLE_BLOCK_LIMIT_FAILURE_CODES:
+        detail = format_limit_diagnostic(getattr(exc, "diagnostic", None))
+        if detail is not None:
+            message += f"; {detail}"
     return f"{message}; {'; '.join(identifiers)}", code
 
 
@@ -2448,7 +2536,9 @@ class MapBuildPipeline:
                     ) from exc
                 if failure["code"] != "building_relation_incomplete":
                     raise BuildingScopeError(
-                        failure["code"], failure["message"]
+                        failure["code"],
+                        failure["message"],
+                        diagnostic=failure.get("diagnostic"),
                     ) from exc
                 if (
                     scope_plan is None
@@ -2652,6 +2742,7 @@ class MapBuildPipeline:
             raise BuildingScopeError(
                 failure["code"] if failure else "building_calibration_unavailable",
                 failure["message"] if failure else "selected building encoding failed",
+                diagnostic=failure.get("diagnostic") if failure else None,
             ) from exc
         if selected_scope:
             if planned_scope_marker is not None:
@@ -3044,7 +3135,11 @@ class MapBuildPipeline:
                         if task.state == "failed"
                     )
                     if failed:
-                        raise self._terminal_chunk_failure(failed[0])
+                        terminal = self._terminal_chunk_failure(failed[0])
+                        terminal.diagnostic = self._durable_limit_diagnostic(
+                            job.job_id, failed[0]
+                        )
+                        raise terminal
                     break
                 task = claimed.task
                 child_scope = plan_building_chunk_scope(
@@ -3193,6 +3288,14 @@ class MapBuildPipeline:
                         else exc.code
                     )
                     failure_resource = self._last_task_failure_resource()
+                    limit_diagnostic = sanitize_limit_diagnostic(
+                        getattr(exc, "diagnostic", None)
+                    )
+                    if limit_diagnostic is not None:
+                        failure_resource = {
+                            **(failure_resource or {}),
+                            "limitDiagnostic": limit_diagnostic,
+                        }
                     if typed_failure != exc.code:
                         failure_resource = {
                             **(failure_resource or {}),
@@ -3410,6 +3513,31 @@ class MapBuildPipeline:
             root_failure_code,
             "building chunk has a terminal durable failure",
         )
+
+    def _durable_limit_diagnostic(self, job_id: str, task) -> dict[str, Any] | None:
+        """Read the limit diagnostic a failed task recorded in its attempt row.
+
+        A deterministic block-limit failure seen by another worker keeps its
+        subtype, block, measured value and limit in the job error this way.
+        """
+        if task.typed_error not in _SINGLE_BLOCK_LIMIT_FAILURE_CODES:
+            return None
+        try:
+            attempts = self.building_task_store.list_attempts(job_id)
+        except Exception:
+            return None
+        for attempt in reversed(attempts):
+            if attempt.get("task_id") != task.task_id:
+                continue
+            try:
+                resource = json.loads(attempt.get("actual_resource_json") or "null")
+            except (TypeError, ValueError):
+                continue
+            if isinstance(resource, dict):
+                diagnostic = sanitize_limit_diagnostic(resource.get("limitDiagnostic"))
+                if diagnostic is not None:
+                    return diagnostic
+        return None
 
     def _last_task_failure_peak_rss(self) -> int | None:
         return self._maximum_command_peak_rss(
@@ -7137,7 +7265,11 @@ class MapBuildPipeline:
             )
             failure = parse_building_failure(command_output)
             if failure is not None:
-                raise BuildingScopeError(failure["code"], failure["message"]) from exc
+                raise BuildingScopeError(
+                    failure["code"],
+                    failure["message"],
+                    diagnostic=failure.get("diagnostic"),
+                ) from exc
             default_code = (
                 "building_calibration_unavailable"
                 if default_unit.startswith("calibration")
@@ -7787,7 +7919,9 @@ class MapBuildPipeline:
             failure = parse_building_failure(output)
             if failure is not None:
                 raise BuildingScopeError(
-                    failure["code"], failure["message"]
+                    failure["code"],
+                    failure["message"],
+                    diagnostic=failure.get("diagnostic"),
                 ) from exc
             raise
 
@@ -8036,7 +8170,9 @@ class MapBuildPipeline:
             failure = parse_building_failure(output)
             if failure is not None:
                 raise BuildingScopeError(
-                    failure["code"], failure["message"]
+                    failure["code"],
+                    failure["message"],
+                    diagnostic=failure.get("diagnostic"),
                 ) from exc
             raise
         metrics = self._build_metrics(

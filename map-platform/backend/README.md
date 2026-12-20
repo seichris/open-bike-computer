@@ -38,7 +38,10 @@ contract and operating procedure.
 - Fail-closed exact-pack and contained bounding-box block reuse, keyed by the
   actual cached PBF snapshot and immutable worker identity.
 - Installation-authenticated saved-map names and successful-download receipts,
-  plus a redacted admin inventory at `GET /v1/admin/maps`.
+  plus a redacted admin inventory at `GET /v1/admin/maps`. Receipts are
+  idempotent by `receiptId`: replaying an accepted receipt returns 200 even
+  after the job expires, and a new receipt for a job that is not ready returns
+  409 with `detail.code = "map_job_not_ready"` and the job `status`.
 - Durable map-build timing records and p50/p95 summaries at the admin-only
   `GET /v1/admin/map-monitoring` endpoint. Worker completion logs emit the same
   timing data as structured JSON for Coolify log search.
