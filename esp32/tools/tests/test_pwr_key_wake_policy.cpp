@@ -335,6 +335,26 @@ static_assert((board::buttons::powerKeyWake == PowerKeyWake::LevelGpio) ==
 }  // namespace
 
 int main() {
+#if TEST_EXPECTS_FEATURE_BUILD
+  pwr_key_wake::BootSnapshot snapshot{};
+  snapshot.armed = ArmResult::Armed;
+  snapshot.wakeCause = 3;
+  snapshot.coprocessorTimerWasEnabled = true;
+  snapshot.pollStateRead = true;
+  snapshot.strikes = 2;
+  snapshot.lastReason = 1;
+  snapshot.lastStatus = 0x80;
+  char state[256] = {};
+  assert(!snapshot.formatPollAudit(state, 16));
+  assert(snapshot.formatPollAudit(state, sizeof(state)));
+  assert(std::strcmp(state,
+      "source=pmu_event_poll;armed=armed;wake_cause=3;coprocessor_timer=1;"
+      "poll_state_read=1;strikes=2;last_reason=1;last_status=0x0080;bus_faults=0") == 0);
+  snapshot.busFaults = 65535;
+  snapshot.lastStatus = 0xFFFF;
+  assert(snapshot.formatPollAudit(state, sizeof(state)));
+  assert(std::strstr(state, "last_status=0xFFFF;bus_faults=65535") != nullptr);
+#endif
 #if !TEST_EXPECTS_FEATURE_BUILD
   testDisabledBuildDoesNothing();
 #endif

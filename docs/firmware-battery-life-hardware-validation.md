@@ -5,6 +5,9 @@ target; electrical measurements deferred**. Automatic light sleep remains
 opt-in, ordinary and production profiles remain DFS-only, and 2.06-inch
 hardware is unavailable.
 
+For the standard 1.75 PWR-key wake comparison, use the dedicated
+[battery-only overnight A/B protocol and optional current-meter analysis](pwr-wake-battery-test.md).
+
 ## Operator-approved validation scope
 
 On 2026-07-29, the operator chose not to block implementation on a source

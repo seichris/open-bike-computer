@@ -198,16 +198,6 @@ constexpr uint32_t kPollSettleUs = 5000;
 RTC_DATA_ATTR uint8_t retainedArmResult =
     static_cast<uint8_t>(policy::ArmResult::NotAttempted);
 
-struct BootSnapshot {
-  uint32_t wakeCause = 0;
-  policy::ArmResult armed = policy::ArmResult::NotAttempted;
-  bool coprocessorTimerWasEnabled = false;
-  bool pollStateRead = false;
-  uint16_t strikes = 0;
-  uint16_t lastReason = 0;
-  uint16_t lastStatus = 0;
-  uint16_t busFaults = 0;
-};
 BootSnapshot bootSnapshot;
 
 bool pmuEventsArmed = false;
@@ -367,6 +357,12 @@ void reclaimPinsAtBoot() {
   if constexpr (kSource != PowerKeyWake::None) {
     (void)rtc_gpio_deinit(kBootPin);
   }
+}
+
+bool formatPollAudit(char *out, std::size_t size) {
+  // Read only the boot snapshot. The I2C bus has already returned to the CPU.
+  return kSource == PowerKeyWake::PmuEventPoll &&
+         bootSnapshot.formatPollAudit(out, size);
 }
 
 void reportBoot() {
