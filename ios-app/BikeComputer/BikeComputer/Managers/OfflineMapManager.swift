@@ -1120,6 +1120,138 @@ nonisolated enum OfflineMapPollingRetryPolicy {
     }
 }
 
+/// Decides when the saved-map inventory sync sends a download receipt, and
+/// how the server's answer settles it. A receipt records a transfer that
+/// already succeeded: its own failures never mark the download as failed,
+/// and a receipt the server cannot accept is not retried.
+nonisolated enum OfflineMapDownloadReceiptSyncPolicy {
+    enum State: String, Equatable {
+        case acknowledged
+        case jobEnded
+        case rejected
+    }
+
+    enum Decision: Equatable {
+        case send
+        /// The server already settled this receipt.
+        case settled
+        /// The job ended before the receipt was recorded; settle it locally.
+        case settleJobEnded
+        /// A transient failure is backing off until the given time.
+        case waitForRetry(until: Double)
+        /// The job is not ready yet; nothing can be recorded now.
+        case jobNotReady
+    }
+
+    enum Outcome: Equatable {
+        case settled(State)
+        case retryLater
+        case unchanged
+    }
+
+    static let baseRetryDelaySeconds: Double = 300
+    static let maximumRetryDelaySeconds: Double = 86_400
+
+    private static let endedJobStatuses: Set<String> = ["expired", "failed", "cancelled"]
+
+    static func jobAcceptsInventoryMutations(status: String) -> Bool {
+        status == "ready"
+    }
+
+    static func isSettled(_ metadata: SavedMapArtifactMetadata) -> Bool {
+        metadata.downloadReceiptState.flatMap(State.init(rawValue:)) != nil
+    }
+
+    static func decision(
+        for metadata: SavedMapArtifactMetadata,
+        jobStatus: String,
+        now: Date
+    ) -> Decision {
+        if isSettled(metadata) {
+            return .settled
+        }
+        if endedJobStatuses.contains(jobStatus) {
+            return .settleJobEnded
+        }
+        guard jobAcceptsInventoryMutations(status: jobStatus) else {
+            return .jobNotReady
+        }
+        if let retryAfter = metadata.downloadReceiptRetryAfter,
+           retryAfter > now.timeIntervalSince1970 {
+            return .waitForRetry(until: retryAfter)
+        }
+        return .send
+    }
+
+    static func outcome(for error: Error) -> Outcome {
+        if error is CancellationError {
+            return .unchanged
+        }
+        if let urlError = error as? URLError, urlError.code == .cancelled {
+            return .unchanged
+        }
+        if let platformError = error as? OfflineMapPlatformError,
+           case .serverStatus(let status, let body) = platformError {
+            if status == 409, isJobNotReadyConflict(body) {
+                return .settled(.jobEnded)
+            }
+            switch status {
+            case 400, 404, 409, 410, 422:
+                // The server refused this receipt for good: retrying the same
+                // receipt ID cannot succeed.
+                return .settled(.rejected)
+            default:
+                // 401/403 (credential refresh), 408, 425, 429 and 5xx are
+                // retried later with a back-off.
+                return .retryLater
+            }
+        }
+        return .retryLater
+    }
+
+    static func applying(
+        _ outcome: Outcome,
+        to metadata: SavedMapArtifactMetadata,
+        now: Date
+    ) -> SavedMapArtifactMetadata {
+        var updated = metadata
+        switch outcome {
+        case .settled(let state):
+            updated.downloadReceiptState = state.rawValue
+            updated.downloadReceiptFailureCount = nil
+            updated.downloadReceiptRetryAfter = nil
+        case .retryLater:
+            let failures = (metadata.downloadReceiptFailureCount ?? 0) + 1
+            updated.downloadReceiptFailureCount = failures
+            updated.downloadReceiptRetryAfter = now.timeIntervalSince1970
+                + retryDelaySeconds(failureCount: failures)
+        case .unchanged:
+            break
+        }
+        return updated
+    }
+
+    static func retryDelaySeconds(failureCount: Int) -> Double {
+        let exponent = min(max(failureCount - 1, 0), 16)
+        return min(
+            baseRetryDelaySeconds * Double(1 << exponent),
+            maximumRetryDelaySeconds
+        )
+    }
+
+    private static func isJobNotReadyConflict(_ body: String) -> Bool {
+        struct Envelope: Decodable {
+            struct Detail: Decodable { let code: String? }
+            let detail: Detail?
+        }
+        guard let data = body.data(using: .utf8),
+              let envelope = try? JSONDecoder().decode(Envelope.self, from: data) else {
+            return false
+        }
+        return envelope.detail?.code == "map_job_not_ready"
+    }
+}
+
 /// Whether a map file transfer is moving. Such a transfer waits for the
 /// connection instead of failing, so nothing else reports that it is stuck.
 /// It counts as stalled when a few looks in a row have seen no new byte.
@@ -1894,6 +2026,18 @@ nonisolated struct SavedMapArtifactMetadata: Codable, Equatable {
     var lastTransferOutcome: String?
     var userDefinedDisplayName: Bool? = nil
     var downloadReceiptID: String? = nil
+    /// How the map server settled `downloadReceiptID`, kept across launches so
+    /// a settled receipt is never sent again: `acknowledged` (2xx), `jobEnded`
+    /// (the job expired, failed or was cancelled before it was recorded) or
+    /// `rejected` (the server refused it for good). Nil while unsettled.
+    var downloadReceiptState: String? = nil
+    /// Transient receipt failures in a row, and the time (seconds since 1970)
+    /// before which the receipt is not sent again. Both nil once settled.
+    var downloadReceiptFailureCount: Int? = nil
+    var downloadReceiptRetryAfter: Double? = nil
+    /// The user label the map server last accepted for this job, so label
+    /// sync sends a name once per change instead of on every inventory sync.
+    var serverSyncedDisplayName: String? = nil
     var catalogMapEntryID: String? = nil
     var catalogLibraryID: String? = nil
     var originChannel: String? = nil
@@ -5872,6 +6016,9 @@ final class OfflineMapManager: ObservableObject {
 
         if metadata.downloadReceiptID == nil {
             metadata.downloadReceiptID = UUID().uuidString.lowercased()
+            metadata.downloadReceiptState = nil
+            metadata.downloadReceiptFailureCount = nil
+            metadata.downloadReceiptRetryAfter = nil
         }
         if metadata.userDefinedDisplayName == nil {
             let localName = metadata.displayName?
@@ -5895,6 +6042,7 @@ final class OfflineMapManager: ObservableObject {
         try? SavedMapArtifactMetadataStore.save(metadata, for: packURL)
 
         if let catalogCredential,
+           OfflineMapDownloadReceiptSyncPolicy.jobAcceptsInventoryMutations(status: job.status),
            metadata.catalogMapEntryID == nil || metadata.catalogSyncState != "synced" {
             do {
                 let attachment = try await client.attachCatalogLibrary(
@@ -5939,6 +6087,48 @@ final class OfflineMapManager: ObservableObject {
             }
         }
 
+        await syncDownloadReceipt(
+            metadata: metadata,
+            packURL: packURL,
+            client: client,
+            job: job
+        )
+        await syncServerDisplayName(
+            metadata: metadata,
+            packURL: packURL,
+            client: client,
+            jobID: jobID
+        )
+    }
+
+    /// Sends the saved map's stable download receipt once, until the server
+    /// settles it. Receipt failures are recorded on the receipt only: they
+    /// never change the saved map, its transfer outcome or label sync.
+    private func syncDownloadReceipt(
+        metadata: SavedMapArtifactMetadata,
+        packURL: URL,
+        client: OfflineMapPlatformClient,
+        job: OfflineMapJob
+    ) async {
+        let now = Date()
+        switch OfflineMapDownloadReceiptSyncPolicy.decision(
+            for: metadata,
+            jobStatus: job.status,
+            now: now
+        ) {
+        case .settled, .waitForRetry, .jobNotReady:
+            return
+        case .settleJobEnded:
+            persistDownloadReceiptOutcome(
+                .settled(.jobEnded),
+                receiptID: metadata.downloadReceiptID,
+                packURL: packURL,
+                now: now
+            )
+            return
+        case .send:
+            break
+        }
         let artifact = metadata.primaryArtifact ?? job.artifacts?.first(where: { value in
             if packURL.pathExtension.lowercased() == "bmap" {
                 return value.isBikeMapStream
@@ -5958,20 +6148,85 @@ final class OfflineMapManager: ObservableObject {
             sha256: artifact?.sha256,
             bytes: byteCount
         )
+        await recordDownloadReceipt(
+            receipt,
+            jobID: job.jobId,
+            packURL: packURL,
+            client: client
+        )
+    }
+
+    private func recordDownloadReceipt(
+        _ receipt: OfflineMapDownloadReceiptRequest,
+        jobID: String,
+        packURL: URL,
+        client: OfflineMapPlatformClient
+    ) async {
+        let outcome: OfflineMapDownloadReceiptSyncPolicy.Outcome
         do {
             try await client.recordDownload(jobId: jobID, receipt: receipt)
-            if metadata.userDefinedDisplayName == true,
-               let displayName = metadata.displayName?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-               !displayName.isEmpty {
-                try await client.updateDisplayName(
-                    jobId: jobID,
-                    displayName: displayName
-                )
-            }
+            outcome = .settled(.acknowledged)
         } catch {
-            // Preserve the stable local receipt for a later retry.
+            outcome = OfflineMapDownloadReceiptSyncPolicy.outcome(for: error)
         }
+        persistDownloadReceiptOutcome(
+            outcome,
+            receiptID: receipt.receiptId,
+            packURL: packURL,
+            now: Date()
+        )
+    }
+
+    /// Applies a receipt outcome to the metadata as it is on disk now, so the
+    /// receipt fields never overwrite a rename or transfer state written while
+    /// the request was in flight.
+    private func persistDownloadReceiptOutcome(
+        _ outcome: OfflineMapDownloadReceiptSyncPolicy.Outcome,
+        receiptID: String?,
+        packURL: URL,
+        now: Date
+    ) {
+        guard outcome != .unchanged,
+              let current = SavedMapArtifactMetadataStore.load(for: packURL),
+              current.downloadReceiptID == receiptID else {
+            return
+        }
+        let updated = OfflineMapDownloadReceiptSyncPolicy.applying(
+            outcome,
+            to: current,
+            now: now
+        )
+        guard updated != current else { return }
+        try? SavedMapArtifactMetadataStore.save(updated, for: packURL)
+    }
+
+    /// Sends an explicit user label once per change. It runs whether or not
+    /// the receipt is settled, and a label failure never touches the receipt.
+    private func syncServerDisplayName(
+        metadata: SavedMapArtifactMetadata,
+        packURL: URL,
+        client: OfflineMapPlatformClient,
+        jobID: String
+    ) async {
+        guard metadata.userDefinedDisplayName == true,
+              let displayName = metadata.displayName?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+              !displayName.isEmpty,
+              metadata.serverSyncedDisplayName != displayName else {
+            return
+        }
+        do {
+            try await client.updateDisplayName(jobId: jobID, displayName: displayName)
+        } catch {
+            return
+        }
+        guard var current = SavedMapArtifactMetadataStore.load(for: packURL),
+              current.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+                == displayName else {
+            return
+        }
+        current.serverSyncedDisplayName = displayName
+        try? SavedMapArtifactMetadataStore.save(current, for: packURL)
     }
 
     private func ensureCatalogCredential() async throws -> OfflineMapCatalogCredential? {
@@ -6624,19 +6879,30 @@ final class OfflineMapManager: ObservableObject {
         let receiptBytes = primaryArtifact?.bytes ?? Int64(
             (try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         )
+        // The transfer above already succeeded. The receipt and the label are
+        // follow-up bookkeeping: their failures are kept on the saved map for
+        // the inventory sync and never reported as a download failure.
         if receiptBytes > 0 {
-            try? await client.recordDownload(
-                jobId: job.jobId,
-                receipt: OfflineMapDownloadReceiptRequest(
+            await recordDownloadReceipt(
+                OfflineMapDownloadReceiptRequest(
                     receiptId: downloadReceiptID,
                     artifactFormat: primaryArtifact?.format ?? OfflineMapArtifact.storedZipFormat,
                     sha256: primaryArtifact?.sha256,
                     bytes: receiptBytes
-                )
+                ),
+                jobID: job.jobId,
+                packURL: destination,
+                client: client
             )
         }
-        if userDefinedDisplayName, !displayName.isEmpty {
-            try? await client.updateDisplayName(jobId: job.jobId, displayName: displayName)
+        if userDefinedDisplayName, !displayName.isEmpty,
+           let savedMetadata = SavedMapArtifactMetadataStore.load(for: destination) {
+            await syncServerDisplayName(
+                metadata: savedMetadata,
+                packURL: destination,
+                client: client,
+                jobID: job.jobId
+            )
         }
         downloadProgress = 1
         downloadByteProgress = nil

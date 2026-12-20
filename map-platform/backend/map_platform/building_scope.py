@@ -95,10 +95,22 @@ def nearby_output_blocks(job: MapJob) -> tuple[MapBlock, ...]:
 
 
 class BuildingScopeError(RuntimeError):
-    """A target-3 scope cannot be planned without violating its policy."""
+    """A target-3 scope cannot be planned without violating its policy.
 
-    def __init__(self, code: str, message: str):
+    ``diagnostic`` is the producer's bounded limit diagnostic (closed-set
+    subtype, block origin, measured value and limit), already sanitized by
+    the failure-line parser, or None.
+    """
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        diagnostic: dict | None = None,
+    ):
         self.code = code
+        self.diagnostic = diagnostic
         super().__init__(message)
 
 

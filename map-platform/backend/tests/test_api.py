@@ -1444,6 +1444,38 @@ class MapJobRunAPITests(unittest.TestCase):
         self.assertNotIn(installation_id, inventory.text)
         self.assertNotIn("download-receipt-0001", inventory.text)
 
+        # After the job expires, replaying the receipt the server already
+        # accepted is still an idempotent success, while a new receipt is a
+        # typed conflict with the job's state rather than a bad request.
+        self.update_job(job_id, status="expired")
+        replayed_after_expiry = self.client.post(
+            f"/v1/map-jobs/{job_id}/downloads",
+            params={"clientInstallationId": installation_id},
+            headers=installation_headers,
+            json=receipt,
+        )
+        self.assertEqual(replayed_after_expiry.status_code, 200)
+        self.assertEqual(replayed_after_expiry.json()["downloadCount"], 1)
+        new_after_expiry = self.client.post(
+            f"/v1/map-jobs/{job_id}/downloads",
+            params={"clientInstallationId": installation_id},
+            headers=installation_headers,
+            json={**receipt, "receiptId": "download-receipt-0002"},
+        )
+        self.assertEqual(new_after_expiry.status_code, 409)
+        self.assertEqual(
+            new_after_expiry.json()["detail"],
+            {
+                "code": "map_job_not_ready",
+                "message": "map job is not ready",
+                "status": "expired",
+            },
+        )
+        self.assertEqual(
+            len(self.client.app.state.job_store.get(job_id).download_receipts),
+            1,
+        )
+
     def test_fulfillment_preset_reuses_cli_job_and_retries_failed_build(self):
         from map_platform.admin_fulfillment import CITY_PRESETS
 

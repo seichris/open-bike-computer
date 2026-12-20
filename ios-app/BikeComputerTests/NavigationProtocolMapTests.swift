@@ -3223,6 +3223,9 @@ extension NavigationProtocolTests {
         let expectations: [(String?, String)] = [
             ("building_scope_exceeded", "Choose a smaller area"),
             ("building_source_snapshot_changed", "Retry the same area"),
+            ("building_artifact_too_large", "trying again won't help"),
+            ("building_pathological_block", "leaves out the densest city centre"),
+            ("poi_artifact_too_large", "too many places of interest"),
             ("source_cache_unavailable", "temporarily unavailable"),
             ("building_relation_incomplete", "Adjust the selected area slightly"),
             ("building_calibration_unavailable", "3D building data could not be prepared"),
@@ -3365,6 +3368,123 @@ extension NavigationProtocolTests {
             downloadRequest.url?.query?.contains("jobId=job-12345678") == true,
             "download URL lookup stays bound to the recovered job"
         )
+    }
+
+    static func testOfflineMapDownloadReceiptSyncPolicy() {
+        typealias Policy = OfflineMapDownloadReceiptSyncPolicy
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("receipt-policy-\(UUID().uuidString)", isDirectory: true)
+        try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let packURL = directory.appendingPathComponent("receipt-map.bmap")
+        try! Data("map".utf8).write(to: packURL)
+        var metadata = SavedMapArtifactMetadata(
+            schemaVersion: 1, mapID: "receipt-map", displayName: "Receipt map",
+            localArtifactFilename: packURL.lastPathComponent,
+            streamFormatVersion: 1, rendererFormatVersion: 3,
+            jobID: "expiredjob0000000001", serverURLString: "https://maps.example.com",
+            clientInstallationID: "installation-test",
+            primaryArtifact: nil, legacyArtifact: nil,
+            lastTransferProtocol: nil, lastTransferStreamFormat: nil,
+            lastTransferSessionID: nil, lastBackgroundTaskID: nil,
+            lastDeviceSequence: nil, lastDeviceState: nil, lastDeviceStep: nil,
+            lastDeviceStepCount: nil, lastDeviceProgress: nil,
+            expectedActiveMapID: nil, expectedActiveSessionID: nil,
+            lastTransferOutcome: "installed",
+            downloadReceiptID: "receipt-12345678"
+        )
+
+        assertEqual(Policy.decision(for: metadata, jobStatus: "ready", now: now), .send,
+                    "an unsettled receipt for a ready job is sent")
+        for status in ["expired", "failed", "cancelled"] {
+            assertEqual(Policy.decision(for: metadata, jobStatus: status, now: now),
+                        .settleJobEnded,
+                        "a receipt for an ended job settles without a request (\(status))")
+        }
+        assertEqual(Policy.decision(for: metadata, jobStatus: "converting_features", now: now),
+                    .jobNotReady, "a job still running records nothing yet")
+        assert(!Policy.jobAcceptsInventoryMutations(status: "expired"),
+               "catalog attachment is skipped for an expired job")
+
+        // Acknowledgment survives a relaunch: it is persisted with the map.
+        let acknowledged = Policy.applying(.settled(.acknowledged), to: metadata, now: now)
+        try! SavedMapArtifactMetadataStore.save(acknowledged, for: packURL)
+        let reloaded = SavedMapArtifactMetadataStore.load(for: packURL)
+        assertEqual(reloaded?.downloadReceiptState, "acknowledged",
+                    "an acknowledged receipt is stored with the saved map")
+        assertEqual(reloaded?.downloadReceiptID, "receipt-12345678",
+                    "the stable receipt ID is kept for idempotent replay")
+        assertEqual(reloaded.map { Policy.decision(for: $0, jobStatus: "ready", now: now) },
+                    .settled, "an acknowledged receipt is never sent again")
+        assertEqual(reloaded.map { Policy.decision(for: $0, jobStatus: "expired", now: now) },
+                    .settled, "an acknowledged receipt stays settled after the job expires")
+
+        // Older metadata without the new fields still decodes.
+        let legacyJSON = try! JSONSerialization.jsonObject(
+            with: try! JSONEncoder.offlineMap.encode(metadata)
+        ) as! [String: Any]
+        assert(legacyJSON["downloadReceiptState"] == nil,
+               "unsettled metadata omits the receipt state")
+        let legacy = try! JSONDecoder().decode(
+            SavedMapArtifactMetadata.self,
+            from: try! JSONSerialization.data(withJSONObject: legacyJSON)
+        )
+        assertEqual(legacy.downloadReceiptState, nil, "saved maps from older builds load unsettled")
+
+        // Server answers.
+        let jobEndedBody = #"{"detail":{"code":"map_job_not_ready","message":"map job is not ready","status":"expired"}}"#
+        assertEqual(Policy.outcome(for: OfflineMapPlatformError.serverStatus(409, jobEndedBody)),
+                    .settled(.jobEnded), "a typed not-ready conflict settles as job ended")
+        for status in [400, 404, 409, 410, 422] {
+            assertEqual(
+                Policy.outcome(for: OfflineMapPlatformError.serverStatus(status, #"{"detail":"map job is not ready"}"#)),
+                .settled(.rejected),
+                "a permanent HTTP \(status) stops resending the receipt"
+            )
+        }
+        for status in [401, 403, 408, 425, 429, 500, 503] {
+            assertEqual(Policy.outcome(for: OfflineMapPlatformError.serverStatus(status, "")),
+                        .retryLater, "HTTP \(status) is retried later")
+        }
+        assertEqual(Policy.outcome(for: URLError(.notConnectedToInternet)), .retryLater,
+                    "an offline phone retries later")
+        assertEqual(Policy.outcome(for: CancellationError()), .unchanged,
+                    "a cancelled sync leaves the receipt as it was")
+        assertEqual(Policy.outcome(for: URLError(.cancelled)), .unchanged,
+                    "a cancelled request leaves the receipt as it was")
+
+        // Transient failures back off exponentially and only they do.
+        let firstFailure = Policy.applying(.retryLater, to: metadata, now: now)
+        assertEqual(firstFailure.downloadReceiptFailureCount, 1, "one transient failure is counted")
+        assertEqual(firstFailure.downloadReceiptRetryAfter, now.timeIntervalSince1970 + 300,
+                    "the first retry waits five minutes")
+        assertEqual(firstFailure.downloadReceiptState, nil, "a transient failure does not settle")
+        assertEqual(Policy.decision(for: firstFailure, jobStatus: "ready", now: now),
+                    .waitForRetry(until: now.timeIntervalSince1970 + 300),
+                    "the receipt waits during the back-off")
+        assertEqual(Policy.decision(for: firstFailure, jobStatus: "ready",
+                                    now: now.addingTimeInterval(301)),
+                    .send, "the receipt is sent again after the back-off")
+        let secondFailure = Policy.applying(.retryLater, to: firstFailure, now: now)
+        assertEqual(secondFailure.downloadReceiptRetryAfter, now.timeIntervalSince1970 + 600,
+                    "the second retry waits twice as long")
+        assertEqual(Policy.retryDelaySeconds(failureCount: 40), 86_400,
+                    "the back-off is capped at one day")
+        let settledAfterFailures = Policy.applying(.settled(.rejected), to: secondFailure, now: now)
+        assertEqual(settledAfterFailures.downloadReceiptFailureCount, nil,
+                    "settling clears the failure count")
+        assertEqual(settledAfterFailures.downloadReceiptRetryAfter, nil,
+                    "settling clears the back-off")
+        assertEqual(Policy.decision(for: settledAfterFailures, jobStatus: "ready", now: now),
+                    .settled, "a rejected receipt is not sent again")
+        assertEqual(Policy.applying(.unchanged, to: metadata, now: now), metadata,
+                    "an unchanged outcome writes nothing")
+        assertEqual(metadata.lastTransferOutcome, "installed",
+                    "receipt bookkeeping never changes the transfer outcome")
+        metadata.downloadReceiptState = "unknown-future-state"
+        assertEqual(Policy.decision(for: metadata, jobStatus: "ready", now: now), .send,
+                    "an unknown stored state is treated as unsettled")
     }
 
     static func testOfflineMapInventoryMutationURLRequests() {

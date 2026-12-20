@@ -90780,6 +90780,86 @@
           }
         }
       }
+    },
+    "Part of this area has too much map detail, such as buildings, to fit in a Bicino map, so trying again won't help. Choose a smaller area that leaves out the densest city centre." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Teil dieses Bereichs hat zu viele Kartendetails, etwa Gebäude, für eine Bicino-Karte, daher hilft ein erneuter Versuch nicht. Wähle einen kleineren Bereich ohne das dichteste Stadtzentrum."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una parte de esta zona tiene demasiado detalle de mapa, como edificios, para caber en un mapa de Bicino, así que volver a intentarlo no servirá. Elige una zona más pequeña que deje fuera el centro urbano más denso."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une partie de cette zone contient trop de détails cartographiques, comme des bâtiments, pour tenir dans une carte Bicino : réessayer n’y changera rien. Choisissez une zone plus petite qui exclut le centre-ville le plus dense."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una parte di quest’area ha troppi dettagli cartografici, come gli edifici, per una mappa Bicino, quindi riprovare non servirà. Scegli un’area più piccola che escluda il centro città più denso."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此区域的部分地方地图细节（例如建筑）过多，无法放入 Bicino 地图，重试也无济于事。请选择较小的区域，避开最密集的市中心。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此區域的部分地方地圖細節（例如建築）過多，無法放入 Bicino 地圖，重試也沒有幫助。請選擇較小的區域，避開最密集的市中心。"
+          }
+        }
+      }
+    },
+    "This area has too many places of interest to fit in a Bicino map, so trying again won't help. Choose a smaller area." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Bereich hat zu viele interessante Orte für eine Bicino-Karte, daher hilft ein erneuter Versuch nicht. Wähle einen kleineren Bereich."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta zona tiene demasiados lugares de interés para caber en un mapa de Bicino, así que volver a intentarlo no servirá. Elige una zona más pequeña."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette zone contient trop de points d’intérêt pour tenir dans une carte Bicino : réessayer n’y changera rien. Choisissez une zone plus petite."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quest’area ha troppi punti di interesse per una mappa Bicino, quindi riprovare non servirà. Scegli un’area più piccola."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此区域的兴趣点过多，无法放入 Bicino 地图，重试也无济于事。请选择较小的区域。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此區域的興趣點過多，無法放入 Bicino 地圖，重試也沒有幫助。請選擇較小的區域。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
