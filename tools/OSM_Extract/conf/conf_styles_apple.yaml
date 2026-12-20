@@ -5,6 +5,11 @@
 
 ##### Lines #####
 lines:
+- features:
+  - highway.cycleway
+  color: cycleway
+  width: 3
+
 # Minor Paths (Hiking/Foot) - Light Grey/Brown
 - features:
   - highway.path
@@ -128,6 +133,7 @@ polygons:
 # Map to colors (RGB565 Format)
 # Calculated to mimic Apple Maps' soft pastel palette
 colors:
+  cycleway: '0x042E'  # Teal, RGB565
   white:           '0xFFFF'  # Pure White (Roads)
   black:           '0x0000'  # Black
   
