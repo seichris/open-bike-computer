@@ -22,8 +22,8 @@ contract and operating procedure.
 - Source-region resolution from `map-platform/backend/config/source-regions.json`,
   requiring full polygon coverage for Geofabrik extracts. The three configured
   Geofabrik regions pin their official offline `previewGeometry` polygons from
-  Geofabrik's `index-v1.json` so they resolve without network access even when
-  `MAP_PLATFORM_DYNAMIC_SOURCE_DISCOVERY=0` or the catalog is unreachable. Any
+  Geofabrik's `index-v1.json` so they remain available when dynamic discovery
+  is disabled or catalog refresh fails. Any
   unpinned Geofabrik envelope still requires a matching catalog polygon.
   Parsed catalog entries expire with the disk TTL. A failed fetch can use a
   last-good disk snapshot for at most one additional cooldown interval.
@@ -492,9 +492,19 @@ python tools/refresh_source_region_polygons.py --catalog /path/to/index-v1.json
 python tools/refresh_source_region_polygons.py --catalog /path/to/index-v1.json --check
 ```
 
-Other areas are resolved from
-the cached Geofabrik catalog at job creation time and persisted with the job
-before the worker downloads the matching PBF.
+With discovery enabled the API and operator CLI compare configured regions
+and the Geofabrik catalog at job creation. The source must cover the worker's
+input extent including complete blocks where required, building buffers for
+relation retries, or legacy calibration cells and their halo. The request
+geometry stays unchanged. Equivalent catalog URLs retain configured paths,
+IDs and pins. Offline or disabled discovery uses verified configured polygons.
+
+The smallest covering envelope is the baseline. If its file size is known,
+compare measured candidates by estimated bytes scanned plus one download
+for an absent or stale file, breaking ties by size, area and source ID. This
+uses local metadata without remote size probes. A cached country cannot hide
+an unmeasured smaller region. The worker still validates the chosen snapshot.
+The job stores the selected region, so retries keep their original source.
 `config/geofabrik-source-fallbacks.json` selects a larger, containing source
 for known incomplete regional extracts. Sichuan currently uses China's PBF:
 the regional extract has missing relation references, while the China source
@@ -921,7 +931,7 @@ Useful production environment variables:
   schema, renderer format, and required features) matched against the app's
   discrete `readerCapabilities`; app build identity remains audit context and
   never expires otherwise compatible map bytes.
-- `MAP_PLATFORM_DYNAMIC_SOURCE_DISCOVERY`: enable Geofabrik catalog fallback,
+- `MAP_PLATFORM_DYNAMIC_SOURCE_DISCOVERY`: enable Geofabrik catalog discovery,
   default `1`.
 - `MAP_PLATFORM_GEOFABRIK_INDEX_URL`: provider catalog URL, default
   `https://download.geofabrik.de/index-v1.json`.

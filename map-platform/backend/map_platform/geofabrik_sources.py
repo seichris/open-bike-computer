@@ -10,9 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .geometry import bbox_area_km2
 from .models import Bounds, SourceRegion
-from .sources import SourceResolutionError, contains_bounds, geometry_covers
+from .sources import SourceResolutionError, extract_key, select_source
 from .source_http import open_geofabrik_url, validate_geofabrik_url
 
 DEFAULT_GEOFABRIK_INDEX_URL = "https://download.geofabrik.de/index-v1.json"
@@ -100,26 +99,7 @@ class GeofabrikSourceProvider:
         return [region.source_region for region in self._catalog_regions()]
 
     def resolve_for_bounds(self, bounds: Bounds) -> SourceRegion:
-        containing = [
-            region
-            for region in self._catalog_regions()
-            if contains_bounds(region.source_region.bounds, bounds) and geometry_covers(region.geometry, bounds)
-        ]
-        if containing:
-            containing.sort(key=lambda region: (bbox_area_km2(region.source_region.bounds), region.source_region.id))
-            selected = containing[0]
-            fallback_id = self.source_fallbacks.get(selected.source_region.id)
-            if fallback_id is not None:
-                selected = next(
-                    (region for region in containing if region.source_region.id == fallback_id),
-                    None,
-                )
-                if selected is None:
-                    raise SourceResolutionError(
-                        f"configured fallback for {containing[0].source_region.id} does not cover the requested area"
-                    )
-            return selected.source_region
-        raise SourceResolutionError("no Geofabrik source region covers the requested area")
+        return select_source(bounds, [], self.source_regions(), self.source_fallbacks)
 
     def preview_geometry_for_source(self, source: SourceRegion) -> dict[str, Any] | None:
         if source.preview_geometry is not None:
@@ -130,7 +110,7 @@ class GeofabrikSourceProvider:
             (
                 region
                 for region in self._catalog_regions()
-                if region.source_region.url == source.url
+                if extract_key(region.source_region) == extract_key(source)
             ),
             None,
         )

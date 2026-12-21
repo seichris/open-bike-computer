@@ -832,10 +832,12 @@ def main() -> int:
             os.environ.get("MAP_PLATFORM_ESTIMATE_MAX_REVISIONS_PER_JOB", "16")
         ),
     )
+    source_cache = SourceCache(repo_root, data_root / "source-cache.json", data_root=data_root)
     source_provider = GeofabrikSourceProvider.from_environment(data_root)
     source_index = SourceIndex.from_json(
         source_index_path,
         fallback_provider=source_provider,
+        source_cache=source_cache,
     )
     preprocessing_scope_mode = building_preprocessing_scope_mode()
     estimate_coordinator = load_estimate_coordinator(
@@ -862,10 +864,10 @@ def main() -> int:
         source_index,
         store,
         estimate_coordinator=estimate_coordinator,
+        repo_root=repo_root,
         building_task_store=building_task_store,
         **generation_controls,
     )
-    source_cache = SourceCache(repo_root, data_root / "source-cache.json", data_root=data_root)
     catalog_client = CatalogClient.from_environment()
 
     if args.command == "backfill-catalog-job":

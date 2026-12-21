@@ -54,6 +54,12 @@ MAX_SOURCE_DOWNLOAD_REQUESTS = 512
 
 
 @dataclass(frozen=True)
+class SourceSizeHint:
+    bytes: int
+    fresh: bool
+
+
+@dataclass(frozen=True)
 class CachedSource:
     region_id: str
     path: Path
@@ -575,6 +581,46 @@ class SourceCache:
         if not self.metadata_path.exists():
             return {"schemaVersion": 1, "sources": {}, "snapshots": {}}
         return json.loads(self.metadata_path.read_text())
+
+    def selection_hints(self, regions: list[SourceRegion]) -> dict[str, SourceSizeHint]:
+        """Read advisory sizes once. Only the worker verifies and leases the actual bytes."""
+        try:
+            metadata = self.metadata()
+        except (OSError, ValueError):
+            return {}
+        sources = metadata.get("sources") if isinstance(metadata, dict) else None
+        if not isinstance(sources, dict):
+            return {}
+        hints = {}
+        for region in regions:
+            row = sources.get(region.id)
+            if not isinstance(row, dict) or row.get("sourceUrl") != region.url:
+                continue
+            size = row.get("bytes")
+            if type(size) is not int or size <= 0 or not region.local_path:
+                continue
+            if region.checksum and row.get("sha256") != region.checksum:
+                continue
+            path = self._target_path(region)
+            if row.get("path") != str(path):
+                continue
+            try:
+                info = path.lstat()
+                resident = stat.S_ISREG(info.st_mode) and info.st_size == size
+            except OSError:
+                resident = False
+            snapshot = CachedSource(
+                region.id, path, size, row.get("sha256", ""), row.get("cachedAt", ""),
+                source_url=region.url, validated_at=_optional_text(row.get("validatedAt")),
+                source_published_at=_optional_text(row.get("sourcePublishedAt")),
+            )
+            try:
+                fresh = resident and not self._requires_revalidation(region, snapshot)
+            except (OSError, OverflowError, ValueError):
+                # The worker may evict a file between the stat and freshness check.
+                fresh = False
+            hints[region.id] = SourceSizeHint(size, fresh)
+        return hints
 
     def _metadata_for_region(self, region_id: str) -> dict[str, object]:
         sources = self.metadata().get("sources", {})
