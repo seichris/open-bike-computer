@@ -35,14 +35,13 @@ namespace pmu_key_poll {
 // ESP32-S3 RTC registers as the ULP addresses them. lib/power/pwr_key_wake.cpp
 // checks each against the SDK's register headers.
 namespace rtc_register {
-// RTC_GPIO_OUT_W1TS_REG / RTC_GPIO_OUT_W1TC_REG: set and clear the output
-// latch. The pads are open-drain, so 1 releases a line and 0 pulls it low.
-constexpr ulp_fsm::PeripheralRegister gpioOutSet{ulp_fsm::peripheral::rtcIo, 1};
-constexpr ulp_fsm::PeripheralRegister gpioOutClear{ulp_fsm::peripheral::rtcIo,
-                                                   2};
+// REG_WR updates one field of a readable register. Use RTC_GPIO_OUT_REG
+// directly instead of doing a field update on a write-only W1TS/W1TC alias.
+// Both pads are open-drain: 1 releases the line, 0 sinks it.
+constexpr ulp_fsm::PeripheralRegister gpioOut{ulp_fsm::peripheral::rtcIo, 0};
 // RTC_GPIO_IN_REG.
 constexpr ulp_fsm::PeripheralRegister gpioIn{ulp_fsm::peripheral::rtcIo, 9};
-// RTC IO n is bit (kGpioBitBase + n) of all three.
+// RTC IO n is bit (kGpioBitBase + n) of both registers.
 constexpr uint8_t kGpioBitBase = 10;
 // RTC_CNTL_LOW_POWER_ST_REG, RTC_CNTL_RDY_FOR_WAKEUP: set only while the main
 // processor sleeps and a wake request would be honoured.
@@ -159,6 +158,9 @@ struct Program {
 namespace detail {
 
 enum Label : uint8_t {
+  kStart,
+  kStartRead,
+  kAddressRead,
   kAfterAddressWrite,
   kAfterRegister,
   kAfterAddressRead,
@@ -232,12 +234,12 @@ constexpr uint8_t lineBit(uint8_t rtcIo) {
   return static_cast<uint8_t>(rtc_register::kGpioBitBase + rtcIo);
 }
 constexpr uint32_t release(uint8_t rtcIo) {
-  return ulp_fsm::writeRegister(rtc_register::gpioOutSet, lineBit(rtcIo),
+  return ulp_fsm::writeRegister(rtc_register::gpioOut, lineBit(rtcIo),
                                 lineBit(rtcIo), 1);
 }
 constexpr uint32_t pullLow(uint8_t rtcIo) {
-  return ulp_fsm::writeRegister(rtc_register::gpioOutClear, lineBit(rtcIo),
-                                lineBit(rtcIo), 1);
+  return ulp_fsm::writeRegister(rtc_register::gpioOut, lineBit(rtcIo),
+                                lineBit(rtcIo), 0);
 }
 // r0 = 1 when the line is high.
 constexpr uint32_t sample(uint8_t rtcIo) {
@@ -270,7 +272,13 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
     a.emit(fsm::jumpIfR0Less(a.offsetTo(kClockHeldLow), 1));
   };
 
-  // Leave the bus alone unless the main processor sleeps.
+  // Match the awake AXP2101 readRegister8 path: write the pointer,
+  // STOP, wait for the bus to be free, then START the read. Both transfers
+  // pass the same main-asleep, idle and pad checks. r1 selects the transfer
+  // until it becomes the receive buffer. Neither transmit nor STOP uses r1.
+  constexpr uint16_t kReadNext = 1;
+  a.emit(fsm::moveImmediate(r1, 0));
+  a.bind(kStart);
   a.emit(fsm::readRegister(rtc_register::lowPowerState,
                       rtc_register::kReadyForWakeupBit,
                       rtc_register::kReadyForWakeupBit));
@@ -296,15 +304,20 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   a.emit(fsm::moveImmediate(r2, kReasonSclNotDriven));
   a.emit(sample(scl));
   a.emit(fsm::jumpIfR0Greater(a.offsetTo(kReleaseBus), 0));
+  a.emit(fsm::moveRegister(r0, r1));
+  a.emit(fsm::jumpIfR0Greater(a.offsetTo(kAddressRead), 0));
   call(static_cast<uint16_t>(config.deviceAddress << 1), kAfterAddressWrite);
   call(config.statusRegister, kAfterRegister);
 
-  // Repeated START, device address for reading.
-  a.emit(halfBit);
-  releaseAndCheckClock();
-  a.emit(pullLow(sda));
-  a.emit(halfBit);
-  a.emit(pullLow(scl));
+  a.emit(fsm::moveImmediate(r2, kReadNext));
+  a.emit(fsm::jump(a.address(kStop)));
+
+  a.bind(kStartRead);
+  a.emit(halfBit);  // STOP to START bus-free time
+  a.emit(fsm::moveImmediate(r1, kReadNext));
+  a.emit(fsm::jump(a.address(kStart)));
+
+  a.bind(kAddressRead);
   call(static_cast<uint16_t>((config.deviceAddress << 1) | 1),
        kAfterAddressRead);
 
@@ -326,14 +339,16 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   a.emit(pullLow(scl));
   a.emit(fsm::moveImmediate(r2, kReasonNone));
 
-  // STOP. Also the exit of an unacknowledged byte, with the reason in r2.
+  // r2 selects the continuation after STOP: 0 = success, 1 = read next,
+  // or a transmit return PC (> 1) = NACK. Never read after a failed write.
   a.bind(kStop);
   a.emit(pullLow(sda));
   a.emit(halfBit);
   releaseAndCheckClock();
   a.emit(release(sda));
   a.emit(fsm::moveRegister(r0, r2));
-  a.emit(fsm::jumpIfR0Greater(a.offsetTo(kStrike), kReasonNone));
+  a.emit(fsm::jumpIfR0Greater(a.offsetTo(kStrike), kReadNext));
+  a.emit(fsm::jumpIfR0Greater(a.offsetTo(kStartRead), kReasonNone));
 
   // Clean read: record it, clear the strikes, wake on a latched press.
   a.emit(fsm::moveImmediate(r3, a.address(kData)));

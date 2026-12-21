@@ -142,6 +142,7 @@ struct RegisterDevice {
   bool present = true;
   bool rejectRegister = false;
   bool rejectRead = false;
+  bool requirePointerStop = false;
   uint8_t registers[256] = {};
 
   bool pullsSdaLow = false;
@@ -165,6 +166,7 @@ struct RegisterDevice {
         shift_ = 0;
       } else {
         ++stops;
+        pointerCommitted_ = true;
         mode_ = Mode::Idle;
       }
       pullsSdaLow = false;
@@ -195,7 +197,8 @@ struct RegisterDevice {
     if (mode_ == Mode::Receive) {
       if (rises_ == 8) {
         if ((frame_ == Frame::Address &&
-             (!present || (shift_ >> 1) != address || (rejectRead && (shift_ & 1)))) ||
+             (!present || (shift_ >> 1) != address ||
+              ((shift_ & 1) && (rejectRead || (requirePointerStop && !pointerCommitted_))))) ||
             (frame_ == Frame::Pointer && rejectRegister)) {
           mode_ = Mode::Idle;
           return;
@@ -217,6 +220,7 @@ struct RegisterDevice {
           }
         } else if (frame_ == Frame::Pointer) {
           pointer_ = shift_;
+          pointerCommitted_ = false;
           pointersSet.push_back(pointer_);
           frame_ = Frame::Data;
         } else {
@@ -252,6 +256,7 @@ struct RegisterDevice {
   unsigned rises_ = 0;
   uint8_t shift_ = 0;
   uint8_t pointer_ = 0;
+  bool pointerCommitted_ = false;
   uint8_t current_ = 0;
   bool masterAcknowledged_ = false;
 };
@@ -291,6 +296,10 @@ struct Machine {
 
   // The world.
   bool mainAsleep = true;
+  bool wakeAfterStop = false;
+  bool blockAfterStop = false;
+  uint64_t shortestBusFree = UINT64_MAX;
+  uint64_t lastStop = 0;
   bool sdaReleased = true;  // output latches of the two open-drain pads
   bool sclReleased = true;
   bool sdaHeldLow = false;  // a misbehaving device
@@ -375,7 +384,13 @@ struct Machine {
         uint64_t &shortest = nowSda ? shortestStopSetup : shortestStartSetup;
         if (setup < shortest) shortest = setup;
       }
-      if (!nowSda) {
+      if (nowSda) {
+        lastStop = cycles;
+        if (wakeAfterStop) mainAsleep = false;
+        if (blockAfterStop) sdaHeldLow = true;
+      } else {
+        if (lastStop && cycles - lastStop < shortestBusFree)
+          shortestBusFree = cycles - lastStop;
         startPending_ = true;
         lastStart_ = cycles;
       }
@@ -412,10 +427,8 @@ struct Machine {
           false;
       return;
     }
-    assert(address == reg::gpioOutSet.word ||
-           address == reg::gpioOutClear.word);
-    assert(data == 1);
-    const bool release = address == reg::gpioOutSet.word;
+    assert(address == reg::gpioOut.word && data <= 1);
+    const bool release = data == 1;
     const uint32_t sdaBit = reg::kGpioBitBase + config.sdaRtcIo;
     const uint32_t sclBit = reg::kGpioBitBase + config.sclRtcIo;
     assert(low == sdaBit || low == sclBit);  // no other pad is touched
@@ -664,8 +677,9 @@ void testEncodingMatchesTheReferenceLayout() {
   assert(ulp_fsm::readRegister(reg::lowPowerState, 19, 19) == 0x29CC0034u);
   // I_END(): I_WR_REG_BIT(RTC_CNTL_ULP_CP_TIMER_REG, 31, 0)
   assert(ulp_fsm::writeRegister(reg::ulpTimer, 31, 31, 0) == 0x1FFC003Fu);
-  // I_WR_REG(RTC_GPIO_OUT_W1TC_REG, 25, 25, 1): SDA (RTC IO 15) low
-  assert(ulp_fsm::writeRegister(reg::gpioOutClear, 25, 25, 1) == 0x1CE40502u);
+  // I_WR_REG(RTC_GPIO_OUT_REG, 25, 25, 0/1): SDA low or released
+  assert(pmu_key_poll::detail::pullLow(15) == 0x1CE40100u);
+  assert(pmu_key_poll::detail::release(15) == 0x1CE40500u);
   // I_WR_REG_BIT(RTC_IO_XTAL_32P_PAD_REG, RTC_IO_X32P_MUX_SEL_S, 0) and
   // I_WR_REG_BIT(RTC_IO_TOUCH_PAD14_REG, RTC_IO_TOUCH_PAD14_MUX_SEL_S, 0):
   // GPIO15 and GPIO14 back to the digital domain.
@@ -740,6 +754,7 @@ void testImageFitsTheReservedMemory() {
 void testCleanPollWithoutPressStaysAsleep() {
   Machine machine(kProgram, kBoard175);
   RegisterDevice pmu;
+  pmu.requirePointerStop = true;
   pmu.registers[0x49] = 0x00;
   machine.devices.push_back(&pmu);
   const uint64_t start = machine.cycles;
@@ -751,21 +766,23 @@ void testCleanPollWithoutPressStaysAsleep() {
   assert(machine.busFaults() == 0);
   assert(machine.lastStatus() == 0x00);
   expectBusIdle(machine);
-  // One register read: START, address+W, register, repeated START,
+  // One register read: START, address+W, register, STOP, START,
   // address+R, one byte the master does not acknowledge, STOP.
-  assert(pmu.starts == 2 && pmu.stops == 1);
+  assert(pmu.starts == 2 && pmu.stops == 2);
   assert(pmu.addressedForWrite == 1 && pmu.addressedForRead == 1);
   assert(pmu.pointersSet.size() == 1 && pmu.pointersSet[0] == 0x49);
   assert(pmu.bytesRead == 1 && pmu.masterAcknowledges == 0);
   assert(pmu.dataWrites.empty());
   assert(!pmu.pullsSdaLow);
-  // 4 bytes of 9 clocks plus the clock-high phase of the repeated START, at
+  // 4 bytes of 9 clocks plus the clock-high phase of the first STOP, at
   // standard-mode timing even on a fast oscillator.
   assert(machine.clockPulses == 4 * 9 + 1);
   assert(machine.shortestClockLow >= kCyclesFor4700ns);
   assert(machine.shortestClockHigh >= kCyclesFor4000ns);
   assert(machine.shortestStartHold >= kCyclesFor4000ns);
-  assert(machine.shortestStartSetup >= kCyclesFor4700ns);  // repeated START
+  assert(machine.shortestStartSetup >= kCyclesFor4700ns);
+  assert(machine.shortestBusFree != UINT64_MAX &&
+         machine.shortestBusFree >= kCyclesFor4700ns);
   assert(machine.shortestStopSetup >= kCyclesFor4000ns);
   assert(machine.shortestStartHold != UINT64_MAX &&
          machine.shortestStartSetup != UINT64_MAX &&
@@ -861,7 +878,7 @@ void testClockGoingLowMidReadCannotWake() {
   RegisterDevice pmu;
   pmu.registers[0x49] = 0x80; // First data bit high, PWR event clear.
   machine.devices.push_back(&pmu);
-  machine.holdClockAfterPulses = 28; // Address and register, repeated START, read address.
+  machine.holdClockAfterPulses = 28; // Address and register, STOP/START, read address.
   machine.run();
   assert(machine.sclHeldLow && machine.clockPulses == 28);
   assert(machine.lastStatus() == pmu_key_poll::kStatusNeverRead);
@@ -910,6 +927,24 @@ void testUndrivenPadsAreDetectedBeforeSendingAnAddress() {
     assert(machine.wakeInstructions == 0 && machine.clockPulses == 0);
     assert(pmu.starts == pmu.stops && pmu.addressedForWrite == 0);
     expectRetired(machine);
+  }
+}
+
+void testOwnershipCheckedAgainAfterPointerStop() {
+  for (bool wake : {false, true}) {
+    Machine machine(kProgram, kBoard175);
+    RegisterDevice pmu;
+    machine.devices.push_back(&pmu);
+    machine.wakeAfterStop = wake;
+    machine.blockAfterStop = !wake;
+    machine.run();
+    assert(machine.lastReason() == (wake ? pmu_key_poll::kReasonMainAwake
+                                         : pmu_key_poll::kReasonBusNotIdle));
+    assert(machine.busFaults() == (wake ? 0 : 1));
+    assert(pmu.starts == 1 && pmu.stops == 1 && pmu.bytesRead == 0);
+    assert(pmu.pointersSet.size() == 1 && pmu.dataWrites.empty());
+    assert(machine.wakeInstructions == 0);
+    expectBusIdle(machine);
   }
 }
 
@@ -1025,7 +1060,7 @@ void testOtherDevicesAreNotAddressed() {
     assert(other->addressedForWrite == 0 && other->addressedForRead == 0);
     assert(other->dataWrites.empty() && other->pointersSet.empty());
     assert(!other->pullsSdaLow);
-    assert(other->starts == 2 && other->stops == 1);
+    assert(other->starts == 2 && other->stops == 2);
   }
 }
 
@@ -1068,6 +1103,7 @@ int main() {
   testClockGoingLowMidReadCannotWake();
   testMissingDeviceEndsWithStopAndGivesUp();
   testUndrivenPadsAreDetectedBeforeSendingAnAddress();
+  testOwnershipCheckedAgainAfterPointerStop();
   testNackPhaseSurvivesRecoveryAndCpuWake();
   testD754Retirement();
   testStrikesAreConsecutive();

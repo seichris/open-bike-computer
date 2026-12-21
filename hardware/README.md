@@ -1026,9 +1026,13 @@ open-drain RTC pads at about 50 kHz, and wakes the main processor when bit `1`
   host test runs the same words on a model of the coprocessor, the bus and the
   PMU.
 - It touches the bus only when the RTC controller reports the main processor
-  asleep and ready to be woken, and only when both lines are high. It sends
-  the device address and the register number, reads one byte, and ends with a
-  STOP. It checks that SCL rose before sampling on each clock-high phase.
+  asleep and ready to be woken, and only when both lines are high. The RTC
+  pads retain their open-drain configuration with the sleep override disabled.
+  The program changes one bit of RTC_GPIO_OUT_REG per line transition.
+  As in the awake AXP2101 single-byte read, it sends the register pointer,
+  issues STOP, waits for the bus-free interval, then starts the one-byte
+  read and ends with STOP. It rechecks ownership, bus idle and both pads
+  at the second START and checks SCL high before sampling each bit.
   It does not write a register, does not acknowledge the event, does not
   address another device, does not retry within a poll and has no unbounded
   loop.

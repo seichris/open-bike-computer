@@ -147,10 +147,7 @@ constexpr bool sameRegister(uint32_t address, ulp_fsm::PeripheralRegister reg) {
          ((address / sizeof(uint32_t)) & 0xFF) == reg.word &&
          peripheral == reg.peripheral;
 }
-static_assert(
-    sameRegister(RTC_GPIO_OUT_W1TS_REG, pmu_key_poll::rtc_register::gpioOutSet));
-static_assert(sameRegister(RTC_GPIO_OUT_W1TC_REG,
-                           pmu_key_poll::rtc_register::gpioOutClear));
+static_assert(sameRegister(RTC_GPIO_OUT_REG, pmu_key_poll::rtc_register::gpioOut));
 static_assert(sameRegister(RTC_GPIO_IN_REG,
                            pmu_key_poll::rtc_register::gpioIn));
 static_assert(sameRegister(RTC_CNTL_LOW_POWER_ST_REG,
@@ -173,10 +170,7 @@ static_assert(RTC_IO_TOUCH_PAD14_MUX_SEL_S ==
                   pmu_key_poll::rtc_register::kPadMuxSelectBit &&
               RTC_IO_PAD21_MUX_SEL_S ==
                   pmu_key_poll::rtc_register::kPadMuxSelectBit);
-static_assert(RTC_GPIO_OUT_DATA_W1TS_S ==
-                  pmu_key_poll::rtc_register::kGpioBitBase &&
-              RTC_GPIO_OUT_DATA_W1TC_S ==
-                  pmu_key_poll::rtc_register::kGpioBitBase &&
+static_assert(RTC_GPIO_OUT_DATA_S == pmu_key_poll::rtc_register::kGpioBitBase &&
               RTC_GPIO_IN_NEXT_S == pmu_key_poll::rtc_register::kGpioBitBase);
 static_assert(RTC_CNTL_RDY_FOR_WAKEUP_S ==
               pmu_key_poll::rtc_register::kReadyForWakeupBit);
@@ -270,10 +264,14 @@ void releaseBusPins() {
 
 // Routes one bus pin to the RTC domain as a released open-drain line. The
 // output latch is set before the output is enabled, so the line never dips.
+// Keep the RTC open-drain configuration in control during sleep. Disable
+// the sleep override so it cannot force output enable when the PMU drives ACK.
 bool lendBusPin(gpio_num_t pin) {
   return rtc_io_number_get(pin) == static_cast<int>(pin) &&
          rtc_gpio_init(pin) == ESP_OK && rtc_gpio_set_level(pin, 1) == ESP_OK &&
          rtc_gpio_set_direction(pin, RTC_GPIO_MODE_INPUT_OUTPUT_OD) ==
+             ESP_OK &&
+         rtc_gpio_set_direction_in_sleep(pin, RTC_GPIO_MODE_DISABLED) ==
              ESP_OK &&
          rtc_gpio_pullup_dis(pin) == ESP_OK &&
          rtc_gpio_pulldown_dis(pin) == ESP_OK;
