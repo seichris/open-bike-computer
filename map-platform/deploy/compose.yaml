@@ -1,5 +1,5 @@
-# control-plane-source-commit: 58d88ad057827a7ed3b4afe9b56ab32c569c65ec
-# worker-source-commit: 29966b5cf18511ad91b7524b4b4588262cb77428
+# control-plane-source-commit: 67fcbf836c4a8c0d62978a9ed13ee191d159acbd
+# worker-source-commit: cb6903e306c64a0943fade2ce264ab3e79b0a205
 # promotion-source-commit: bc7451ebfbbcf1ba86382855c7b2d4464d4f1b4b
 
 # These digest-pinned images are the production deployment manifest. The API
@@ -11,8 +11,8 @@
 # and `/app/config`. New images retain aliases at those paths so control-plane
 # and worker pins can advance independently without a coordinated outage.
 x-map-platform-images:
-  control-plane: &map-platform-control-plane-image ghcr.io/seichris/open-bike-computer-map-platform@sha256:fb58a79aa0d21cf311160fcdb93869537c5d056c4904672d533cdb9c1214ec0a
-  worker: &map-platform-worker-image ghcr.io/seichris/open-bike-computer-map-platform@sha256:6382ba5b3e8ba904964ea57ab9b0757df07fe7c8117b2ef8afa292d2d73953e5
+  control-plane: &map-platform-control-plane-image ghcr.io/seichris/open-bike-computer-map-platform@sha256:bd8e49814af493d47c3cee7b4bb631006f290cb68b5e3bf6131d705820a10f70
+  worker: &map-platform-worker-image ghcr.io/seichris/open-bike-computer-map-platform@sha256:96448a6829d2451e71c4614fc1af70dc7bce4e478a7c777bb4781a430a908e19
 
 # Coolify also loads the application's .env into each service. Explicitly
 # override Strava settings for services that have no role in the integration.
@@ -221,7 +221,7 @@ services:
       MAP_PLATFORM_MAP_STREAM_ROLLOUT_BASIS_POINTS: ${MAP_PLATFORM_MAP_STREAM_ROLLOUT_BASIS_POINTS:-0}
       MAP_PLATFORM_MAP_STREAM_ROLLOUT_SECRET: ${MAP_PLATFORM_MAP_STREAM_ROLLOUT_SECRET:-}
       # Keep the approval identity atomic with the image pins in this lock.
-      MAP_PLATFORM_MAP_STREAM_PROMOTION_ID: msr-20261221-worker-29966b5c
+      MAP_PLATFORM_MAP_STREAM_PROMOTION_ID: msr-20261221-worker-cb6903e3
       MAP_PLATFORM_MAP_STREAM_ROLLOUT_APPROVALS: /app/config/map-stream-rollout-approvals.json
       MAP_PLATFORM_WORKER_IMAGE_REFERENCE: *map-platform-worker-image
       MAP_PLATFORM_INLINE_WORKER_ENABLED: "0"
