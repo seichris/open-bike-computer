@@ -292,6 +292,7 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   a.emit(sample(sda));
   a.emit(fsm::jumpIfR0Greater(a.offsetTo(kReleaseBus), 0));
   a.emit(pullLow(scl));
+  a.emit(halfBit);
   a.emit(fsm::moveImmediate(r2, kReasonSclNotDriven));
   a.emit(sample(scl));
   a.emit(fsm::jumpIfR0Greater(a.offsetTo(kReleaseBus), 0));
@@ -353,6 +354,7 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   a.emit(fsm::moveImmediate(r2, kReasonClockHeldLow));
   a.bind(kReleaseBus);
   a.emit(release(scl));
+  a.emit(halfBit);
   a.emit(release(sda));
 
   // A period without a clean read; the reason is in r2.

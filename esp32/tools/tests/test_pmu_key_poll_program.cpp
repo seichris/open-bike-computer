@@ -286,6 +286,8 @@ struct Machine {
   uint8_t stage = 0xAA;
   bool timerEnabled = true;
   uint64_t cycles = 0;
+  uint64_t lastSclSink = 0;
+  uint64_t lastSclRelease = 0;
 
   // The world.
   bool mainAsleep = true;
@@ -336,6 +338,13 @@ struct Machine {
     assert(sdaRoutedToRtc && sclRoutedToRtc);
     const bool previousScl = scl();
     const bool previousSda = sda();
+    if (!isSda) {
+      if (released) lastSclRelease = cycles;
+      else lastSclSink = cycles;
+    } else if (released && !sdaReleased && sclCannotSink) {
+      // Give a late falling edge time to settle before the abort STOP.
+      assert(cycles - lastSclRelease >= pmu_key_poll::kHalfBitCycles);
+    }
     bool &latch = isSda ? sdaReleased : sclReleased;
     if (latch != released) ++masterTransitions;
     latch = released;
@@ -427,6 +436,8 @@ struct Machine {
     if (low == static_cast<uint32_t>(reg::kGpioBitBase + config.sdaRtcIo))
       return sda() ? 1 : 0;
     assert(low == static_cast<uint32_t>(reg::kGpioBitBase + config.sclRtcIo));
+    if (!sclReleased)
+      assert(cycles - lastSclSink >= pmu_key_poll::kHalfBitCycles);
     return scl() ? 1 : 0;
   }
 

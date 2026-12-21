@@ -103,6 +103,21 @@ class OvernightTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             mod.audit(f, run['attempt_id'], mod.BASE)
 
+    def test_sticky_fault_must_be_clear_when_reported(self):
+        run = self.data['pairs'][0][1]
+        f = self.path.parent / run['audit_file']
+        original = f.read_text()
+        self.run_data()  # Legacy firmware has only a fault count.
+        for fault in ('none', 'unknown', 'read_addr_nack', ''):
+            with self.subTest(fault=fault):
+                f.write_text(original.replace('bus_faults=0',
+                                              f'bus_faults=0;last_bus_fault={fault}'))
+                if fault == 'none':
+                    self.run_data()
+                else:
+                    with self.assertRaises(ValueError):
+                        self.run_data()
+
     def test_short_pilot_never_counts_as_an_overnight_result(self):
         run = self.data['pairs'][0][1]
         f = self.path.parent / run['audit_file']

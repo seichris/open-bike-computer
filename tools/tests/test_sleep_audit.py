@@ -343,6 +343,7 @@ inline bool readRegisterBlock8Once(uint8_t address, uint8_t reg, uint8_t* out, u
 bool pwr_key_wake::formatPollAudit(char *out, std::size_t size) {
   BootSnapshot saved;
   saved.armed = policy::ArmResult::Armed;
+  saved.lastBusFault = "none";
   saved.wakeCause = ESP_SLEEP_WAKEUP_EXT1;
   saved.coprocessorTimerWasEnabled = saved.pollStateRead = true;
   return saved.formatPollAudit(out, size);

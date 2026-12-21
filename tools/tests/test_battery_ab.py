@@ -39,6 +39,20 @@ class BatteryABTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'synthetic'):
             self.run_data()
 
+    def test_real_flag_reaches_window_validation_but_placeholders_do_not(self):
+        self.data.update(synthetic=False, firmware_sha='1' * 40,
+                         board_id='board-1', setup_notes='indoor', instrument_notes='meter')
+        for block in self.data['blocks']:
+            for run in block:
+                run.update(trace=run['trace'].removeprefix('synthetic-'),
+                           control_evidence='bench log')
+        # The one-second fixture is too short for a real capture.
+        with self.assertRaisesRegex(ValueError, 'at least 10 seconds'):
+            self.run_data()
+        self.data['blocks'][-1][-1]['control_evidence'] = 'Synthetic example'
+        with self.assertRaisesRegex(ValueError, 'synthetic'):
+            self.run_data()
+
     def test_synthetic_pulses_and_drift(self):
         result = self.run_data()
         self.assertTrue(result['synthetic'])

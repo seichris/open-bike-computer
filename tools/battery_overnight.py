@@ -25,7 +25,8 @@ def check_poll(state):
     """Match the 1.75 BOOT-wake criteria in hardware/README.md section 9."""
     if (state.get('source') != 'pmu_event_poll' or state.get('armed') != 'armed'
             or state.get('poll_state_read') != '1' or state.get('wake_cause') != '3'
-            or state.get('bus_faults') != '0'):
+            or state.get('bus_faults') != '0'
+            or state.get('last_bus_fault', 'none') != 'none'):
         raise ValueError('missing or unhealthy PWR polling evidence')
     status = state.get('last_status') or ''
     if not re.fullmatch(r'0x00[0-9A-F]{2}', status) or int(status, 16) & 0x02:

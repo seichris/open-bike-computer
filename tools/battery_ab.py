@@ -31,7 +31,7 @@ def analyze(path):
     if type(campaign.get('synthetic')) is not bool:
         raise ValueError('explicit boolean synthetic flag required')
     if not campaign['synthetic'] and (campaign['firmware_sha'] == '0' * 40
-            or 'synthetic' in json.dumps(campaign).lower()):
+            or 'synthetic' in json.dumps({k: v for k, v in campaign.items() if k != 'synthetic'}).lower()):
         raise ValueError('replace all synthetic examples before analyzing measurements')
     if not re.fullmatch(r'[0-9a-f]{40}', campaign['firmware_sha']):
         raise ValueError('firmware_sha must be a full lowercase SHA')
