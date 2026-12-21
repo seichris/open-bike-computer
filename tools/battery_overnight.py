@@ -103,7 +103,7 @@ def analyze(path):
     if type(m.get('synthetic')) is not bool:
         raise ValueError('explicit boolean synthetic flag required')
     if not m['synthetic'] and (m['firmware_sha'] == '0' * 40
-            or 'synthetic' in json.dumps(m).lower()):
+            or 'synthetic' in json.dumps({k: v for k, v in m.items() if k != 'synthetic'}).lower()):
         raise ValueError('replace all synthetic examples before analyzing measurements')
     if m['board'] != 'standard non-GNSS Waveshare AMOLED 1.75' or not m['board_id'] or not m['battery_id'] or not m['setup_notes']:
         raise ValueError('standard board, battery and setup identity required')

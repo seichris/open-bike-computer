@@ -30,6 +30,21 @@ class OvernightTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'synthetic'):
             self.run_data()
 
+    def test_real_mode_checks_examples_without_matching_its_own_flag(self):
+        # Exercise the real-mode guard with temporary fixtures only.
+        self.data.update(synthetic=False, firmware_sha='1' * 40,
+                         board_id='board-1', battery_id='cell-1', setup_notes='indoor')
+        for pair in self.data['pairs']:
+            for run in pair:
+                old = self.path.parent / run['audit_file']
+                new = old.with_name(old.name.removeprefix('SYNTHETIC-'))
+                old.rename(new)
+                run.update(audit_file=new.name, control_evidence='bench log')
+        self.assertFalse(self.run_data()['synthetic'])
+        self.data['pairs'][-1][-1]['control_evidence'] = 'Synthetic example'
+        with self.assertRaisesRegex(ValueError, 'synthetic'):
+            self.run_data()
+
     def test_paired_synthetic(self):
         result = self.run_data()
         self.assertTrue(result['synthetic'])
