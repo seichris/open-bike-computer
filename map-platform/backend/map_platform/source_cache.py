@@ -12,7 +12,7 @@ import stat
 import time
 import urllib.error
 import urllib.request
-from .source_http import open_geofabrik_url
+from .source_http import GWDG_EXTRACT_ROOT, open_geofabrik_url
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -432,7 +432,11 @@ class SourceCache:
                                     "source response ended before Content-Length and cannot be resumed safely"
                                 )
                             downloaded_bytes = received_bytes
-                            download_url = resolved_url
+                            # A mirror is only trusted via a fresh provider redirect.
+                            # The URL and validators above must still match on resume.
+                            download_url = (
+                                region.url if resolved_url.startswith(GWDG_EXTRACT_ROOT) else resolved_url
+                            )
                             request_headers = {
                                 "Range": f"bytes={downloaded_bytes}-",
                                 "If-Range": validator,
