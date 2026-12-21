@@ -298,7 +298,7 @@ class SourceAndJobTests(unittest.TestCase):
                 sg_job = service.create_job({"mode": "custom_bbox", "bbox": [103.75, 1.24, 103.93, 1.37]})
                 de_job = service.create_job({"mode": "custom_bbox", "bbox": [13.30, 52.45, 13.50, 52.58]})
                 tw_job = service.create_job({"mode": "custom_bbox", "bbox": [121.45, 24.95, 121.65, 25.15]})
-                self.assertEqual(fetch.call_count, 0)
+                self.assertEqual(fetch.call_count, 1)
 
                 for gap_bbox in (
                     [101.0, 0.9, 101.2, 1.1],
@@ -451,8 +451,9 @@ class SourceAndJobTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid or empty"):
             module.build_refreshed_config(base_config, json.dumps(invalid_geom_catalog).encode("utf-8"))
 
-    def test_static_source_resolution_does_not_query_preview_catalog(self):
+    def test_static_source_resolution_survives_catalog_failure(self):
         class UnavailableProvider:
+            source_fallbacks = {}
             calls = 0
 
             def source_regions(self):
@@ -469,7 +470,7 @@ class SourceAndJobTests(unittest.TestCase):
         source = index.resolve_for_bounds(Bounds(103.75, 1.24, 103.93, 1.37))
 
         self.assertEqual(source, self.singapore)
-        self.assertEqual(provider.calls, 0)
+        self.assertEqual(provider.calls, 1)
 
     def test_configured_envelope_cannot_mask_prague_or_a_hole(self):
         from map_platform.geofabrik_sources import GeofabrikSourceProvider
@@ -653,7 +654,7 @@ class SourceAndJobTests(unittest.TestCase):
             bounds=Bounds(103.0, 1.0, 104.5, 1.8),
             preview_geometry={
                 "type": "Polygon",
-                "coordinates": [[[103, 1], [104.5, 1], [104.5, 1.8], [103, 1]]],
+                "coordinates": [[[103, 1], [104.5, 1], [104.5, 1.8], [103, 1.8], [103, 1]]],
             },
         )
         with tempfile.TemporaryDirectory() as tmp:

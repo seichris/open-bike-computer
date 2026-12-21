@@ -21,7 +21,7 @@ from .artifacts import ArtifactRecord
 from .generation_profiles import GenerationProfilePolicy
 from .geometry import GeometryError, normalize_geometry
 from .limits import ACTIVE_STATUSES, JobLimits, LimitError
-from .models import JobStatus, MapDownloadReceipt, MapJob, utc_now_iso
+from .models import Bounds, GeometryMode, JobStatus, MapDownloadReceipt, MapJob, NormalizedGeometry, utc_now_iso
 from .reuse import parent_contains_child_blocks
 from .sources import SourceIndex, SourceResolutionError
 
@@ -93,25 +93,59 @@ class NearbyCoverageLimitError(ValueError):
     code = "nearby_coverage_exceeded"
 
 
-def _require_nearby_coverage(geometry) -> None:
-    """Bound signed target-5 coverage before a job is persisted or extracted."""
+def source_selection_bounds(
+    geometry: NormalizedGeometry, request: dict[str, Any], *, repo_root: Path | None = None,
+) -> Bounds:
+    """Cover the worker's input window while preserving the original request geometry."""
     from types import SimpleNamespace
 
     from .building_scope import (
+        BUILDING_MAX_GEOMETRY_BUFFER_METERS,
         GLOBAL_BUILDING_MAX_OUTPUT_BLOCKS,
         BuildingScopeError,
         nearby_output_blocks,
+        selection_output_blocks,
     )
+    from .map_buildings import building_preprocessing_scope_mode, load_building_calibration_window
+    from .map_labels import renderer_format_version
+    from .reuse import aligned_processing_bounds, expanded_building_source_bounds
+    from .topography_artifacts import renderer_has_buildings
 
+    selection = SimpleNamespace(geometry=geometry)
+    version = renderer_format_version(request)
+    if not renderer_has_buildings(version):
+        return aligned_processing_bounds(selection)
+
+    mode = building_preprocessing_scope_mode()
+    legacy = mode in {"shadow", "legacy"}
+    blocks = ()
     try:
-        nearby_output_blocks(SimpleNamespace(geometry=geometry))
+        if version == 5:
+            blocks = nearby_output_blocks(selection)
+        elif not legacy and geometry.mode == GeometryMode.ROUTE_CORRIDOR:
+            # At high latitudes the projected corridor can reach beyond its bounding box.
+            blocks = selection_output_blocks(selection, GLOBAL_BUILDING_MAX_OUTPUT_BLOCKS)
     except BuildingScopeError as exc:
-        if exc.code != "building_scope_exceeded":
+        if version != 5 or exc.code != "building_scope_exceeded":
             raise ValueError(str(exc)) from exc
         raise NearbyCoverageLimitError(
             "POI map coverage exceeds "
             f"{GLOBAL_BUILDING_MAX_OUTPUT_BLOCKS} map blocks"
         ) from exc
+
+    aligned = aligned_processing_bounds(
+        selection, complete_blocks=True, output_blocks=blocks,
+        # Keep the same source through relation-closure retries.
+        buffer_meters=0 if legacy else BUILDING_MAX_GEOMETRY_BUFFER_METERS,
+    )
+    if not legacy:
+        return aligned
+    calibration = load_building_calibration_window(
+        (repo_root or Path(__file__).resolve().parents[3]) / "tools/OSM_Extract/conf/building_height_rules.yaml"
+    )
+    return expanded_building_source_bounds(
+        aligned, cell_size_meters=calibration.cell_size_meters, halo_cells=calibration.halo_cells,
+    )
 
 
 def _serialized(method):
@@ -1812,6 +1846,7 @@ class MapJobService:
         store: JobStore,
         limits: JobLimits | None = None,
         *,
+        repo_root: Path | None = None,
         label_target2_enabled: bool = False,
         building_target3_enabled: bool = False,
         building_target3_allowlist: frozenset[str] = frozenset(),
@@ -1823,6 +1858,7 @@ class MapJobService:
         estimate_coordinator=None,
         building_task_store=None,
     ):
+        self.repo_root = repo_root
         self.source_index = source_index
         self.store = store
         self.limits = limits or JobLimits()
@@ -1932,10 +1968,8 @@ class MapJobService:
         try:
             geometry = normalize_geometry(request)
             self.limits.validate_geometry(geometry)
-            # resolve_client_request has already normalized the target.
-            if request.get("target", {}).get("rendererFormatVersion") == 5:
-                _require_nearby_coverage(geometry)
-            source = self.source_index.resolve_for_bounds(geometry.bounds)
+            required_bounds = source_selection_bounds(geometry, request, repo_root=self.repo_root)
+            source = self.source_index.resolve_for_bounds(required_bounds)
         except (GeometryError, LimitError, SourceResolutionError) as exc:
             raise ValueError(str(exc)) from exc
         job = MapJob(
