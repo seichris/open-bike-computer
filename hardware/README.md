@@ -1033,7 +1033,8 @@ open-drain RTC pads at about 50 kHz, and wakes the main processor when bit `1`
   address another device, does not retry within a poll and has no unbounded
   loop.
 - A poll without a clean read is a strike (`last_reason` 1 main processor
-  awake, 2 the bus was busy, 3 no acknowledge, 4 SCL stayed low during a clock-high phase). After 32 strikes in a row, about
+  awake, 2 the bus was busy, 3 no acknowledge, 4 SCL stayed low during a clock-high phase,
+  5 SDA or 6 SCL failed to go low at START). After 32 strikes in a row, about
   three seconds, the program retires: it returns GPIO15 and GPIO14 to the
   digital domain and stops its own timer. A clean read resets the count.
   Strikes of the first kind are normal: the coprocessor keeps its 100 ms
@@ -1050,7 +1051,7 @@ open-drain RTC pads at about 50 kHz, and wakes the main processor when bit `1`
   never read). A healthy sleep reads `bus_faults=0`, a `last_status` other
   than `0xFFFF`, and a few strikes with `last_reason=1` from the boot itself.
   `coprocessor_timer=0` with `strikes=32 last_reason=1` only means the boot
-  took more than three seconds to reach `setup()`; with `last_reason` 2, 3 or 4
+  took more than three seconds to reach `setup()`; with `last_reason` 2 through 6
   the program retired on a bus it could not read.
 - The GNSS variant has the same PWR, PMU and bus wiring; its receiver is one
   more device on the bus that the program never addresses. It is still its own
@@ -1085,7 +1086,7 @@ results in this section before changing any profile.
 7. Leave the board asleep for at least an hour, then wake it once with PWR and
    once with BOOT. On the 1.75 the line must show `bus_faults=0` and a
    `last_status` other than `0xFFFF`; a fault count, `last_status=0xFFFF` or
-   `last_reason` 2, 3 or 4 indicates a failed poll.
+   `last_reason` 2 through 6 indicates a failed poll.
 8. Repeat sleep and PWR wake at least 20 times, some of them with the phone
    reconnecting right after the wake. Touch, the I/O expander, RTC, IMU, SD
    and (on the GNSS variant) the receiver must start normally every time:

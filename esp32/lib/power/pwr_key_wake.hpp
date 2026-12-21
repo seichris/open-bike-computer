@@ -27,17 +27,20 @@ struct BootSnapshot {
   uint16_t lastReason = 0;
   uint16_t lastStatus = 0;
   uint16_t busFaults = 0;
+  const char *lastBusFault = "unknown";
 
   bool formatPollAudit(char *out, std::size_t size) const {
     if (!out || !size) return false;
     const int n = std::snprintf(
         out, size,
         "source=pmu_event_poll;armed=%s;wake_cause=%lu;coprocessor_timer=%u;"
-        "poll_state_read=%u;strikes=%u;last_reason=%u;last_status=0x%04X;bus_faults=%u",
+        "poll_state_read=%u;strikes=%u;last_reason=%u;last_status=0x%04X;bus_faults=%u;"
+        "last_bus_fault=%s",
         policy::armResultName(armed), static_cast<unsigned long>(wakeCause),
         coprocessorTimerWasEnabled ? 1U : 0U, pollStateRead ? 1U : 0U,
         static_cast<unsigned>(strikes), static_cast<unsigned>(lastReason),
-        static_cast<unsigned>(lastStatus), static_cast<unsigned>(busFaults));
+        static_cast<unsigned>(lastStatus), static_cast<unsigned>(busFaults),
+        lastBusFault);
     return n >= 0 && static_cast<std::size_t>(n) < size;
   }
 };

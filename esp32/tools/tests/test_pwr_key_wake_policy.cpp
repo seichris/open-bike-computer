@@ -342,6 +342,7 @@ int main() {
   snapshot.coprocessorTimerWasEnabled = true;
   snapshot.pollStateRead = true;
   snapshot.strikes = 2;
+  snapshot.lastBusFault = "none";
   snapshot.lastReason = 1;
   snapshot.lastStatus = 0x80;
   char state[256] = {};
@@ -349,11 +350,13 @@ int main() {
   assert(snapshot.formatPollAudit(state, sizeof(state)));
   assert(std::strcmp(state,
       "source=pmu_event_poll;armed=armed;wake_cause=3;coprocessor_timer=1;"
-      "poll_state_read=1;strikes=2;last_reason=1;last_status=0x0080;bus_faults=0") == 0);
+      "poll_state_read=1;strikes=2;last_reason=1;last_status=0x0080;bus_faults=0;"
+      "last_bus_fault=none") == 0);
   snapshot.busFaults = 65535;
+  snapshot.lastBusFault = "write_addr_nack";
   snapshot.lastStatus = 0xFFFF;
   assert(snapshot.formatPollAudit(state, sizeof(state)));
-  assert(std::strstr(state, "last_status=0xFFFF;bus_faults=65535") != nullptr);
+  assert(std::strstr(state, "last_status=0xFFFF;bus_faults=65535;last_bus_fault=write_addr_nack") != nullptr);
 #endif
 #if !TEST_EXPECTS_FEATURE_BUILD
   testDisabledBuildDoesNothing();

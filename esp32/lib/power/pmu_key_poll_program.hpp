@@ -93,6 +93,8 @@ constexpr uint16_t kReasonMainAwake = 1;
 constexpr uint16_t kReasonBusNotIdle = 2;
 constexpr uint16_t kReasonNoAcknowledge = 3;
 constexpr uint16_t kReasonClockHeldLow = 4;
+constexpr uint16_t kReasonSdaNotDriven = 5;
+constexpr uint16_t kReasonSclNotDriven = 6;
 
 // lastStatus until the first clean read.
 constexpr uint16_t kStatusNeverRead = 0xFFFF;
@@ -124,6 +126,31 @@ struct Program {
   uint16_t lastReasonWord = 0;
   uint16_t lastStatusWord = 0;
   uint16_t busFaultsWord = 0;
+  uint16_t lastBusFaultWord = 0;
+  // A failed transmit leaves its return PC in the reason word. Translate
+  // with the labels of this exact image. PCs never enter the wire format.
+  uint16_t afterAddressWrite = 0;
+  uint16_t afterRegister = 0;
+  uint16_t afterAddressRead = 0;
+
+  constexpr uint16_t reason(uint16_t raw) const {
+    return raw == afterAddressWrite || raw == afterRegister ||
+                   raw == afterAddressRead ? kReasonNoAcknowledge : raw;
+  }
+
+  constexpr const char *faultName(uint16_t raw) const {
+    if (raw == afterAddressWrite) return "write_addr_nack";
+    if (raw == afterRegister) return "register_nack";
+    if (raw == afterAddressRead) return "read_addr_nack";
+    switch (raw) {
+      case kReasonNone: return "none";
+      case kReasonBusNotIdle: return "bus_busy";
+      case kReasonClockHeldLow: return "scl_low";
+      case kReasonSdaNotDriven: return "sda_high";
+      case kReasonSclNotDriven: return "scl_high";
+      default: return "unknown";
+    }
+  }
   // False when the program does not fit, a pin is not an RTC IO or a relative
   // jump is out of range. Checked with static_assert where it is built.
   bool valid = false;
@@ -138,6 +165,7 @@ enum Label : uint8_t {
   kReceiveBit,
   kStop,
   kClockHeldLow,
+  kReleaseBus,
   kDone,
   kStrike,
   kCountStrike,
@@ -156,7 +184,8 @@ constexpr uint16_t kStrikesOffset = 0;
 constexpr uint16_t kLastReasonOffset = 1;
 constexpr uint16_t kLastStatusOffset = 2;
 constexpr uint16_t kBusFaultsOffset = 3;
-constexpr uint16_t kDataWords = 4;
+constexpr uint16_t kLastBusFaultOffset = 4;
+constexpr uint16_t kDataWords = 5;
 
 struct Assembly {
   std::array<uint32_t, kMaxProgramWords> words{};
@@ -254,10 +283,18 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   a.emit(sample(sda));
   a.emit(fsm::jumpIfR0Less(a.offsetTo(kStrike), 1));
 
-  // START, device address for writing, register number.
+  // Verify that the RTC pads can sink both lines. Idle and clock-high
+  // checks alone also succeed on disconnected or input-only pads. Read
+  // back SCL before changing SDA for the first bit of the address.
   a.emit(pullLow(sda));
   a.emit(halfBit);
+  a.emit(fsm::moveImmediate(r2, kReasonSdaNotDriven));
+  a.emit(sample(sda));
+  a.emit(fsm::jumpIfR0Greater(a.offsetTo(kReleaseBus), 0));
   a.emit(pullLow(scl));
+  a.emit(fsm::moveImmediate(r2, kReasonSclNotDriven));
+  a.emit(sample(scl));
+  a.emit(fsm::jumpIfR0Greater(a.offsetTo(kReleaseBus), 0));
   call(static_cast<uint16_t>(config.deviceAddress << 1), kAfterAddressWrite);
   call(config.statusRegister, kAfterRegister);
 
@@ -300,8 +337,8 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   // Clean read: record it, clear the strikes, wake on a latched press.
   a.emit(fsm::moveImmediate(r3, a.address(kData)));
   a.emit(fsm::store(r1, r3, kLastStatusOffset));
-  a.emit(fsm::moveImmediate(r0, 0));
-  a.emit(fsm::store(r0, r3, kStrikesOffset));
+  // The successful STOP path already has kReasonNone (zero) in r2.
+  a.emit(fsm::store(r2, r3, kStrikesOffset));
   a.emit(fsm::andImmediate(r0, r1, config.wakeMask));
   a.emit(fsm::jumpIfR0Less(a.offsetTo(kDone), 1));
   // The event stays latched in the device. Should this request not take, the
@@ -313,8 +350,10 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   a.bind(kClockHeldLow);
   // SCL is already released. Leave both wires released and do not use the
   // partial byte as a wake event or try to clock a held line free.
-  a.emit(release(sda));
   a.emit(fsm::moveImmediate(r2, kReasonClockHeldLow));
+  a.bind(kReleaseBus);
+  a.emit(release(scl));
+  a.emit(release(sda));
 
   // A period without a clean read; the reason is in r2.
   a.bind(kStrike);
@@ -324,6 +363,9 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   // not be read is not, and is counted for the whole sleep.
   a.emit(fsm::moveRegister(r0, r2));
   a.emit(fsm::jumpIfR0Less(a.offsetTo(kCountStrike), kReasonBusNotIdle));
+  // Preserve the last bus fault across successful polls and CPU wake
+  // strikes. Only a new bus fault or a new sleep replaces this detail.
+  a.emit(fsm::store(r2, r3, kLastBusFaultOffset));
   a.emit(fsm::load(r0, r3, kBusFaultsOffset));
   a.emit(fsm::jumpIfR0Greater(a.offsetTo(kCountStrike), kBusFaultLimit - 1));
   a.emit(fsm::addImmediate(r0, r0, 1));
@@ -370,7 +412,7 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   a.emit(sample(sda));
   a.emit(pullLow(scl));
   a.emit(fsm::jumpIfR0Less(a.offsetTo(kTransmitAcknowledged), 1));
-  a.emit(fsm::moveImmediate(r2, kReasonNoAcknowledge));
+  a.emit(fsm::moveRegister(r2, r3));  // NACK: keep the failing call site
   a.emit(fsm::jump(a.address(kStop)));
   a.bind(kTransmitAcknowledged);
   a.emit(fsm::jumpRegister(r3));
@@ -381,6 +423,7 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   a.emit(kReasonNone);       // lastReason
   a.emit(kStatusNeverRead);  // lastStatus
   a.emit(0);                 // busFaults
+  a.emit(kReasonNone);       // lastBusFault
   return a.result();
 }
 
@@ -396,7 +439,13 @@ constexpr Program build(const Config &config) {
     stable = stable && second.labels[i] == first.labels[i];
   }
   const uint16_t dataStart = second.dataStart;
+  program.afterAddressWrite = second.labels[detail::kAfterAddressWrite];
+  program.afterRegister = second.labels[detail::kAfterRegister];
+  program.afterAddressRead = second.labels[detail::kAfterAddressRead];
   program.valid = stable && second.fits && second.reachable &&
+                  program.afterAddressWrite > kReasonSclNotDriven &&
+                  program.afterRegister > program.afterAddressWrite &&
+                  program.afterAddressRead > program.afterRegister &&
                   second.size == dataStart + detail::kDataWords &&
                   config.sdaRtcIo <= rtc_register::kLastRtcIo &&
                   config.sclRtcIo <= rtc_register::kLastRtcIo &&
@@ -413,6 +462,7 @@ constexpr Program build(const Config &config) {
       static_cast<uint16_t>(dataStart + detail::kLastReasonOffset);
   program.lastStatusWord =
       static_cast<uint16_t>(dataStart + detail::kLastStatusOffset);
+  program.lastBusFaultWord = dataStart + detail::kLastBusFaultOffset;
   program.busFaultsWord =
       static_cast<uint16_t>(dataStart + detail::kBusFaultsOffset);
 

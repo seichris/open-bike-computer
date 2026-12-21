@@ -140,6 +140,8 @@ Instruction decode(uint32_t word) {
 struct RegisterDevice {
   uint8_t address = 0x34;
   bool present = true;
+  bool rejectRegister = false;
+  bool rejectRead = false;
   uint8_t registers[256] = {};
 
   bool pullsSdaLow = false;
@@ -192,8 +194,9 @@ struct RegisterDevice {
   void onFallingClock() {
     if (mode_ == Mode::Receive) {
       if (rises_ == 8) {
-        if (frame_ == Frame::Address &&
-            (!present || (shift_ >> 1) != address)) {
+        if ((frame_ == Frame::Address &&
+             (!present || (shift_ >> 1) != address || (rejectRead && (shift_ & 1)))) ||
+            (frame_ == Frame::Pointer && rejectRegister)) {
           mode_ = Mode::Idle;
           return;
         }
@@ -290,6 +293,8 @@ struct Machine {
   bool sclReleased = true;
   bool sdaHeldLow = false;  // a misbehaving device
   bool sclHeldLow = false;
+  bool sdaCannotSink = false;
+  bool sclCannotSink = false;
   unsigned holdClockAfterPulses = 0;
   // The firmware lends both pads to the RTC domain before it starts the
   // program; MUX_SEL = 0 hands a pad back to the digital GPIO.
@@ -309,18 +314,21 @@ struct Machine {
   unsigned clockPulses = 0;
 
   bool sda() const {
-    if (!sdaReleased || sdaHeldLow) return false;
+    if ((!sdaReleased && !sdaCannotSink) || sdaHeldLow) return false;
     for (const RegisterDevice *device : devices)
       if (device->pullsSdaLow) return false;
     return true;
   }
-  bool scl() const { return sclReleased && !sclHeldLow; }
+  bool scl() const { return (sclReleased || sclCannotSink) && !sclHeldLow; }
 
   uint16_t word(uint16_t address) const {
     return static_cast<uint16_t>(memory.at(address) & 0xFFFF);
   }
   uint16_t strikes() const { return word(program.strikesWord); }
-  uint16_t lastReason() const { return word(program.lastReasonWord); }
+  uint16_t lastReason() const { return program.reason(word(program.lastReasonWord)); }
+  const char *lastBusFault() const {
+    return program.faultName(word(program.lastBusFaultWord));
+  }
   uint16_t lastStatus() const { return word(program.lastStatusWord); }
   uint16_t busFaults() const { return word(program.busFaultsWord); }
 
@@ -704,12 +712,13 @@ void testEncodingMatchesTheReferenceLayout() {
 
 void testImageFitsTheReservedMemory() {
   assert(kProgram.entry == 0);
-  assert(kProgram.codeWords + 4 + pmu_key_poll::kHeaderWords ==
+  assert(kProgram.codeWords + 5 + pmu_key_poll::kHeaderWords ==
          kProgram.binaryWords);
   Machine machine(kProgram, kBoard175);
   assert(machine.strikes() == 0);
   assert(machine.busFaults() == 0);
   assert(machine.lastReason() == pmu_key_poll::kReasonNone);
+  assert(std::strcmp(machine.lastBusFault(), "none") == 0);
   assert(machine.lastStatus() == pmu_key_poll::kStatusNeverRead);
   // The data words do not decode as anything the model would execute by
   // accident, and nothing after them belongs to the image.
@@ -872,6 +881,72 @@ void testMissingDeviceEndsWithStopAndGivesUp() {
   assert(machine.busFaults() == pmu_key_poll::kStrikeLimit);
 }
 
+void testUndrivenPadsAreDetectedBeforeSendingAnAddress() {
+  for (bool sda : {true, false}) {
+    Machine machine(kProgram, kBoard175);
+    RegisterDevice pmu;
+    machine.devices.push_back(&pmu);
+    machine.sdaCannotSink = sda;
+    machine.sclCannotSink = !sda;
+    for (unsigned n = 0; n < pmu_key_poll::kStrikeLimit; ++n) {
+      machine.run();
+      assert(machine.lastReason() == (sda ? pmu_key_poll::kReasonSdaNotDriven
+                                          : pmu_key_poll::kReasonSclNotDriven));
+      assert(std::strcmp(machine.lastBusFault(), sda ? "sda_high" : "scl_high") == 0);
+      assert(machine.busFaults() == n + 1);
+      expectBusIdle(machine);
+    }
+    assert(machine.wakeInstructions == 0 && machine.clockPulses == 0);
+    assert(pmu.starts == pmu.stops && pmu.addressedForWrite == 0);
+    expectRetired(machine);
+  }
+}
+
+void testNackPhaseSurvivesRecoveryAndCpuWake() {
+  for (int phase = 0; phase < 3; ++phase) {
+    Machine machine(kProgram, kBoard175);
+    RegisterDevice pmu;
+    machine.devices.push_back(&pmu);
+    pmu.present = phase != 0;
+    pmu.rejectRegister = phase == 1;
+    pmu.rejectRead = phase == 2;
+    pmu.registers[0x49] = 2;
+    machine.run();
+    assert(machine.lastReason() == pmu_key_poll::kReasonNoAcknowledge);
+    const char *expected[] = {"write_addr_nack", "register_nack", "read_addr_nack"};
+    assert(std::strcmp(machine.lastBusFault(), expected[phase]) == 0);
+    assert(machine.wakeInstructions == 0 && pmu.bytesRead == 0);
+    assert(machine.lastStatus() == pmu_key_poll::kStatusNeverRead);
+    assert(pmu.dataWrites.empty() && pmu.stops > 0);
+    expectBusIdle(machine);
+    pmu.present = true;
+    pmu.rejectRead = pmu.rejectRegister = false;
+    machine.run();
+    assert(machine.strikes() == 0 && machine.wakeRequests == 1);
+    machine.mainAsleep = false;
+    machine.run();
+    assert(machine.lastReason() == pmu_key_poll::kReasonMainAwake);
+    assert(machine.busFaults() == 1);
+    assert(std::strcmp(machine.lastBusFault(), expected[phase]) == 0);
+    assert(pmu.dataWrites.empty());
+  }
+}
+
+void testD754Retirement() {
+  Machine machine(kProgram, kBoard175);
+  RegisterDevice pmu;
+  pmu.present = false;
+  machine.devices.push_back(&pmu);
+  machine.mainAsleep = false;
+  machine.run();
+  machine.mainAsleep = true;
+  for (unsigned n = 1; n < pmu_key_poll::kStrikeLimit; ++n) machine.run();
+  expectRetired(machine);
+  assert(machine.strikes() == 32 && machine.busFaults() == 31);
+  assert(machine.lastStatus() == 0xFFFF && machine.lastReason() == 3);
+  assert(std::strcmp(machine.lastBusFault(), "write_addr_nack") == 0);
+}
+
 void testStrikesAreConsecutive() {
   Machine machine(kProgram, kBoard175);
   RegisterDevice pmu;
@@ -981,6 +1056,9 @@ int main() {
   testHeldLineIsNeverClocked();
   testClockGoingLowMidReadCannotWake();
   testMissingDeviceEndsWithStopAndGivesUp();
+  testUndrivenPadsAreDetectedBeforeSendingAnAddress();
+  testNackPhaseSurvivesRecoveryAndCpuWake();
+  testD754Retirement();
   testStrikesAreConsecutive();
   testBusFaultCountSaturates();
   testDeviceThatLocksTheBusIsNotFought();

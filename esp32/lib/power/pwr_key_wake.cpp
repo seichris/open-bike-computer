@@ -344,7 +344,10 @@ void reclaimPinsAtBoot() {
     }
     if (bootSnapshot.armed == policy::ArmResult::Armed) {
       bootSnapshot.strikes = pollWord(kPollProgram.strikesWord);
-      bootSnapshot.lastReason = pollWord(kPollProgram.lastReasonWord);
+      bootSnapshot.lastReason =
+          kPollProgram.reason(pollWord(kPollProgram.lastReasonWord));
+      bootSnapshot.lastBusFault =
+          kPollProgram.faultName(pollWord(kPollProgram.lastBusFaultWord));
       bootSnapshot.lastStatus = pollWord(kPollProgram.lastStatusWord);
       bootSnapshot.busFaults = pollWord(kPollProgram.busFaultsWord);
       bootSnapshot.pollStateRead = true;
@@ -380,11 +383,11 @@ void reportBoot() {
                   bootSnapshot.coprocessorTimerWasEnabled ? 1U : 0U);
     if (bootSnapshot.pollStateRead) {
       Serial.printf(
-          " strikes=%u last_reason=%u last_status=0x%04X bus_faults=%u",
+          " strikes=%u last_reason=%u last_status=0x%04X bus_faults=%u last_bus_fault=%s",
           static_cast<unsigned>(bootSnapshot.strikes),
           static_cast<unsigned>(bootSnapshot.lastReason),
           static_cast<unsigned>(bootSnapshot.lastStatus),
-          static_cast<unsigned>(bootSnapshot.busFaults));
+          static_cast<unsigned>(bootSnapshot.busFaults), bootSnapshot.lastBusFault);
     }
   }
   Serial.println();

@@ -128,6 +128,13 @@ Domain values are `context`, `pmic_registers`, `pmic_read`, `battery`, `resume`,
 `checkpoint`, and `api_results`. On 1.75 PWR wake test images, a retained
 attempt also emits `wake/pwr_key` from the saved wake snapshot after the
 early battery sample. This records polling health without a new bus read.
+In the 1.75 test profile, `last_bus_fault` preserves the most recent bus
+failure even if a later CPU-awake strike changes `last_reason`. Values are
+`none`, `bus_busy`, `scl_low`, `sda_high` or `scl_high` (the indicated line
+did not go low at START), `write_addr_nack`, `register_nack`,
+`read_addr_nack` and `unknown`. Older firmware lacks this field.
+An armed timer does not prove a good read. A `last_status` of `0xFFFF`
+means there was no successful read in this sleep.
 See the [battery comparison](pwr-wake-battery-test.md) for interpretation.
 Phases are `request`, `retained_request`,
 `early_boot`, and `wake`. Existing boot identifiers and firmware metadata remain
