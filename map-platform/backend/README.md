@@ -499,12 +499,28 @@ relation retries, or legacy calibration cells and their halo. The request
 geometry stays unchanged. Equivalent catalog URLs retain configured paths,
 IDs and pins. Offline or disabled discovery uses verified configured polygons.
 
-The smallest covering envelope is the baseline. If its file size is known,
-compare measured candidates by estimated bytes scanned plus one download
-for an absent or stale file, breaking ties by size, area and source ID. This
-uses local metadata without remote size probes. A cached country cannot hide
-an unmeasured smaller region. The worker still validates the chosen snapshot.
-The job stores the selected region, so retries keep their original source.
+The smallest covering envelope is the single-source baseline. If its file
+size is known, compare measured alternatives by bytes scanned plus one
+transfer for an absent or stale file. The resolver also searches the 16
+lowest-cost intersecting Geofabrik extracts for combinations of up to four.
+It subtracts verified polygons from the input window and requires no gap.
+When comparable byte sizes are unavailable, it estimates cost from envelope
+area with the same cache discount. It never needs remote size probes.
+
+The worker leases the input files, requires the same OSM replication instant,
+clips each to the processing extent with complete ways and smart relation
+handling, then merges overlapping objects. Before publishing, it checks for
+conflicting versions, missing way nodes and incomplete multipolygon or
+building references. Other relations such as long-distance routes may extend
+outside the map. Combined cache entries record each input digest. The worker
+leases the resulting PBF like a single extract for generation and reuse.
+
+The job stores the chosen inputs and a verified single-source fallback
+when available. A failed download or unsafe merge can switch to that fallback
+before build identity is reserved. The worker records the switch on the job.
+Without a safe fallback the job fails closed. Cancellation, storage limits and
+frozen build inputs prevent switching.
+
 `config/geofabrik-source-fallbacks.json` selects a larger, containing source
 for known incomplete regional extracts. Sichuan currently uses China's PBF:
 the regional extract has missing relation references, while the China source

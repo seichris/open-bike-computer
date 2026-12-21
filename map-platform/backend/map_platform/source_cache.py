@@ -9,17 +9,19 @@ import os
 import re
 import shutil
 import stat
+import tempfile
 import time
 import urllib.error
 import urllib.request
 from .source_http import GWDG_EXTRACT_ROOT, open_geofabrik_url
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .building_storage_admission import DEFAULT_BUILDING_STORAGE_RESERVE_BYTES
 from .models import SourceRegion, utc_now_iso
+from .source_merge import UnsafeMerge, merge_extracts
 from .osmfr_fallback import (
     OSMFR_BASE, fallback_url, is_upstream_unavailable, validate_pbf_header,
 )
@@ -73,6 +75,7 @@ class CachedSource:
     downloaded_at: str | None = None
     validated_at: str | None = None
     source_published_at: str | None = None
+    input_snapshots: dict[str, str] | None = None
 
 
 def default_backend_data_root(repo_root: str | Path) -> Path:
@@ -157,6 +160,8 @@ class SourceCache:
         path. The failed attempt has closed its response and removed its .tmp
         before failover; validators and partial bytes never cross providers.
         """
+        if region.parts or region.id.startswith("combined-"):
+            raise SourceCacheError("combined extracts require local preparation")
         if minimum_free_bytes is None:
             raw = os.environ.get("MAP_PLATFORM_BUILDING_STORAGE_RESERVE_BYTES", "").strip()
             try:
@@ -546,6 +551,71 @@ class SourceCache:
                 f"{free_bytes} free bytes is below {required} required bytes"
             )
 
+    def ensure_combined(
+        self, region: SourceRegion, *, run, cancellation_check, minimum_free_bytes: int,
+    ) -> CachedSource:
+        """Publish only a validated merge, keeping all inputs leased until publication."""
+        if not region.parts or minimum_free_bytes <= 0:
+            raise SourceCacheError("invalid combined source or storage reserve")
+        target = self._target_path(region)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        lock = target.with_suffix(target.suffix + ".lock")
+        with self._lock(lock, cancellation_check=cancellation_check):
+            _raise_if_cancelled(cancellation_check)
+            if target.is_file():
+                try:
+                    current = self._cached_source(region, target, cancellation_check=cancellation_check)
+                except SourceCacheCancelled:
+                    raise
+                except SourceCacheError:
+                    pass
+                else:
+                    rows = self.metadata().get("sources", {})
+                    inputs = rows.get(region.id, {}).get("inputSnapshots")
+                    hints = self.selection_hints(list(region.parts))
+                    if (inputs and not self._requires_revalidation(region, current)
+                            and inputs == {p.id: rows.get(p.id, {}).get("sha256") for p in region.parts}
+                            and len(hints) == len(region.parts) and all(h.fresh for h in hints.values())):
+                        return current
+
+            def check_capacity():
+                _raise_if_cancelled(cancellation_check)
+                self._require_download_capacity(target.parent, minimum_free_bytes=minimum_free_bytes)
+
+            # Never wait for an exclusive refresh holding another input's lease.
+            for part in region.parts:
+                try:
+                    self.ensure(part, cancellation_check=cancellation_check,
+                                minimum_free_bytes=minimum_free_bytes)
+                except (SourceCacheCancelled, SourceCacheStorageError):
+                    raise
+                except SourceCacheError as exc:
+                    raise UnsafeMerge(f"source unavailable: {part.id}") from exc
+
+            with ExitStack() as stack:
+                sources = [
+                    stack.enter_context(self.verified_lease(part, cancellation_check=cancellation_check))
+                    for part in region.parts
+                ]
+                if any(src.source_url != part.url for src, part in zip(sources, region.parts)):
+                    raise UnsafeMerge("combined source provider changed")
+                with tempfile.TemporaryDirectory(dir=target.parent, prefix=".merge-") as directory:
+                    result = Path(directory) / "combined.osm.pbf"
+                    stamp = merge_extracts([src.path for src in sources], region.bounds, result,
+                                           run=run, check_capacity=check_capacity)
+                    check_capacity()
+                    digest = _hash_file(result, cancellation_check=cancellation_check)
+                    now = utc_now_iso()
+                    cached = CachedSource(
+                        region.id, target, result.stat().st_size, digest, now,
+                        source_url=region.url, downloaded_at=now, validated_at=now,
+                        source_published_at=stamp, input_snapshots={s.region_id: s.sha256 for s in sources},
+                    )
+                    _raise_if_cancelled(cancellation_check)
+                    result.replace(target)
+                    self._record(cached, cancellation_check=cancellation_check)
+                    return cached
+
     def refresh(self, regions: list[SourceRegion], *, force: bool = False) -> list[CachedSource]:
         return [self.ensure(region, force=force) for region in regions]
 
@@ -782,6 +852,8 @@ class SourceCache:
                 "validatedAt": cached.validated_at,
                 "sourcePublishedAt": cached.source_published_at,
             }
+            if cached.input_snapshots:
+                current_record["inputSnapshots"] = cached.input_snapshots
             sources[cached.region_id] = current_record
             stored_snapshots = metadata.get("snapshots", {})
             snapshots = (
