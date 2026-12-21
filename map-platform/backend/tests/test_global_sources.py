@@ -63,7 +63,7 @@ class GlobalSourceTests(unittest.TestCase):
                 self.assertEqual(job.geometry.bounds.to_list(), bounds)
 
     def test_cross_border_and_polygon_hole_require_a_covering_parent(self):
-        west = extract("west", [-1, -1, 0.15, 1])
+        west = extract("west", [-1, -1, 0.12, 1])
         east = extract("east", [0.15, -1, 1, 1])
         hole = replace(self.inner, preview_geometry=mapping(
             box(-1, -1, 1, 1).difference(box(0.12, 0.12, 0.13, 0.13))))

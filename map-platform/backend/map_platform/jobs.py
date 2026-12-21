@@ -1059,6 +1059,24 @@ class JobStore:
             self.save(job)
             return job
 
+    def use_source_fallback(self, job_id: str, *, worker_id: str, reason: str) -> MapJob:
+        """Switch only before reserving build identity, including on retries."""
+        with self._queue_lock():
+            job = self.get(job_id)
+            self._require_live_claim(job, worker_id)
+            source = job.source_region
+            if (not source.parts or not source.fallback or job.build_cache_key
+                    or job.building_preprocessing_inputs is not None):
+                raise RuntimeError("no safe source fallback before build reservation")
+            job.source_region = source.fallback
+            job.updated_at = utc_now_iso()
+            job.events.append({
+                "at": job.updated_at, "status": job.status.value,
+                "message": f"Using {source.fallback.id} after combined source failed: {reason}",
+            })
+            self.save(job)
+            return job
+
     def freeze_building_preprocessing_mode_unless_cancelled(
         self,
         job_id: str,

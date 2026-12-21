@@ -497,7 +497,10 @@ class SourceAndJobTests(unittest.TestCase):
             provider = GeofabrikSourceProvider(cache_path=path)
             index = SourceIndex.from_json(configured, fallback_provider=provider)
             self.assertEqual(index.resolve_for_bounds(request).id, "geofabrik-czech")
-            self.assertEqual(index.resolve_for_bounds(Bounds(11, 48, 13, 50)).id, "geofabrik-europe")
+            border = index.resolve_for_bounds(Bounds(11, 48, 13, 50))
+            self.assertEqual([part.id for part in border.parts], ["geofabrik-czech", "geofabrik-europe-germany"])
+            self.assertEqual(border.fallback.id, "geofabrik-europe")
+            self.assertEqual(index.resolve_for_bounds(Bounds(11, 46, 13, 50)).id, "geofabrik-europe")
 
     def test_dynamic_catalog_expires_in_a_running_provider(self):
         from map_platform.geofabrik_sources import GeofabrikSourceProvider
