@@ -351,12 +351,21 @@ int main() {
   assert(std::strcmp(state,
       "source=pmu_event_poll;armed=armed;wake_cause=3;coprocessor_timer=1;"
       "poll_state_read=1;strikes=2;last_reason=1;last_status=0x0080;bus_faults=0;"
-      "last_bus_fault=none") == 0);
+      "last_bus_fault=none;nack_shift=0x0000") == 0);
   snapshot.busFaults = 65535;
   snapshot.lastBusFault = "write_addr_nack";
   snapshot.lastStatus = 0xFFFF;
+  snapshot.nackShift = 0xD100;
   assert(snapshot.formatPollAudit(state, sizeof(state)));
-  assert(std::strstr(state, "last_status=0xFFFF;bus_faults=65535;last_bus_fault=write_addr_nack") != nullptr);
+  assert(std::strstr(state, "last_status=0xFFFF;bus_faults=65535;"
+                            "last_bus_fault=write_addr_nack;nack_shift=0xD100") != nullptr);
+  // The longest record still fits the buffer sleep_audit.cpp formats it into.
+  snapshot.armed = ArmResult::CoprocessorStartFailed;
+  snapshot.wakeCause = 0xFFFFFFFFu;
+  snapshot.strikes = snapshot.lastReason = snapshot.nackShift = 0xFFFF;
+  assert(snapshot.formatPollAudit(state, sizeof(state)));
+  assert(std::strstr(state, ";nack_shift=0xFFFF") ==
+         state + std::strlen(state) - 18);
 #endif
 #if !TEST_EXPECTS_FEATURE_BUILD
   testDisabledBuildDoesNothing();

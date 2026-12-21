@@ -26,7 +26,8 @@ def check_poll(state):
     if (state.get('source') != 'pmu_event_poll' or state.get('armed') != 'armed'
             or state.get('poll_state_read') != '1' or state.get('wake_cause') != '3'
             or state.get('bus_faults') != '0'
-            or state.get('last_bus_fault', 'none') != 'none'):
+            or state.get('last_bus_fault', 'none') != 'none'
+            or state.get('nack_shift', '0x0000') != '0x0000'):
         raise ValueError('missing or unhealthy PWR polling evidence')
     status = state.get('last_status') or ''
     if not re.fullmatch(r'0x00[0-9A-F]{2}', status) or int(status, 16) & 0x02:

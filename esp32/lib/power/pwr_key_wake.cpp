@@ -89,18 +89,34 @@ static_assert(sizeof(ulp_insn_t) == sizeof(uint32_t));
 
 // Compare complete words against the SDK initializers. Bit-cast the active
 // 32-bit field struct rather than the enclosing union or an inactive member.
-constexpr ulp_insn_t kSdkStageBranch = I_BSL(-11, 8);
+//
+// Only where the SDK and Espressif's assembler produce the same word. The
+// SDK's stage-counter branches (I_BSL, I_BSGE, I_BSLE) do not: they put a
+// 2-bit condition where the assembler writes a 3-bit selector, and a poll
+// program built on I_BSL did not work on the 1.75 (ulp_fsm_encoding.hpp).
+// Neither the encoder nor the program has them; do not add them back from
+// this header.
 constexpr ulp_insn_t kSdkStore = I_ST(R2, R3, 7);
 constexpr ulp_insn_t kSdkLoad = I_LD(R1, R3, 7);
 constexpr ulp_insn_t kSdkOr = I_ORR(R1, R2, R3);
-static_assert(__builtin_bit_cast(uint32_t, kSdkStageBranch.b) ==
-              ulp_fsm::jumpIfStageLess(-11, 8));
+constexpr ulp_insn_t kSdkBranchLess = I_BL(-11, 8);
+constexpr ulp_insn_t kSdkBranchGreater = I_BG(11, 255);
+constexpr ulp_insn_t kSdkMove = I_MOVR(R2, R3);
 static_assert(__builtin_bit_cast(uint32_t, kSdkStore.st) ==
               ulp_fsm::store(ulp_fsm::r2, ulp_fsm::r3, 7));
 static_assert(__builtin_bit_cast(uint32_t, kSdkLoad.ld) ==
               ulp_fsm::load(ulp_fsm::r1, ulp_fsm::r3, 7));
 static_assert(__builtin_bit_cast(uint32_t, kSdkOr.alu_reg) ==
               ulp_fsm::orRegisters(ulp_fsm::r1, ulp_fsm::r2, ulp_fsm::r3));
+static_assert(__builtin_bit_cast(uint32_t, kSdkBranchLess.b) ==
+              ulp_fsm::jumpIfR0Less(-11, 8));
+static_assert(__builtin_bit_cast(uint32_t, kSdkBranchGreater.b) ==
+              ulp_fsm::jumpIfR0Greater(11, 255));
+// I_MOVR() leaves the second operand field at R0. The assembler repeats the
+// source register there, and so does ulp_fsm::moveRegister().
+static_assert((__builtin_bit_cast(uint32_t, kSdkMove.alu_reg) |
+               (static_cast<uint32_t>(R3) << 4)) ==
+              ulp_fsm::moveRegister(ulp_fsm::r2, ulp_fsm::r3));
 
 static_assert(OPCODE_WR_REG == ulp_fsm::opcode::writeRegister &&
               OPCODE_RD_REG == ulp_fsm::opcode::readRegister &&
@@ -113,8 +129,7 @@ static_assert(OPCODE_WR_REG == ulp_fsm::opcode::writeRegister &&
               OPCODE_LD == ulp_fsm::opcode::load);
 static_assert(SUB_OPCODE_ST == ulp_fsm::kStoreManual && SUB_OPCODE_END == 0);
 static_assert(SUB_OPCODE_ALU_REG == ulp_fsm::alu::registers &&
-              SUB_OPCODE_ALU_IMM == ulp_fsm::alu::immediate &&
-              SUB_OPCODE_ALU_CNT == ulp_fsm::alu::stageCount);
+              SUB_OPCODE_ALU_IMM == ulp_fsm::alu::immediate);
 static_assert(ALU_SEL_ADD == ulp_fsm::alu::add &&
               ALU_SEL_SUB == ulp_fsm::alu::sub &&
               ALU_SEL_AND == ulp_fsm::alu::bitAnd &&
@@ -122,18 +137,11 @@ static_assert(ALU_SEL_ADD == ulp_fsm::alu::add &&
               ALU_SEL_MOV == ulp_fsm::alu::move &&
               ALU_SEL_LSH == ulp_fsm::alu::shiftLeft &&
               ALU_SEL_RSH == ulp_fsm::alu::shiftRight);
-static_assert(ALU_SEL_STAGE_INC == ulp_fsm::alu::stageIncrement &&
-              ALU_SEL_STAGE_DEC == ulp_fsm::alu::stageDecrement &&
-              ALU_SEL_STAGE_RST == ulp_fsm::alu::stageReset);
 static_assert(SUB_OPCODE_B == ulp_fsm::branch::relativeOnR0 &&
-              SUB_OPCODE_BX == ulp_fsm::branch::absolute &&
-              SUB_OPCODE_BS == ulp_fsm::branch::relativeOnStage);
+              SUB_OPCODE_BX == ulp_fsm::branch::absolute);
 static_assert(B_CMP_L == ulp_fsm::branch::r0Less &&
               B_CMP_G == ulp_fsm::branch::r0Greater &&
               B_CMP_E == ulp_fsm::branch::r0Equal);
-static_assert(BS_CMP_L == ulp_fsm::branch::stageLess &&
-              BS_CMP_GE == ulp_fsm::branch::stageGreaterOrEqual &&
-              BS_CMP_LE == ulp_fsm::branch::stageLessOrEqual);
 static_assert(BX_JUMP_TYPE_DIRECT == ulp_fsm::branch::always);
 static_assert(RD_REG_PERIPH_RTC_CNTL == ulp_fsm::peripheral::rtcCntl &&
               RD_REG_PERIPH_RTC_IO == ulp_fsm::peripheral::rtcIo);
@@ -348,6 +356,7 @@ void reclaimPinsAtBoot() {
           kPollProgram.faultName(pollWord(kPollProgram.lastBusFaultWord));
       bootSnapshot.lastStatus = pollWord(kPollProgram.lastStatusWord);
       bootSnapshot.busFaults = pollWord(kPollProgram.busFaultsWord);
+      bootSnapshot.nackShift = pollWord(kPollProgram.lastNackShiftWord);
       bootSnapshot.pollStateRead = true;
     }
     releaseBusPins();
@@ -381,11 +390,14 @@ void reportBoot() {
                   bootSnapshot.coprocessorTimerWasEnabled ? 1U : 0U);
     if (bootSnapshot.pollStateRead) {
       Serial.printf(
-          " strikes=%u last_reason=%u last_status=0x%04X bus_faults=%u last_bus_fault=%s",
+          " strikes=%u last_reason=%u last_status=0x%04X bus_faults=%u "
+          "last_bus_fault=%s nack_shift=0x%04X",
           static_cast<unsigned>(bootSnapshot.strikes),
           static_cast<unsigned>(bootSnapshot.lastReason),
           static_cast<unsigned>(bootSnapshot.lastStatus),
-          static_cast<unsigned>(bootSnapshot.busFaults), bootSnapshot.lastBusFault);
+          static_cast<unsigned>(bootSnapshot.busFaults),
+          bootSnapshot.lastBusFault,
+          static_cast<unsigned>(bootSnapshot.nackShift));
     }
   }
   Serial.println();

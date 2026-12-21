@@ -1024,7 +1024,20 @@ open-drain RTC pads at about 50 kHz, and wakes the main processor when bit `1`
   The pinned toolchain has neither a ULP assembler nor a RISC-V compiler, and
   this needs neither, no SDK configuration change and no generated file. A
   host test runs the same words on a model of the coprocessor, the bus and the
-  PMU.
+  PMU, and pins every instruction form the image uses to the word Espressif's
+  assembler (`esp32ulp-elf-as --mcpu=esp32s3`, binutils 2.38_20240113) emits
+  for it. The model refuses any other instruction.
+- The program does not use the coprocessor's stage counter. ESP-IDF's
+  `I_BSL()` macro and the ESP32-S3 reference manual put a 2-bit condition in
+  bits 17:16 of the stage-counter branch. The assembler uses bits 17:15
+  and never emits the SDK's selector for "less than". On 21 December 2026,
+  firmware 09aea4aa5 using the SDK encoding retired on both USB and battery
+  on a standard 1.75. Each interval had 31 bus faults, a final
+  `write_addr_nack` and `last_status=0xFFFF`. Only the latest fault phase
+  was retained. In simulation, falling through after one address bit
+  reproduces those counters. No waveform was captured on the board.
+  Both byte loops now use a marker bit in a general register and branch
+  on R0, which the SDK and assembler encode alike.
 - It touches the bus only when the RTC controller reports the main processor
   asleep and ready to be woken, and only when both lines are high. The RTC
   pads retain their open-drain configuration with the sleep override disabled.
@@ -1051,9 +1064,17 @@ open-drain RTC pads at about 50 kHz, and wakes the main processor when bit `1`
   digital domain, before anything configures a pin or the bus.
 - The boot line adds `coprocessor_timer=<0|1>` (still running when the board
   woke) and, after an armed sleep, `strikes=<n> last_reason=<n>
-  last_status=0x<hhhh> bus_faults=<n>` (`last_status=0xFFFF`: the PMU was
+  last_status=0x<hhhh> bus_faults=<n> last_bus_fault=<name>
+  nack_shift=0x<hhhh>` (`last_status=0xFFFF`: the PMU was
   never read). A healthy sleep reads `bus_faults=0`, a `last_status` other
   than `0xFFFF`, and a few strikes with `last_reason=1` from the boot itself.
+- `nack_shift` records the transmit register at the most recent missed
+  acknowledgement. It starts at `0x0000`. After eight software shifts expect
+  `0xD100` for the write address, `0x9300` for the register number or
+  `0xD300` for the read address. These values cannot establish the waveform
+  at the PMU. A later bus fault can change `last_bus_fault` independently.
+  An unexpected value warrants checking the byte loop. For example,
+  `0x01A2` corresponds to one shift of the write address.
   `coprocessor_timer=0` with `strikes=32 last_reason=1` only means the boot
   took more than three seconds to reach `setup()`; with `last_reason` 2 through 6
   the program retired on a bus it could not read.
@@ -1075,8 +1096,10 @@ results in this section before changing any profile.
    and PWR confirms a pairing comparison.
 2. Let the board reach deep sleep through the disconnected timeout. Wake it
    with BOOT: `wake_cause=3 woken_by_key=0 armed=armed`; on the 1.75 also
-   `bus_faults=0`, a `last_status` that is not `0xFFFF` and has bit `1`
-   clear, and `last_reason=1` if any strikes are shown.
+   `bus_faults=0`, `last_bus_fault=none`, `nack_shift=0x0000`, a
+   `last_status` that is not `0xFFFF` and has bit `1` clear, and
+   `last_reason=1` if any strikes are shown. If it reads `write_addr_nack`
+   instead, record `nack_shift` before anything else.
 3. Sleep again and tap PWR (well under a second). The board wakes:
    `wake_cause=2` on the 2.06, `wake_cause=6` on the 1.75, `woken_by_key=1`.
    The tap causes no screen change or pairing confirmation.
@@ -1089,8 +1112,9 @@ results in this section before changing any profile.
    powers the board on as a cold start (`wake_cause=0`).
 7. Leave the board asleep for at least an hour, then wake it once with PWR and
    once with BOOT. On the 1.75 the line must show `bus_faults=0` and a
-   `last_status` other than `0xFFFF`; a fault count, `last_status=0xFFFF` or
-   `last_reason` 2 through 6 indicates a failed poll.
+   `last_status` other than `0xFFFF`; a fault count, `last_status=0xFFFF`,
+   a `nack_shift` other than `0x0000` or `last_reason` 2 through 6 indicates
+   a failed poll.
 8. Repeat sleep and PWR wake at least 20 times, some of them with the phone
    reconnecting right after the wake. Touch, the I/O expander, RTC, IMU, SD
    and (on the GNSS variant) the receiver must start normally every time:

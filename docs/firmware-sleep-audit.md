@@ -133,6 +133,11 @@ failure even if a later CPU-awake strike changes `last_reason`. Values are
 `none`, `bus_busy`, `scl_low`, `sda_high` or `scl_high` (the indicated line
 did not go low at START), `write_addr_nack`, `register_nack`,
 `read_addr_nack` and `unknown`. Older firmware lacks this field.
+The `nack_shift` key inside `state` starts at `0x0000` and retains the
+transmit register at the last missing acknowledgement. After eight software
+shifts, expect `0xD100`, `0x9300` or `0xD300` for the write address, register
+number or read address respectively (see `hardware/README.md`).
+Older firmware lacks it.
 An armed timer does not prove a good read. A `last_status` of `0xFFFF`
 means there was no successful read in this sleep.
 See the [battery comparison](pwr-wake-battery-test.md) for interpretation.

@@ -118,6 +118,21 @@ class OvernightTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         self.run_data()
 
+    def test_unanswered_byte_must_be_absent_when_reported(self):
+        run = self.data['pairs'][0][1]
+        f = self.path.parent / run['audit_file']
+        original = f.read_text()
+        for shift in ('0x0000', '0xD100', '0x01A2', '0', ''):
+            with self.subTest(shift=shift):
+                f.write_text(original.replace(
+                    'bus_faults=0',
+                    f'bus_faults=0;last_bus_fault=none;nack_shift={shift}'))
+                if shift == '0x0000':
+                    self.run_data()
+                else:
+                    with self.assertRaises(ValueError):
+                        self.run_data()
+
     def test_short_pilot_never_counts_as_an_overnight_result(self):
         run = self.data['pairs'][0][1]
         f = self.path.parent / run['audit_file']

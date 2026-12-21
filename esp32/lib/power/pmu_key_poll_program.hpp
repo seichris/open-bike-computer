@@ -21,6 +21,9 @@
 //    not idle-high at the start of a period.
 //  - clock a stuck bus, retry inside a period, or wait in an unbounded loop.
 //    Every loop has a fixed count.
+//  - use the stage counter or its branch. ulp_fsm_encoding.hpp says why and
+//    has no encoder for either; the loops below count with a marker bit in a
+//    general register instead.
 // A period that cannot finish a clean read is a strike. kStrikeLimit strikes
 // in a row end polling until the firmware arms it again: the program returns
 // both pins to the digital domain and stops the ULP timer. An image that
@@ -98,6 +101,33 @@ constexpr uint16_t kReasonSclNotDriven = 6;
 // lastStatus until the first clean read.
 constexpr uint16_t kStatusNeverRead = 0xFFFF;
 
+// The two byte loops count with a marker bit that travels through a general
+// register, one place per clock.
+//
+// A byte to send sits in bits 8..1 of its frame above the marker in bit 0.
+// The bit to put on SDA is always bit 8; after each clock the frame moves
+// left, and the byte is out once nothing is left below bit 8, which the
+// marker reaches with the eighth shift.
+constexpr uint8_t kBitsPerByte = 8;
+constexpr uint16_t kFrameSendBit = 0x100;
+constexpr uint16_t kFramePendingMask = 0xFF;
+constexpr uint16_t transmitFrame(uint8_t byte) {
+  return static_cast<uint16_t>((byte << 1) | 1);
+}
+// What is left of a frame in its 16-bit register once all eight bits went
+// out. On a missing acknowledgement, lastNackShift records this register
+// to check the shift count independently of the physical bus.
+constexpr uint16_t completeShift(uint8_t byte) {
+  return static_cast<uint16_t>(transmitFrame(byte) << kBitsPerByte);
+}
+// A received byte is shifted in behind this marker, which reaches bit 8 with
+// the eighth data bit.
+constexpr uint16_t kReceiveMarker = 1;
+constexpr uint16_t kReceiveComplete = 0x100;
+
+// lastNackShift until the first unacknowledged byte.
+constexpr uint16_t kNoNackShift = 0;
+
 // busFaults counts the polls that failed on the bus itself (a line low, no
 // acknowledge) since the program was loaded, and stops counting here. Unlike
 // the strikes it is never reset, so one failed poll in a long sleep stays
@@ -126,6 +156,7 @@ struct Program {
   uint16_t lastStatusWord = 0;
   uint16_t busFaultsWord = 0;
   uint16_t lastBusFaultWord = 0;
+  uint16_t lastNackShiftWord = 0;
   // A failed transmit leaves its return PC in the reason word. Translate
   // with the labels of this exact image. PCs never enter the wire format.
   uint16_t afterAddressWrite = 0;
@@ -165,6 +196,7 @@ enum Label : uint8_t {
   kAfterRegister,
   kAfterAddressRead,
   kReceiveBit,
+  kReceiveDone,
   kStop,
   kClockHeldLow,
   kReleaseBus,
@@ -172,7 +204,6 @@ enum Label : uint8_t {
   kStrike,
   kCountStrike,
   kTransmit,
-  kTransmitBit,
   kTransmitLow,
   kTransmitClock,
   kTransmitAcknowledged,
@@ -187,7 +218,8 @@ constexpr uint16_t kLastReasonOffset = 1;
 constexpr uint16_t kLastStatusOffset = 2;
 constexpr uint16_t kBusFaultsOffset = 3;
 constexpr uint16_t kLastBusFaultOffset = 4;
-constexpr uint16_t kDataWords = 5;
+constexpr uint16_t kLastNackShiftOffset = 5;
+constexpr uint16_t kDataWords = 6;
 
 struct Assembly {
   std::array<uint32_t, kMaxProgramWords> words{};
@@ -257,8 +289,8 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   const uint8_t sda = config.sdaRtcIo;
   const uint8_t scl = config.sclRtcIo;
   const uint32_t halfBit = fsm::waitCycles(kHalfBitCycles);
-  const auto call = [&a](uint16_t byte, Label returnTo) {
-    a.emit(fsm::moveImmediate(r2, byte));
+  const auto call = [&a](uint8_t byte, Label returnTo) {
+    a.emit(fsm::moveImmediate(r2, transmitFrame(byte)));
     a.emit(fsm::moveImmediate(r3, a.address(returnTo)));
     a.emit(fsm::jump(a.address(kTransmit)));
     a.bind(returnTo);
@@ -275,7 +307,8 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   // Match the awake AXP2101 readRegister8 path: write the pointer,
   // STOP, wait for the bus to be free, then START the read. Both transfers
   // pass the same main-asleep, idle and pad checks. r1 selects the transfer
-  // until it becomes the receive buffer. Neither transmit nor STOP uses r1.
+  // until it becomes the receive buffer. STOP does not use r1, and transmit
+  // only on its way to a strike.
   constexpr uint16_t kReadNext = 1;
   a.emit(fsm::moveImmediate(r1, 0));
   a.bind(kStart);
@@ -306,7 +339,7 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   a.emit(fsm::jumpIfR0Greater(a.offsetTo(kReleaseBus), 0));
   a.emit(fsm::moveRegister(r0, r1));
   a.emit(fsm::jumpIfR0Greater(a.offsetTo(kAddressRead), 0));
-  call(static_cast<uint16_t>(config.deviceAddress << 1), kAfterAddressWrite);
+  call(static_cast<uint8_t>(config.deviceAddress << 1), kAfterAddressWrite);
   call(config.statusRegister, kAfterRegister);
 
   a.emit(fsm::moveImmediate(r2, kReadNext));
@@ -318,25 +351,26 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   a.emit(fsm::jump(a.address(kStart)));
 
   a.bind(kAddressRead);
-  call(static_cast<uint16_t>((config.deviceAddress << 1) | 1),
+  call(static_cast<uint8_t>((config.deviceAddress << 1) | 1),
        kAfterAddressRead);
 
-  // Eight data bits into r1, most significant first. SDA stays released.
-  a.emit(fsm::moveImmediate(r1, 0));
-  a.emit(fsm::stageReset());
+  // Nine clocks with SDA released. The first eight shift a data bit into r1
+  // behind the marker, most significant first. The marker in bit 8 then makes
+  // the ninth the master's "no acknowledge": this was the only byte.
+  a.emit(fsm::moveImmediate(r1, kReceiveMarker));
   a.bind(kReceiveBit);
   a.emit(halfBit);
   releaseAndCheckClock();
+  a.emit(fsm::moveRegister(r0, r1));
+  a.emit(fsm::jumpIfR0Greater(a.offsetTo(kReceiveDone), kReceiveComplete - 1));
   a.emit(sample(sda));
   a.emit(pullLow(scl));
   a.emit(fsm::shiftLeftImmediate(r1, r1, 1));
   a.emit(fsm::orRegisters(r1, r1, r0));
-  a.emit(fsm::stageIncrement(1));
-  a.emit(fsm::jumpIfStageLess(a.offsetTo(kReceiveBit), 8));
-  // No acknowledge from the master: this was the only byte.
-  a.emit(halfBit);
-  releaseAndCheckClock();
+  a.emit(fsm::jump(a.address(kReceiveBit)));
+  a.bind(kReceiveDone);
   a.emit(pullLow(scl));
+  a.emit(fsm::andImmediate(r1, r1, 0xFF));
   a.emit(fsm::moveImmediate(r2, kReasonNone));
 
   // r2 selects the continuation after STOP: 0 = success, 1 = read next,
@@ -404,13 +438,13 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
                             rtc_register::kUlpTimerEnableBit, 0));
   a.emit(fsm::halt());
 
-  // Send the low byte of r2, most significant bit first, and take the
-  // acknowledge bit. Returns to the address in r3 with SCL low and SDA
-  // released; an unacknowledged byte ends the transfer instead.
+  // Send the frame in r2 (transmitFrame), most significant bit of its byte
+  // first, and take the acknowledge bit. Returns to the address in r3 with
+  // SCL low and SDA released; an unacknowledged byte ends the transfer
+  // instead. The acknowledge slot is its own straight-line clock with SDA
+  // released so the master never drives the acknowledgement itself.
   a.bind(kTransmit);
-  a.emit(fsm::stageReset());
-  a.bind(kTransmitBit);
-  a.emit(fsm::andImmediate(r0, r2, 0x80));
+  a.emit(fsm::andImmediate(r0, r2, kFrameSendBit));
   a.emit(fsm::jumpIfR0Less(a.offsetTo(kTransmitLow), 1));
   a.emit(release(sda));
   a.emit(fsm::jump(a.address(kTransmitClock)));
@@ -421,15 +455,20 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   releaseAndCheckClock();
   a.emit(pullLow(scl));
   a.emit(fsm::shiftLeftImmediate(r2, r2, 1));
-  a.emit(fsm::stageIncrement(1));
-  a.emit(fsm::jumpIfStageLess(a.offsetTo(kTransmitBit), 8));
+  a.emit(fsm::andImmediate(r0, r2, kFramePendingMask));
+  a.emit(fsm::jumpIfR0Greater(a.offsetTo(kTransmit), 0));
   a.emit(release(sda));
   a.emit(halfBit);
   releaseAndCheckClock();
   a.emit(sample(sda));
   a.emit(pullLow(scl));
   a.emit(fsm::jumpIfR0Less(a.offsetTo(kTransmitAcknowledged), 1));
-  a.emit(fsm::moveRegister(r2, r3));  // NACK: keep the failing call site
+  // NACK. Keep what is left of the frame: completeShift() of the byte when
+  // all eight bits went out, anything else when the loop above did not run
+  // as the host model says it does. Then keep the failing call site.
+  a.emit(fsm::moveImmediate(r1, a.address(kData)));
+  a.emit(fsm::store(r2, r1, kLastNackShiftOffset));
+  a.emit(fsm::moveRegister(r2, r3));
   a.emit(fsm::jump(a.address(kStop)));
   a.bind(kTransmitAcknowledged);
   a.emit(fsm::jumpRegister(r3));
@@ -441,6 +480,7 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   a.emit(kStatusNeverRead);  // lastStatus
   a.emit(0);                 // busFaults
   a.emit(kReasonNone);       // lastBusFault
+  a.emit(kNoNackShift);      // lastNackShift
   return a.result();
 }
 
@@ -479,7 +519,10 @@ constexpr Program build(const Config &config) {
       static_cast<uint16_t>(dataStart + detail::kLastReasonOffset);
   program.lastStatusWord =
       static_cast<uint16_t>(dataStart + detail::kLastStatusOffset);
-  program.lastBusFaultWord = dataStart + detail::kLastBusFaultOffset;
+  program.lastBusFaultWord =
+      static_cast<uint16_t>(dataStart + detail::kLastBusFaultOffset);
+  program.lastNackShiftWord =
+      static_cast<uint16_t>(dataStart + detail::kLastNackShiftOffset);
   program.busFaultsWord =
       static_cast<uint16_t>(dataStart + detail::kBusFaultsOffset);
 

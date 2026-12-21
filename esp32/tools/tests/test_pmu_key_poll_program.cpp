@@ -5,6 +5,13 @@
 // The program is encoded with shifts (lib/power/ulp_fsm_encoding.hpp); this
 // file decodes it with bit-fields laid out like `union ulp_insn` of ESP-IDF's
 // ulp_fsm/include/esp32s3/ulp.h, so a wrong shift does not go unnoticed.
+//
+// A model is only as good as what it believes about the chip. An earlier
+// one took the SDK header's word for the stage-counter branch, ran a program
+// built on it without a fault, and the 1.75 then never got an acknowledge
+// from its PMU. So this model executes nothing but the instruction forms
+// whose words Espressif's assembler produces identically (pinned below), and
+// aborts on anything else, the stage counter and its branch included.
 
 #include <cassert>
 #include <cstddef>
@@ -12,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -86,15 +94,6 @@ union Instruction {
     uint32_t sub_opcode : 2;
     uint32_t opcode : 4;
   } alu_imm;
-  struct {
-    uint32_t unused1 : 4;
-    uint32_t imm : 8;
-    uint32_t unused2 : 9;
-    uint32_t sel : 4;
-    uint32_t unused3 : 1;
-    uint32_t sub_opcode : 2;
-    uint32_t opcode : 4;
-  } alu_cnt;
   struct {
     uint32_t addr : 8;
     uint32_t periph_sel : 2;
@@ -288,7 +287,6 @@ struct Machine {
 
   // Coprocessor state. Registers are deliberately dirty between runs.
   uint16_t r[4] = {0xDEAD, 0xBEEF, 0xFACE, 0xF00D};
-  uint8_t stage = 0xAA;
   bool timerEnabled = true;
   uint64_t cycles = 0;
   uint64_t lastSclSink = 0;
@@ -323,6 +321,9 @@ struct Machine {
   uint64_t shortestStartSetup = UINT64_MAX;  // SCL rises, then SDA falls
   uint64_t shortestStopSetup = UINT64_MAX;   // SCL rises, then SDA rises
   unsigned clockPulses = 0;
+  // What a logic analyser would decode: S and P for START and STOP, and for
+  // every complete clock pulse in between the level SDA had when SCL rose.
+  std::string wire;
 
   bool sda() const {
     if ((!sdaReleased && !sdaCannotSink) || sdaHeldLow) return false;
@@ -342,6 +343,7 @@ struct Machine {
   }
   uint16_t lastStatus() const { return word(program.lastStatusWord); }
   uint16_t busFaults() const { return word(program.busFaultsWord); }
+  uint16_t lastNackShift() const { return word(program.lastNackShiftWord); }
 
   void setLine(bool isSda, bool released) {
     assert(sdaRoutedToRtc && sclRoutedToRtc);
@@ -384,6 +386,8 @@ struct Machine {
         uint64_t &shortest = nowSda ? shortestStopSetup : shortestStartSetup;
         if (setup < shortest) shortest = setup;
       }
+      wire += nowSda ? 'P' : 'S';
+      risingLevel_ = 0;  // the clock-high phase of a STOP carries no bit
       if (nowSda) {
         lastStop = cycles;
         if (wakeAfterStop) mainAsleep = false;
@@ -394,6 +398,11 @@ struct Machine {
         startPending_ = true;
         lastStart_ = cycles;
       }
+    }
+    if (!previousScl && nowScl) risingLevel_ = nowSda ? '1' : '0';
+    if (previousScl && !nowScl && risingLevel_ != 0) {
+      wire += risingLevel_;
+      risingLevel_ = 0;
     }
     for (RegisterDevice *device : devices)
       device->onChange(previousScl, previousSda, nowScl, nowSda);
@@ -513,65 +522,52 @@ struct Machine {
           r[i.ld.dreg] = static_cast<uint16_t>(memory[address] & 0xFFFF);
           break;
         }
-        case ulp_fsm::opcode::alu:
+        case ulp_fsm::opcode::alu: {
           cycles += 6;
-          if (i.alu_cnt.sub_opcode == ulp_fsm::alu::stageCount) {
-            assert(i.alu_cnt.unused1 == 0 && i.alu_cnt.unused2 == 0 &&
-                   i.alu_cnt.unused3 == 0);
-            if (i.alu_cnt.sel == ulp_fsm::alu::stageReset) {
-              stage = 0;
-            } else if (i.alu_cnt.sel == ulp_fsm::alu::stageIncrement) {
-              stage = static_cast<uint8_t>(stage + i.alu_cnt.imm);
-            } else {
-              assert(i.alu_cnt.sel == ulp_fsm::alu::stageDecrement);
-              stage = static_cast<uint8_t>(stage - i.alu_cnt.imm);
-            }
+          uint16_t left = 0, right = 0;
+          uint32_t sel = 0, dest = 0;
+          if (i.alu_imm.sub_opcode == ulp_fsm::alu::immediate) {
+            assert(i.alu_imm.unused1 == 0 && i.alu_imm.unused2 == 0);
+            left = r[i.alu_imm.sreg];
+            right = static_cast<uint16_t>(i.alu_imm.imm);
+            sel = i.alu_imm.sel;
+            dest = i.alu_imm.dreg;
+          } else if (i.alu_reg.sub_opcode == ulp_fsm::alu::registers) {
+            assert(i.alu_reg.unused1 == 0 && i.alu_reg.unused2 == 0);
+            left = r[i.alu_reg.sreg];
+            right = r[i.alu_reg.treg];
+            sel = i.alu_reg.sel;
+            dest = i.alu_reg.dreg;
+            // The source of a move is in both operand fields, so it cannot
+            // matter which of the two the chip copies.
+            if (sel == ulp_fsm::alu::move)
+              assert(i.alu_reg.treg == i.alu_reg.sreg);
           } else {
-            uint16_t left = 0, right = 0;
-            uint32_t sel = 0, dest = 0;
-            if (i.alu_imm.sub_opcode == ulp_fsm::alu::immediate) {
-              assert(i.alu_imm.unused1 == 0 && i.alu_imm.unused2 == 0);
-              left = r[i.alu_imm.sreg];
-              right = static_cast<uint16_t>(i.alu_imm.imm);
-              sel = i.alu_imm.sel;
-              dest = i.alu_imm.dreg;
-            } else {
-              assert(i.alu_reg.sub_opcode == ulp_fsm::alu::registers &&
-                     i.alu_reg.unused1 == 0 && i.alu_reg.unused2 == 0);
-              left = r[i.alu_reg.sreg];
-              right = r[i.alu_reg.treg];
-              sel = i.alu_reg.sel;
-              dest = i.alu_reg.dreg;
-              // A register move reads only its source.
-              if (sel == ulp_fsm::alu::move) right = left;
-            }
-            switch (sel) {
-              case ulp_fsm::alu::add:
-                r[dest] = static_cast<uint16_t>(left + right);
-                break;
-              case ulp_fsm::alu::sub:
-                r[dest] = static_cast<uint16_t>(left - right);
-                break;
-              case ulp_fsm::alu::bitAnd:
-                r[dest] = left & right;
-                break;
-              case ulp_fsm::alu::bitOr:
-                r[dest] = left | right;
-                break;
-              case ulp_fsm::alu::move:
-                r[dest] = right;
-                break;
-              case ulp_fsm::alu::shiftLeft:
-                r[dest] = static_cast<uint16_t>(left << (right & 0xF));
-                break;
-              case ulp_fsm::alu::shiftRight:
-                r[dest] = static_cast<uint16_t>(left >> (right & 0xF));
-                break;
-              default:
-                fail("unknown ALU operation", raw, pc);
-            }
+            fail("stage counter instruction", raw, pc);
+          }
+          // Only the operations the program has an assembler-checked word
+          // for. Subtraction and right shift are not among them.
+          switch (sel) {
+            case ulp_fsm::alu::add:
+              r[dest] = static_cast<uint16_t>(left + right);
+              break;
+            case ulp_fsm::alu::bitAnd:
+              r[dest] = left & right;
+              break;
+            case ulp_fsm::alu::bitOr:
+              r[dest] = left | right;
+              break;
+            case ulp_fsm::alu::move:
+              r[dest] = right;
+              break;
+            case ulp_fsm::alu::shiftLeft:
+              r[dest] = static_cast<uint16_t>(left << (right & 0xF));
+              break;
+            default:
+              fail("unverified ALU operation", raw, pc);
           }
           break;
+        }
         case ulp_fsm::opcode::branch:
           cycles += 4;
           if (i.bx.sub_opcode == ulp_fsm::branch::absolute) {
@@ -579,28 +575,20 @@ struct Machine {
                    i.bx.unused2 == 0);
             next = i.bx.reg ? r[i.bx.dreg] : static_cast<uint16_t>(i.bx.addr);
           } else {
+            // A branch on the stage counter has sub-opcode 2. Its condition
+            // field is not what the SDK header says, and the program must
+            // not contain one.
+            if (i.b.sub_opcode != ulp_fsm::branch::relativeOnR0)
+              fail("stage counter branch", raw, pc);
+            // Compared values stay small, so signedness cannot matter.
+            assert(r[0] < 0x8000 && i.b.imm < 0x8000);
             bool taken = false;
-            if (i.b.sub_opcode == ulp_fsm::branch::relativeOnR0) {
-              // Compared values stay small, so signedness cannot matter.
-              assert(r[0] < 0x8000 && i.b.imm < 0x8000);
-              if (i.b.cmp == ulp_fsm::branch::r0Less) {
-                taken = r[0] < i.b.imm;
-              } else if (i.b.cmp == ulp_fsm::branch::r0Greater) {
-                taken = r[0] > i.b.imm;
-              } else {
-                assert(i.b.cmp == ulp_fsm::branch::r0Equal);
-                taken = r[0] == i.b.imm;
-              }
+            if (i.b.cmp == ulp_fsm::branch::r0Less) {
+              taken = r[0] < i.b.imm;
+            } else if (i.b.cmp == ulp_fsm::branch::r0Greater) {
+              taken = r[0] > i.b.imm;
             } else {
-              assert(i.b.sub_opcode == ulp_fsm::branch::relativeOnStage);
-              if (i.b.cmp == ulp_fsm::branch::stageLess) {
-                taken = stage < i.b.imm;
-              } else if (i.b.cmp == ulp_fsm::branch::stageGreaterOrEqual) {
-                taken = stage >= i.b.imm;
-              } else {
-                assert(i.b.cmp == ulp_fsm::branch::stageLessOrEqual);
-                taken = stage <= i.b.imm;
-              }
+              fail("unverified branch condition", raw, pc);
             }
             if (taken) {
               const int target = static_cast<int>(pc) +
@@ -623,6 +611,7 @@ struct Machine {
   uint64_t lastClockEdge_ = 0;
   bool startPending_ = false;
   uint64_t lastStart_ = 0;
+  char risingLevel_ = 0;
 };
 
 // Standard-mode I2C needs SCL low for 4.7 us and high for 4.0 us, and the
@@ -639,6 +628,36 @@ constexpr pmu_key_poll::Program kProgram = pmu_key_poll::build(kBoard175);
 static_assert(kProgram.valid);
 static_assert(kProgram.binaryWords * sizeof(uint32_t) <=
               pmu_key_poll::kReservedBytes);
+
+// The three bytes the 1.75 sends, and what a boot reads in nack_shift when
+// one of them went out whole and was not acknowledged.
+constexpr uint8_t kAddressWrite = 0x68;
+constexpr uint8_t kStatusRegister = 0x49;
+constexpr uint8_t kAddressRead = 0x69;
+static_assert(pmu_key_poll::transmitFrame(kAddressWrite) == 0x00D1);
+static_assert(pmu_key_poll::completeShift(kAddressWrite) == 0xD100);
+static_assert(pmu_key_poll::completeShift(kStatusRegister) == 0x9300);
+static_assert(pmu_key_poll::completeShift(kAddressRead) == 0xD300);
+// No complete byte leaves the "no NACK yet" value behind.
+static_assert(pmu_key_poll::completeShift(0x00) != pmu_key_poll::kNoNackShift);
+
+// One byte as Machine::wire shows it: eight levels, most significant bit
+// first, then the acknowledge slot, where 0 is an acknowledge.
+std::string wireByte(uint8_t value, bool acknowledged) {
+  std::string out;
+  for (int bit = 7; bit >= 0; --bit) out += ((value >> bit) & 1) ? '1' : '0';
+  out += acknowledged ? '0' : '1';
+  return out;
+}
+
+// A whole register read: pointer write, STOP, then the read of one byte
+// that the master does not acknowledge.
+std::string wireRead(uint8_t address, uint8_t reg, uint8_t value) {
+  return "S" + wireByte(static_cast<uint8_t>(address << 1), true) +
+         wireByte(reg, true) + "PS" +
+         wireByte(static_cast<uint8_t>((address << 1) | 1), true) +
+         wireByte(value, false) + "P";
+}
 
 void expectBusIdle(const Machine &machine) {
   assert(machine.sdaReleased && machine.sclReleased);
@@ -710,11 +729,10 @@ void testEncodingMatchesTheReferenceLayout() {
   assert(i.alu_reg.opcode == 7 && i.alu_reg.sub_opcode == 0 &&
          i.alu_reg.sel == 3 && i.alu_reg.treg == 1 && i.alu_reg.sreg == 2 &&
          i.alu_reg.dreg == 3);
-  i = decode(ulp_fsm::stageIncrement(0xC3));
-  assert(i.alu_cnt.opcode == 7 && i.alu_cnt.sub_opcode == 2 &&
-         i.alu_cnt.sel == 0 && i.alu_cnt.imm == 0xC3);
-  i = decode(ulp_fsm::stageReset());
-  assert(i.alu_cnt.sub_opcode == 2 && i.alu_cnt.sel == 2);
+  i = decode(ulp_fsm::moveRegister(ulp_fsm::r2, ulp_fsm::r3));
+  assert(i.alu_reg.opcode == 7 && i.alu_reg.sub_opcode == 0 &&
+         i.alu_reg.sel == 4 && i.alu_reg.treg == 3 && i.alu_reg.sreg == 3 &&
+         i.alu_reg.dreg == 2);
   i = decode(ulp_fsm::jump(0x5A5));
   assert(i.bx.opcode == 8 && i.bx.sub_opcode == 1 && i.bx.type == 0 &&
          i.bx.reg == 0 && i.bx.addr == 0x5A5);
@@ -727,24 +745,155 @@ void testEncodingMatchesTheReferenceLayout() {
   i = decode(ulp_fsm::jumpIfR0Greater(100, 7));
   assert(i.b.sub_opcode == 0 && i.b.sign == 0 && i.b.offset == 100 &&
          i.b.cmp == 1 && i.b.imm == 7);
-  i = decode(ulp_fsm::jumpIfStageLess(-9, 8));
-  assert(i.b.sub_opcode == 2 && i.b.sign == 1 && i.b.offset == 9 &&
-         i.b.cmp == 0 && i.b.imm == 8);
   assert(ulp_fsm::relativeReachable(127) && ulp_fsm::relativeReachable(-127));
   assert(!ulp_fsm::relativeReachable(128) &&
          !ulp_fsm::relativeReachable(-128));
 }
 
+// The words Espressif's assembler emits for the ESP32-S3, with operands
+// chosen so that every field shows. Produced with
+//   esp32ulp-elf-as --mcpu=esp32s3            (GNU Binutils 2.38_20240113)
+//   esp32ulp-elf-ld -A elf32-esp32s3ulp -Ttext=0
+// from the statement in each comment (a label Ln is word n; ST and LD take
+// their offset in bytes). An encoder that drifts from these no longer
+// produces what the chip is known to run.
+void testWordsAreTheOfficialAssemblers() {
+  using namespace ulp_fsm;
+  assert(waitCycles(0x1234) == 0x40001234u);            // wait 0x1234
+  assert(halt() == 0xB0000000u);                        // halt
+  assert(wake() == 0x90000001u);                        // wake
+  assert(moveImmediate(r2, 0xBEEF) == 0x748BEEF2u);     // move r2, 0xBEEF
+  assert(moveRegister(r3, r1) == 0x70800017u);          // move r3, r1
+  assert(moveRegister(r0, r2) == 0x70800028u);          // move r0, r2
+  assert(andImmediate(r1, r2, 0xBEEF) == 0x744BEEF9u);  // and r1, r2, 0xBEEF
+  assert(addImmediate(r3, r1, 0x1234) == 0x74012347u);  // add r3, r1, 0x1234
+  assert(shiftLeftImmediate(r2, r1, 5) == 0x74A00056u);  // lsh r2, r1, 5
+  assert(orRegisters(r3, r2, r1) == 0x7060001Bu);       // or r3, r2, r1
+  assert(store(r1, r3, 85) == 0x6801558Du);             // st r1, r3, 0x154
+  assert(load(r2, r1, 170) == 0xD002A806u);             // ld r2, r1, 0x2A8
+  assert(jump(17) == 0x84000044u);                      // jump L17
+  assert(jumpRegister(r3) == 0x84200003u);              // jump r3
+  // At L14: jumpr L0, 0x1234, lt. At L15: jumpr L17, 7, gt.
+  assert(jumpIfR0Less(-14, 0x1234) == 0x82381234u);
+  assert(jumpIfR0Greater(2, 7) == 0x80090007u);
+  // reg_wr 0x1A5, 29, 7, 0x5A and reg_rd 0x109, 25, 24
+  assert(writeRegister({1, 0xA5}, 7, 29, 0x5A) == 0x1E9D69A5u);
+  assert(readRegister({1, 0x09}, 24, 25) == 0x2CE00109u);
+}
+
+// What may be in the image: exactly the instruction forms pinned above. The
+// answer for anything else is null, which keeps out both what the model does
+// not execute and what the assembler has not confirmed.
+const char *verifiedForm(uint32_t word) {
+  const Instruction i = decode(word);
+  namespace fsm = ulp_fsm;
+  switch (i.delay.opcode) {
+    case fsm::opcode::delay:
+      return i.delay.unused == 0 ? "wait" : nullptr;
+    case fsm::opcode::halt:
+      return word == fsm::halt() ? "halt" : nullptr;
+    case fsm::opcode::end:
+      return word == fsm::wake() ? "wake" : nullptr;
+    case fsm::opcode::writeRegister:
+      return "reg_wr";
+    case fsm::opcode::readRegister:
+      return i.rd_reg.unused == 0 ? "reg_rd" : nullptr;
+    case fsm::opcode::store:
+      return word == fsm::store(i.st.dreg, i.st.sreg, i.st.offset) ? "st"
+                                                                  : nullptr;
+    case fsm::opcode::load:
+      return word == fsm::load(i.ld.dreg, i.ld.sreg, i.ld.offset) ? "ld"
+                                                                 : nullptr;
+    case fsm::opcode::alu:
+      if (i.alu_imm.sub_opcode == fsm::alu::immediate) {
+        if (i.alu_imm.unused1 != 0 || i.alu_imm.unused2 != 0) return nullptr;
+        switch (i.alu_imm.sel) {
+          case fsm::alu::move:
+            return i.alu_imm.sreg == 0 ? "move immediate" : nullptr;
+          case fsm::alu::add:
+            return "add immediate";
+          case fsm::alu::bitAnd:
+            return "and immediate";
+          case fsm::alu::shiftLeft:
+            return "lsh immediate";
+        }
+        return nullptr;
+      }
+      if (i.alu_reg.sub_opcode == fsm::alu::registers) {
+        if (i.alu_reg.unused1 != 0 || i.alu_reg.unused2 != 0) return nullptr;
+        if (i.alu_reg.sel == fsm::alu::bitOr) return "or registers";
+        if (i.alu_reg.sel == fsm::alu::move)
+          return i.alu_reg.treg == i.alu_reg.sreg ? "move register" : nullptr;
+      }
+      return nullptr;  // includes every stage counter operation
+    case fsm::opcode::branch:
+      if (i.bx.sub_opcode == fsm::branch::absolute) {
+        if (i.bx.type != fsm::branch::always || i.bx.unused1 != 0 ||
+            i.bx.unused2 != 0)
+          return nullptr;
+        if (i.bx.reg) return i.bx.addr == 0 ? "jump register" : nullptr;
+        return i.bx.dreg == 0 ? "jump" : nullptr;
+      }
+      if (i.b.sub_opcode == fsm::branch::relativeOnR0) {
+        if (i.b.cmp == fsm::branch::r0Less) return "jumpr lt";
+        if (i.b.cmp == fsm::branch::r0Greater) return "jumpr gt";
+      }
+      return nullptr;  // includes every branch on the stage counter
+  }
+  return nullptr;
+}
+
+void testImageHoldsOnlyAssemblerVerifiedInstructions() {
+  for (const pmu_key_poll::Config &config :
+       {kBoard175, pmu_key_poll::Config{3, 2, 0x51, 0x10, 0x80}}) {
+    const pmu_key_poll::Program program = pmu_key_poll::build(config);
+    assert(program.valid);
+    for (unsigned pc = 0; pc < program.codeWords; ++pc) {
+      const uint32_t word = program.binary[pmu_key_poll::kHeaderWords + pc];
+      if (!verifiedForm(word)) fail("instruction form not verified", word, pc);
+      const Instruction i = decode(word);
+      if (i.b.opcode == ulp_fsm::opcode::branch &&
+          i.b.sub_opcode == ulp_fsm::branch::relativeOnR0) {
+        const int target = static_cast<int>(pc) +
+                           (i.b.sign ? -static_cast<int>(i.b.offset)
+                                     : static_cast<int>(i.b.offset));
+        assert(target >= 0 && target < program.codeWords && i.b.offset != 0);
+        // R0 is compared as a small non-negative number everywhere.
+        assert(i.b.imm < 0x8000);
+      }
+      if (i.bx.opcode == ulp_fsm::opcode::branch &&
+          i.bx.sub_opcode == ulp_fsm::branch::absolute && !i.bx.reg) {
+        assert(i.bx.addr < program.codeWords);
+      }
+    }
+  }
+
+  // The words that were in the image that failed on the board, and their
+  // relatives, are all refused.
+  assert(!verifiedForm(0x8A340008u));  // SDK I_BSL(-13, 8): selector 0
+  assert(!verifiedForm(0x8A348008u));  // assembler: jumps -13 words, 8, lt
+  assert(!verifiedForm(0x8A488008u));  // assembler: jumps L0, 8, lt at L18
+  assert(!verifiedForm(0x78000010u));  // stage_inc 1
+  assert(!verifiedForm(0x78400000u));  // stage_rst
+  assert(!verifiedForm(0x7080000Eu));  // SDK I_MOVR(R2, R3): Rsrc2 left at R0
+  assert(!verifiedForm(0x82561234u));  // jumpr ..., eq: unused, unmodelled
+  assert(!verifiedForm(0x74C00056u));  // rsh
+  assert(!verifiedForm(0x74212347u));  // sub
+  assert(verifiedForm(0x7080003Eu));   // assembler: move r2, r3
+}
+
 void testImageFitsTheReservedMemory() {
   assert(kProgram.entry == 0);
-  assert(kProgram.codeWords + 5 + pmu_key_poll::kHeaderWords ==
+  assert(kProgram.codeWords + 6 + pmu_key_poll::kHeaderWords ==
          kProgram.binaryWords);
+  assert(kProgram.binaryWords <= pmu_key_poll::kMaxBinaryWords);
   Machine machine(kProgram, kBoard175);
   assert(machine.strikes() == 0);
   assert(machine.busFaults() == 0);
   assert(machine.lastReason() == pmu_key_poll::kReasonNone);
   assert(std::strcmp(machine.lastBusFault(), "none") == 0);
   assert(machine.lastStatus() == pmu_key_poll::kStatusNeverRead);
+  assert(machine.lastNackShift() == pmu_key_poll::kNoNackShift);
   // The data words do not decode as anything the model would execute by
   // accident, and nothing after them belongs to the image.
   for (std::size_t i = kProgram.binaryWords; i < kProgram.binary.size(); ++i)
@@ -774,6 +923,11 @@ void testCleanPollWithoutPressStaysAsleep() {
   assert(pmu.bytesRead == 1 && pmu.masterAcknowledges == 0);
   assert(pmu.dataWrites.empty());
   assert(!pmu.pullsSdaLow);
+  // Bit for bit what the awake driver's read of this register looks like.
+  assert(machine.wire ==
+         "S011010000010010010PS011010010000000001P");
+  assert(machine.wire == wireRead(0x34, kStatusRegister, 0x00));
+  assert(machine.lastNackShift() == pmu_key_poll::kNoNackShift);
   // 4 bytes of 9 clocks plus the clock-high phase of the first STOP, at
   // standard-mode timing even on a fast oscillator.
   assert(machine.clockPulses == 4 * 9 + 1);
@@ -824,7 +978,43 @@ void testOnlyThePressBitWakes() {
     assert(machine.wakeRequests == ((status & 0x02) ? 1u : 0u));
     assert(pmu.dataWrites.empty());
     expectBusIdle(machine);
+    // Every value arrives as eight bits and one unacknowledged slot.
+    assert(machine.wire ==
+           wireRead(0x34, kStatusRegister, static_cast<uint8_t>(status)));
+    assert(machine.clockPulses == 4 * 9 + 1);
   }
+}
+
+// The loops count with a bit that travels through the byte they move. Every
+// address and every register number must still go out as exactly eight bits
+// and an acknowledge slot, whatever its own bits are.
+void testEveryTransmittedByteGoesOutWhole() {
+  for (unsigned reg = 0; reg < 256; ++reg) {
+    const uint8_t address = static_cast<uint8_t>((reg * 37 + 11) & 0x7F);
+    const uint8_t value = static_cast<uint8_t>(~reg);
+    const pmu_key_poll::Config config{15, 14, address,
+                                      static_cast<uint8_t>(reg), 0x01};
+    const pmu_key_poll::Program program = pmu_key_poll::build(config);
+    assert(program.valid);
+    Machine machine(program, config);
+    RegisterDevice device;
+    device.address = address;
+    device.requirePointerStop = true;
+    device.registers[reg] = value;
+    machine.devices.push_back(&device);
+    machine.run();
+    assert(machine.wire ==
+           wireRead(address, static_cast<uint8_t>(reg), value));
+    assert(machine.lastStatus() == value);
+    assert(machine.strikes() == 0 && machine.busFaults() == 0);
+    assert(device.pointersSet.size() == 1 && device.pointersSet[0] == reg);
+    assert(device.dataWrites.empty() && device.bytesRead == 1);
+    expectBusIdle(machine);
+  }
+  // All 128 addresses were among them.
+  bool seen[128] = {};
+  for (unsigned reg = 0; reg < 256; ++reg) seen[(reg * 37 + 11) & 0x7F] = true;
+  for (bool one : seen) assert(one);
 }
 
 void testAwakeMainProcessorIsLeftAlone() {
@@ -886,6 +1076,25 @@ void testClockGoingLowMidReadCannotWake() {
   assert(machine.strikes() == 1 && machine.busFaults() == 1);
   assert(machine.wakeRequests == 0);
   expectBusIdle(machine);
+
+  // The receive buffer holds its marker and a part of the byte while the
+  // bits come in. Wherever the clock stops, from the first data bit to the
+  // STOP after the last, none of that is recorded or taken for a press,
+  // even with every bit of the register set.
+  for (unsigned pulses = 28; pulses <= 37; ++pulses) {
+    Machine held(kProgram, kBoard175);
+    RegisterDevice device;
+    device.registers[0x49] = 0xFF;
+    held.devices.push_back(&device);
+    held.holdClockAfterPulses = pulses;
+    held.run();
+    assert(held.sclHeldLow && held.clockPulses == pulses);
+    assert(held.lastStatus() == pmu_key_poll::kStatusNeverRead);
+    assert(held.lastReason() == pmu_key_poll::kReasonClockHeldLow);
+    assert(held.wakeInstructions == 0);
+    assert(held.strikes() == 1 && held.busFaults() == 1);
+    assert(held.sdaReleased && held.sclReleased);
+  }
 }
 
 void testMissingDeviceEndsWithStopAndGivesUp() {
@@ -961,6 +1170,17 @@ void testNackPhaseSurvivesRecoveryAndCpuWake() {
     assert(machine.lastReason() == pmu_key_poll::kReasonNoAcknowledge);
     const char *expected[] = {"write_addr_nack", "register_nack", "read_addr_nack"};
     assert(std::strcmp(machine.lastBusFault(), expected[phase]) == 0);
+    // The byte went out whole: eight bits, then a slot nobody answered.
+    const uint8_t unanswered[] = {kAddressWrite, kStatusRegister, kAddressRead};
+    const uint16_t shift = pmu_key_poll::completeShift(unanswered[phase]);
+    assert(machine.lastNackShift() == shift);
+    const std::string wires[] = {
+        "S" + wireByte(kAddressWrite, false) + "P",
+        "S" + wireByte(kAddressWrite, true) +
+            wireByte(kStatusRegister, false) + "P",
+        "S" + wireByte(kAddressWrite, true) + wireByte(kStatusRegister, true) +
+            "PS" + wireByte(kAddressRead, false) + "P"};
+    assert(machine.wire == wires[phase]);
     assert(machine.wakeInstructions == 0 && pmu.bytesRead == 0);
     assert(machine.lastStatus() == pmu_key_poll::kStatusNeverRead);
     assert(pmu.dataWrites.empty() && pmu.stops > 0);
@@ -974,6 +1194,8 @@ void testNackPhaseSurvivesRecoveryAndCpuWake() {
     assert(machine.lastReason() == pmu_key_poll::kReasonMainAwake);
     assert(machine.busFaults() == 1);
     assert(std::strcmp(machine.lastBusFault(), expected[phase]) == 0);
+    // Like the fault it belongs to, kept through good polls for the boot.
+    assert(machine.lastNackShift() == shift);
     assert(pmu.dataWrites.empty());
   }
 }
@@ -991,6 +1213,62 @@ void testD754Retirement() {
   assert(machine.strikes() == 32 && machine.busFaults() == 31);
   assert(machine.lastStatus() == 0xFFFF && machine.lastReason() == 3);
   assert(std::strcmp(machine.lastBusFault(), "write_addr_nack") == 0);
+  // With a PMU that really is silent the address went out whole.
+  assert(machine.lastNackShift() == 0xD100);
+}
+
+// What the 1.75 did on 21 December 2026, on a chip model whose loop branch
+// is never taken (then the stage-counter branch, here the branch that took
+// its place): every byte is one data bit and the acknowledge slot, which no
+// device answers. The counters are the ones the board reported. The program
+// must still end with a STOP, never take its own data bit for an
+// acknowledge, never read or wake, and retire; and nack_shift must tell this
+// failure from a PMU that ignores a whole address.
+void testLoopThatFallsThroughFailsSafeAndShowsInTheShift() {
+  Machine machine(kProgram, kBoard175);
+  unsigned loopBranches = 0;
+  for (unsigned pc = 0; pc + 1 < kProgram.codeWords; ++pc) {
+    if (machine.memory[pc] !=
+        ulp_fsm::andImmediate(ulp_fsm::r0, ulp_fsm::r2,
+                              pmu_key_poll::kFramePendingMask))
+      continue;
+    const Instruction branch = decode(machine.memory[pc + 1]);
+    assert(branch.b.opcode == ulp_fsm::opcode::branch &&
+           branch.b.sub_opcode == ulp_fsm::branch::relativeOnR0 &&
+           branch.b.cmp == ulp_fsm::branch::r0Greater && branch.b.sign == 1 &&
+           branch.b.imm == 0);
+    machine.memory[pc + 1] = ulp_fsm::waitCycles(0);
+    ++loopBranches;
+  }
+  assert(loopBranches == 1);
+
+  RegisterDevice pmu;
+  pmu.registers[0x49] = 0x02;  // a press is latched and must not be seen
+  machine.devices.push_back(&pmu);
+  machine.mainAsleep = false;
+  machine.run();
+  machine.mainAsleep = true;
+  for (unsigned n = 1; n < pmu_key_poll::kStrikeLimit; ++n) {
+    machine.wire.clear();
+    const unsigned pulsesBefore = machine.clockPulses;
+    machine.run();
+    // START, the first address bit (0), a released slot, STOP.
+    assert(machine.wire == "S01P");
+    assert(machine.clockPulses - pulsesBefore == 2);
+    expectBusIdle(machine);
+  }
+  expectRetired(machine);
+  assert(machine.strikes() == 32 && machine.busFaults() == 31);
+  assert(machine.lastStatus() == 0xFFFF && machine.lastReason() == 3);
+  assert(std::strcmp(machine.lastBusFault(), "write_addr_nack") == 0);
+  assert(machine.wakeInstructions == 0);
+  assert(pmu.addressedForWrite == 0 && pmu.addressedForRead == 0);
+  assert(pmu.pointersSet.empty() && pmu.dataWrites.empty());
+  assert(pmu.starts == pmu.stops);
+  // One shift instead of eight.
+  assert(machine.lastNackShift() ==
+         (pmu_key_poll::transmitFrame(kAddressWrite) << 1));
+  assert(machine.lastNackShift() != pmu_key_poll::completeShift(kAddressWrite));
 }
 
 void testStrikesAreConsecutive() {
@@ -1077,6 +1355,7 @@ void testProgramFollowsItsConfiguration() {
   machine.run();
   assert(machine.wakeRequests == 1);
   assert(device.pointersSet.size() == 1 && device.pointersSet[0] == 0x10);
+  assert(machine.wire == wireRead(0x51, 0x10, 0x80));
   device.registers[0x10] = 0x7F;
   machine.run();
   assert(machine.wakeRequests == 1);
@@ -1094,10 +1373,13 @@ void testProgramFollowsItsConfiguration() {
 
 int main() {
   testEncodingMatchesTheReferenceLayout();
+  testWordsAreTheOfficialAssemblers();
+  testImageHoldsOnlyAssemblerVerifiedInstructions();
   testImageFitsTheReservedMemory();
   testCleanPollWithoutPressStaysAsleep();
   testLatchedPressWakesAndIsLeftLatched();
   testOnlyThePressBitWakes();
+  testEveryTransmittedByteGoesOutWhole();
   testAwakeMainProcessorIsLeftAlone();
   testHeldLineIsNeverClocked();
   testClockGoingLowMidReadCannotWake();
@@ -1106,6 +1388,7 @@ int main() {
   testOwnershipCheckedAgainAfterPointerStop();
   testNackPhaseSurvivesRecoveryAndCpuWake();
   testD754Retirement();
+  testLoopThatFallsThroughFailsSafeAndShowsInTheShift();
   testStrikesAreConsecutive();
   testBusFaultCountSaturates();
   testDeviceThatLocksTheBusIsNotFought();
