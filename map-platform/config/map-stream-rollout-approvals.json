@@ -780,6 +780,32 @@
           "publicKeySha256": "8042e4bbac215fcebb44a157849b252a844f195e634f89a9b8fdd989cf681c12"
         }
       ]
+    },
+    {
+      "promotionId": "msr-20261221-worker-a850b059",
+      "candidateGitSha": "a850b0591119c44cfb2e9fc53c049da98d7100f7",
+      "producerBuildSha256": "973dc54e1eb366ae57c448bffe2f728cfef2b5037caa9544e40405746613cc82",
+      "workerImageDigest": "sha256:9fd94072ecb6ebea916dbf7d6e39550c7a607a381a3aa1f7cf142e1362c9db32",
+      "firmwareVersion": "0.3.4",
+      "firmwareBuild": 107,
+      "firmwareGitSha": "5f76f445d4943c0984ed08eb299bba14a8b12cfd",
+      "iosBuild": "30",
+      "iosGitSha": "25107bf69edab1a62b092ee16bd5500ebe9bbdeb",
+      "iosBuildSha256": "95f7eb0f2df99197c4683e883231d00c216d018dbdeb5c92845b31be1f5bcb05",
+      "reportSha256": "06d57dda5394be8770596b794e760a59704f6d0cd22d9ea5e1369482fdccfda8",
+      "requirementsSha256": "05e65f81f161d27bfd3f32f28fda42a5ca8519632d95846c6791b57a30dd08ae",
+      "approvedAt": "2026-12-21T07:53:09Z",
+      "approvedBy": "Codex acting on Chris’s instruction to fix production map source handling and rebuild Berlin. Optional hardware matrix omitted. No hardware runs on this digest.",
+      "targets": [
+        "WAVESHARE_AMOLED_175",
+        "WAVESHARE_AMOLED_206"
+      ],
+      "signingKeys": [
+        {
+          "keyId": "map-prod-2026-08",
+          "publicKeySha256": "8042e4bbac215fcebb44a157849b252a844f195e634f89a9b8fdd989cf681c12"
+        }
+      ]
     }
   ]
 }
