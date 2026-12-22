@@ -294,6 +294,7 @@ class MapWorker:
                         )
                     )
                 if isinstance(self.pipeline, MapBuildPipeline):
+                    self.pipeline.prepare_combined_source(job, self.store, claim_id, cancellation_requested)
                     selected_preprocessing = (
                         self.pipeline.uses_selected_preprocessing(job)
                     )

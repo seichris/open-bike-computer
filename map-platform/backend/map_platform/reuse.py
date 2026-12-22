@@ -203,6 +203,7 @@ def aligned_processing_bounds(
     *,
     complete_blocks: bool = False,
     output_blocks: tuple[MapBlock, ...] = (),
+    buffer_meters: int = 0,
 ) -> Bounds:
     """Expand builds that require complete fixed Web Mercator blocks.
 
@@ -222,6 +223,11 @@ def aligned_processing_bounds(
         min_y = min(min_y, min(block.y for block in output_blocks) * MAP_BLOCK_SIZE_METERS)
         max_x = max(max_x, (max(block.x for block in output_blocks) + 1) * MAP_BLOCK_SIZE_METERS)
         max_y = max(max_y, (max(block.y for block in output_blocks) + 1) * MAP_BLOCK_SIZE_METERS)
+    if buffer_meters:
+        min_x = max(-WEB_MERCATOR_LIMIT_METERS, min_x - buffer_meters)
+        min_y = max(-WEB_MERCATOR_LIMIT_METERS, min_y - buffer_meters)
+        max_x = min(WEB_MERCATOR_LIMIT_METERS, max_x + buffer_meters)
+        max_y = min(WEB_MERCATOR_LIMIT_METERS, max_y + buffer_meters)
     return Bounds(
         _x_to_lon(min_x),
         _y_to_lat(min_y),

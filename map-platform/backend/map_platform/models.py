@@ -88,6 +88,8 @@ class SourceRegion:
     checksum: str | None = None
     license: str = "ODbL-1.0"
     preview_geometry: dict[str, Any] | None = None
+    parts: tuple["SourceRegion", ...] = ()
+    fallback: "SourceRegion | None" = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "SourceRegion":
@@ -102,6 +104,8 @@ class SourceRegion:
             checksum=data.get("checksum"),
             license=str(data.get("license", "ODbL-1.0")),
             preview_geometry=data.get("previewGeometry"),
+            parts=tuple(cls.from_dict(part) for part in data.get("parts", ())),
+            fallback=cls.from_dict(data["fallback"]) if data.get("fallback") else None,
         )
 
     def to_dict(self, *, include_internal: bool = False) -> dict[str, Any]:
@@ -118,6 +122,10 @@ class SourceRegion:
         }
         if include_internal and self.preview_geometry is not None:
             result["previewGeometry"] = self.preview_geometry
+        if include_internal and self.parts:
+            result["parts"] = [part.to_dict() for part in self.parts]
+            if self.fallback is not None:
+                result["fallback"] = self.fallback.to_dict()
         return result
 
 

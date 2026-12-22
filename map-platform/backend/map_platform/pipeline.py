@@ -80,6 +80,7 @@ from .topography_artifacts import (
 from .topography_cache import ElevationCache
 from .preparation_objects import create_preparation_store_from_environment
 from .prepared_source_catalog import PreparedSourceCatalog, source_index_location
+from .source_merge import UnsafeMerge
 from .source_shards import NoShardCoverageError, select_shards
 from .topography_companion import validate_companion
 from .topography_geometry import compile_contours
@@ -6730,6 +6731,7 @@ class MapBuildPipeline:
         resolver = self.source_preview_geometry_resolver
         if (
             getattr(job, "_source_preview_resolution_frozen", False)
+            or job.source_region.parts
             or job.source_region.preview_geometry is not None
             or resolver is None
         ):
@@ -6779,12 +6781,33 @@ class MapBuildPipeline:
             )
         return cached
 
+    def prepare_combined_source(self, job, store, worker_id, cancellation_check):
+        if not job.source_region.parts:
+            return
+        try:
+            self._ensure_source_cached(job, cancellation_check=cancellation_check)
+        except UnsafeMerge as exc:
+            if (not job.source_region.fallback or job.build_cache_key
+                    or job.building_preprocessing_inputs is not None):
+                raise
+            job.source_region = store.use_source_fallback(
+                job.job_id, worker_id=worker_id, reason=str(exc),
+            ).source_region
+
     def _ensure_source_cached(self, job: MapJob, *, cancellation_check=None):
         minimum_free_bytes = self._configured_building_storage_bytes(
             "MAP_PLATFORM_BUILDING_STORAGE_RESERVE_BYTES",
             DEFAULT_BUILDING_STORAGE_RESERVE_BYTES,
         )
         try:
+            if job.source_region.parts:
+                return self.source_cache.ensure_combined(
+                    job.source_region, cancellation_check=cancellation_check,
+                    minimum_free_bytes=minimum_free_bytes,
+                    run=lambda args: self._run_command(
+                        args, policy=GENERIC_EXTRACTION_COMMAND_POLICY, cancellation_check=cancellation_check,
+                    ),
+                )
             return self.source_cache.ensure(
                 job.source_region,
                 cancellation_check=cancellation_check,
@@ -8722,6 +8745,7 @@ def run_job(
                     )
                 )
             if isinstance(pipeline, MapBuildPipeline):
+                pipeline.prepare_combined_source(job, store, worker_id, cancellation_requested)
                 selected_preprocessing = pipeline.uses_selected_preprocessing(job)
                 if job.building_preprocessing_mode is not None:
                     store.freeze_building_preprocessing_mode_unless_cancelled(
