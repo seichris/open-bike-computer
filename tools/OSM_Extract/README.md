@@ -233,6 +233,10 @@ any tagged building multipolygon. `RELATION_OUTERS:` in the log counts what was
 restored. The building block cache binds this through
 `extractionAlgorithmVersion` 2.
 
+The firmware fills areas in the order a block lists them, so
+`order_areas_for_drawing` writes larger source areas first. A lake or pitch stays
+visible on the park around it whatever order the source has them in.
+
 `ogr2ogr` can report an error, write an empty or partial layer and still exit 0,
 for example when its temporary directory is full or read-only. That would
 produce a finished map without roads, so `pbf_to_geojson.sh` fails on any GDAL

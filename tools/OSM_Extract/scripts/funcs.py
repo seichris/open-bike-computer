@@ -340,6 +340,17 @@ def style_features( features, styles):
     return styled_features
 
 
+def order_areas_for_drawing(polygons):
+    """Put larger areas first, so nothing inside an area is painted over by it.
+
+    The firmware fills areas in block order. Source order is arbitrary, which
+    hid lakes, woods and pitches under the park around them. Sizes are those of
+    the whole source component, before any block clips or splits it, so every
+    piece keeps its place; equal sizes keep source order.
+    """
+    return sorted(polygons, key=lambda feat: -feat['geom'].area)
+
+
 def _linear_parts(value):
     """Return the line members of a line/block intersection, in GEOS order.
 

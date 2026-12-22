@@ -130,6 +130,31 @@ class GenericGeometryTests(unittest.TestCase):
                 write_fmb(path, [polygon] * MAX_BLOCK_FEATURES, [None], 0, 0, renderer_target=1)
             self.assertFalse(path.exists())
 
+    def test_an_area_is_never_painted_over_by_the_one_around_it(self):
+        lake = styled_feature(box(3000, 3000, 6000, 6000), "lake")
+        # Block edges and the hole split the park into pieces smaller than the
+        # lake, so only the size of the whole source area orders them safely.
+        park = styled_feature(
+            Polygon(
+                box(100, 100, 8000, 8000).exterior.coords,
+                [box(3600, 500, 3700, 3900).exterior.coords],
+            ),
+            "park",
+        )
+        pond = styled_feature(box(200, 200, 300, 300), "pond")
+        same = [styled_feature(box(200, 200, 300, 300), name) for name in "ab"]
+        ordered = funcs.order_areas_for_drawing([pond, *same, lake, park])
+        self.assertEqual(
+            [feature["_source_geometry_key"] for feature in ordered],
+            ["park", "lake", "pond", "a", "b"],
+        )
+        written = funcs.clip_polygons_to_tile_budget(
+            ordered, box(0, 0, 4095, 4096), 0, MAX_BLOCK_FEATURES
+        )
+        names = [feature["_source_geometry_key"] for feature in written]
+        self.assertGreater(names.count("park"), 1)
+        self.assertEqual(sorted(names, key=["park", "lake", "pond", "a", "b"].index), names)
+
     def test_polygon_and_multipolygon_preserve_holes_and_all_components(self):
         polygon = get_geoms(
             {

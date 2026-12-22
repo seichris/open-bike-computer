@@ -7,6 +7,7 @@ from funcs import (
     lat2y,
     lon2x,
     merge_geometry_diagnostics,
+    order_areas_for_drawing,
     process_features,
     render_map,
     style_features,
@@ -918,7 +919,7 @@ normalization_seconds = time.perf_counter() - normalization_started
 print("Applying styles")
 # apply styles
 lines = style_features( lines, styles) # styled_lines
-polygons = style_features( polygons, styles) # styled_polygons
+polygons = order_areas_for_drawing( style_features( polygons, styles)) # styled_polygons
 if includes_buildings:
     polygons = [
         feature
@@ -1092,8 +1093,6 @@ for init_x, init_y in progress.track(block_positions):
             )
             debug_images_rendered += 1
 
-        # TODO: order features by z_order, first the ones to be drawn below the others
-        
         # ASCII VERSION (.fmp)
         if args.renderer_format == 1:
           with open( f"{file_name}.fmp", "w", encoding='ascii') as file:
