@@ -12,6 +12,7 @@ from shapely import (
 )
 import shapely
 from shapely.errors import GEOSException
+from shapely.ops import unary_union
 from shapely.strtree import STRtree
 import PIL.ImageDraw as ImageDraw
 import PIL.Image as Image
@@ -178,9 +179,43 @@ def _canonicalize_shapely_polygon(polygon):
     )
 
 
-def get_geoms(osm_geom, geometry_diagnostics=None):
+def _repaired_polygons(raw_component):
+    """Return the valid areas of a polygon whose rings cross or touch themselves.
+
+    One bad point in the outline of a lake is no reason to leave out the lake.
+    Each ring is repaired on its own and the holes are cut out afterwards, so
+    a hole that sticks out of the area never adds to it.
+    """
+    def ring_area(raw_ring):
+        return unary_union(_polygonal_parts(shapely.make_valid(
+            Polygon(_canonical_ring(raw_ring, clockwise=False))
+        )))
+
+    area = ring_area(raw_component[0])
+    holes = []
+    for raw_ring in raw_component[1:]:
+        try:
+            holes.append(ring_area(raw_ring))
+        except GenericGeometryError:
+            continue  # a hole without any area
+    area = area.difference(unary_union(holes))
+    parts = [_canonicalize_shapely_polygon(part) for part in _polygonal_parts(area)]
+    if not parts:
+        raise GenericGeometryError("polygon rings do not form a valid area")
+    return parts
+
+
+def get_geoms(osm_geom, geometry_diagnostics=None, repair_areas=False):
     """ Converts the geometry or multigeometry to a list of simple geometries (LineString, Polygon)
     """
+    def polygons(component):
+        try:
+            return [_canonical_polygon(component)]
+        except GenericGeometryError:
+            if not repair_areas or not component:
+                raise
+            return _repaired_polygons(component)
+
     geoms = []
     if not isinstance(osm_geom, dict):
         _record_geometry_drop(geometry_diagnostics, "geometry_not_object")
@@ -192,8 +227,8 @@ def get_geoms(osm_geom, geometry_diagnostics=None):
         components = [osm_geom.get('coordinates')]
         for component in components:
             try:
-                geoms.append(_canonical_polygon(component))
-            except (GenericGeometryError, TypeError, ValueError):
+                geoms.extend(polygons(component))
+            except (GEOSException, TypeError, ValueError):
                 _record_geometry_drop(geometry_diagnostics, "invalid_polygon_component")
     elif geom_type == 'MultiLineString':
         for g in osm_geom['coordinates']:
@@ -205,8 +240,8 @@ def get_geoms(osm_geom, geometry_diagnostics=None):
             return geoms
         for component in components:
             try:
-                geoms.append(_canonical_polygon(component))
-            except (GenericGeometryError, TypeError, ValueError):
+                geoms.extend(polygons(component))
+            except (GEOSException, TypeError, ValueError):
                 _record_geometry_drop(geometry_diagnostics, "invalid_polygon_component")
         geoms.sort(key=_polygon_sort_key)
     else:
@@ -295,8 +330,10 @@ def process_features(
             done += 1
             continue
         # geom can be one or several lines or polygons
+        # Buildings have their own strict geometry rules.
         geoms = get_geoms(
-            feature['geometry'], geometry_diagnostics=geometry_diagnostics
+            feature['geometry'], geometry_diagnostics=geometry_diagnostics,
+            repair_areas=not building_tags and not feature_type.startswith('building.'),
         )
         id = properties['osm_way_id'] if 'osm_way_id' in properties else \
             properties['osm_id'] if 'osm_id' in properties else ''

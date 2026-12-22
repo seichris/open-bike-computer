@@ -116,6 +116,9 @@ the water they lie on, and nature reserves before everything else. The tag that
 says what is there decides the type: an area tagged `natural=water` is water
 even if it is also a fishing pond, and a wood stays a wood in a nature reserve.
 
+An area whose outline crosses or touches itself is repaired, not dropped; only
+buildings keep their own stricter rules.
+
 ## Renderer formats and OSM 3D buildings
 
 `extract_features.py --renderer-format` selects the durable binary output:

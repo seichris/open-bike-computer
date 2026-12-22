@@ -316,6 +316,44 @@ class GenericGeometryTests(unittest.TestCase):
         # A marina on dry land keeps the place its size gives it.
         self.assertEqual(ordered[water + 1:].count("leisure.marina"), 1)
 
+    def test_one_bad_point_does_not_lose_a_lake(self):
+        # As GDAL writes a very large lake: a spur that crosses the shore, an
+        # island outline that reaches past the shore, and one without any area.
+        shore = [(0, 0), (1000, 0), (1000, 600), (1002, 601), (1000, 601),
+                 (1002, 599), (1000, 1000), (0, 1000), (0, 0)]
+        islands = [
+            [(200, 200), (300, 200), (300, 300), (200, 300), (200, 200)],
+            [(-50, 700), (100, 700), (100, 800), (-50, 800), (-50, 700)],
+            [(500, 500), (500, 500), (501, 500), (500, 500)],
+        ]
+        lake = {"type": "MultiPolygon", "coordinates": [[shore, *islands]]}
+        self.assertFalse(Polygon(shore).is_valid)
+
+        diagnostics = {}
+        self.assertEqual(get_geoms(lake, diagnostics), [])
+        self.assertEqual(diagnostics["droppedByCode"], {"invalid_polygon_component": 1})
+
+        def extract(**properties):
+            conf = {"feature_types": {"building": [], "natural": ["water"]}}
+            diagnostics = {}
+            found = funcs.process_features(
+                [{"properties": {"osm_id": "1", **properties}, "geometry": lake}],
+                conf, geometry_diagnostics=diagnostics,
+            )
+            return found, diagnostics
+
+        found, diagnostics = extract(natural="water")
+        self.assertEqual(diagnostics, {})
+        self.assertTrue(all(item["geom"].is_valid for item in found))
+        whole = unary_union([item["geom"] for item in found])
+        # The shore bulges by a 401 m long, 2 m wide triangle.
+        self.assertAlmostEqual(whole.area, 1_000_000 + 401 - 10_000 - 10_000, delta=3)
+        self.assertTrue(whole.contains(Point(500, 500)))
+        self.assertFalse(whole.intersects(Point(250, 250)))
+        self.assertFalse(whole.intersects(Point(-20, 750)))
+        # The building pipeline keeps deciding about outlines on its own.
+        self.assertEqual(extract(building="yes")[0], [])
+
     def test_a_nature_reserve_never_hides_what_it_protects(self):
         def area(kind, geometry):
             return {**styled_feature(geometry, kind), "type": kind}
