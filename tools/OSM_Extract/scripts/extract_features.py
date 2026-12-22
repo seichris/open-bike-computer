@@ -136,7 +136,17 @@ includes_buildings = args.renderer_format >= 3
 includes_pois = args.renderer_format == 5
 
 
-def fail_building_preprocess(code, message):
+def building_failure_payload(code, message, diagnostic=None):
+    payload = {
+        "code": code,
+        "message": str(message)[:1024],
+    }
+    if diagnostic is not None:
+        payload["diagnostic"] = diagnostic
+    return payload
+
+
+def fail_building_preprocess(code, message, diagnostic=None):
     """Emit a machine-readable target-3 preflight failure before exiting.
 
     Scope-plan, relation-closure, and calibration validation happens before
@@ -149,10 +159,7 @@ def fail_building_preprocess(code, message):
     print(
         "BUILDING_PREPROCESS_FAILURE:"
         + json.dumps(
-            {
-                "code": code,
-                "message": str(message)[:1024],
-            },
+            building_failure_payload(code, message, diagnostic),
             sort_keys=True,
             separators=(",", ":"),
         ),
@@ -178,13 +185,15 @@ def fail_generic_geometry(error):
 
 
 def fail_poi(error):
+    diagnostic = error.diagnostic() if isinstance(error, MapFormatError) else None
     print(
         "POI_FAILURE:"
         + json.dumps(
-            {
-                "code": getattr(error, "code", "poi_artifact_validation_failed"),
-                "message": str(error)[:1024],
-            },
+            building_failure_payload(
+                getattr(error, "code", "poi_artifact_validation_failed"),
+                error,
+                diagnostic,
+            ),
             sort_keys=True,
             separators=(",", ":"),
         ),
@@ -686,9 +695,12 @@ if includes_buildings:
                         merge_geometry_diagnostics(
                             geometry_diagnostics, block_diagnostics
                         )
-                    section, section_metadata = encode_building_section(
-                        records, allow_dense=args.allow_dense_building_blocks
-                    )
+                    try:
+                        section, section_metadata = encode_building_section(
+                            records, allow_dense=args.allow_dense_building_blocks
+                        )
+                    except MapFormatError as exc:
+                        raise exc.with_block(min_x, min_y)
                     if (
                         section_metadata["buildings"] != block_stats["recordCount"]
                         or section_metadata["buildingPoints"]
@@ -751,7 +763,11 @@ if includes_buildings:
         print(
             "BUILDING_PREPROCESS_FAILURE:"
             + json.dumps(
-                {"code": code, "message": str(exc)},
+                building_failure_payload(
+                    code,
+                    exc,
+                    exc.diagnostic() if isinstance(exc, MapFormatError) else None,
+                ),
                 sort_keys=True,
                 separators=(",", ":"),
             ),
@@ -993,11 +1009,12 @@ for init_x, init_y in progress.track(block_positions):
                 **fmb_kwargs,
             )
         except MapFormatError as exc:
+            exc.with_block(min_x, min_y)
             if getattr(exc, "code", "").startswith("poi_"):
                 fail_poi(exc)
             if not includes_buildings:
                 raise
-            fail_building_preprocess(exc.code, exc)
+            fail_building_preprocess(exc.code, exc, exc.diagnostic())
         fmb_writing_seconds += time.perf_counter() - block_write_started
         if font_builder is not None:
             label_totals["blocks"] += 1

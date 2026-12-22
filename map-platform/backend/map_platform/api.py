@@ -62,6 +62,7 @@ from .installations import InstallationCredentialError, InstallationCredentialSt
 from .jobs import (
     JobClaimError,
     JobStore,
+    MapJobNotReadyForReceiptError,
     MapJobService,
     UnsupportedRendererTargetError,
 )
@@ -2388,6 +2389,15 @@ def create_app(
                 clientInstallationId,
                 payload,
             )
+        except MapJobNotReadyForReceiptError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "map_job_not_ready",
+                    "message": str(exc),
+                    "status": exc.status,
+                },
+            ) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except KeyError as exc:

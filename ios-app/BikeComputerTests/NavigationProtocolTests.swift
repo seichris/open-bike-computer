@@ -1218,6 +1218,7 @@ struct NavigationProtocolTests {
         testOfflineMapCreateJobURLRequest()
         testOfflineMapListJobsURLRequest()
         testOfflineMapInventoryMutationURLRequests()
+        testOfflineMapDownloadReceiptSyncPolicy()
         testOfflineMapManagerMigratesProductionConfig()
         testSavedMapDefaultNamePolicy()
         testSavedMapReplacementCrashRecovery()

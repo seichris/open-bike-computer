@@ -1471,6 +1471,12 @@ nonisolated enum OfflineMapPlatformError: LocalizedError {
             switch code {
             case "building_scope_exceeded":
                 return String(localized: "This selection is too large for 3D buildings. Choose a smaller area and try again. The processing limit includes the required buffer, and water inside the selection counts.")
+            case "building_artifact_too_large", "building_pathological_block":
+                // Deterministic single-block limits: the server never splits or
+                // retries these, so the rider must change the selection.
+                return String(localized: "Part of this area has too much map detail, such as buildings, to fit in a Bicino map, so trying again won't help. Choose a smaller area that leaves out the densest city centre.")
+            case "poi_artifact_too_large":
+                return String(localized: "This area has too many places of interest to fit in a Bicino map, so trying again won't help. Choose a smaller area.")
             case "building_source_snapshot_changed":
                 return String(localized: "Map data changed while your map was being built. Retry the same area.")
             case "source_cache_unavailable":
