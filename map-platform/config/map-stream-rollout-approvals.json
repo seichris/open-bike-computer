@@ -780,6 +780,84 @@
           "publicKeySha256": "8042e4bbac215fcebb44a157849b252a844f195e634f89a9b8fdd989cf681c12"
         }
       ]
+    },
+    {
+      "promotionId": "msr-20261221-worker-29966b5c",
+      "candidateGitSha": "29966b5cf18511ad91b7524b4b4588262cb77428",
+      "producerBuildSha256": "47615b9c20306f6e14dce2d0f8bbe9dfc2dfc3f52217f6303fbe87013d318a4c",
+      "workerImageDigest": "sha256:6382ba5b3e8ba904964ea57ab9b0757df07fe7c8117b2ef8afa292d2d73953e5",
+      "firmwareVersion": "0.3.4",
+      "firmwareBuild": 107,
+      "firmwareGitSha": "5f76f445d4943c0984ed08eb299bba14a8b12cfd",
+      "iosBuild": "30",
+      "iosGitSha": "25107bf69edab1a62b092ee16bd5500ebe9bbdeb",
+      "iosBuildSha256": "95f7eb0f2df99197c4683e883231d00c216d018dbdeb5c92845b31be1f5bcb05",
+      "reportSha256": "dc91faa1930ee0332bbccac3e6f9c5ad221637835018b7a045ebccbf6ee0623e",
+      "requirementsSha256": "05e65f81f161d27bfd3f32f28fda42a5ca8519632d95846c6791b57a30dd08ae",
+      "approvedAt": "2026-12-21T09:15:21Z",
+      "approvedBy": "Codex acting on Chris’s instruction to deploy global map source selection to production. Optional hardware matrix omitted. No hardware runs on this digest.",
+      "targets": [
+        "WAVESHARE_AMOLED_175",
+        "WAVESHARE_AMOLED_206"
+      ],
+      "signingKeys": [
+        {
+          "keyId": "map-prod-2026-08",
+          "publicKeySha256": "8042e4bbac215fcebb44a157849b252a844f195e634f89a9b8fdd989cf681c12"
+        }
+      ]
+    },
+    {
+      "promotionId": "msr-20261221-worker-a850b059",
+      "candidateGitSha": "a850b0591119c44cfb2e9fc53c049da98d7100f7",
+      "producerBuildSha256": "973dc54e1eb366ae57c448bffe2f728cfef2b5037caa9544e40405746613cc82",
+      "workerImageDigest": "sha256:9fd94072ecb6ebea916dbf7d6e39550c7a607a381a3aa1f7cf142e1362c9db32",
+      "firmwareVersion": "0.3.4",
+      "firmwareBuild": 107,
+      "firmwareGitSha": "5f76f445d4943c0984ed08eb299bba14a8b12cfd",
+      "iosBuild": "30",
+      "iosGitSha": "25107bf69edab1a62b092ee16bd5500ebe9bbdeb",
+      "iosBuildSha256": "95f7eb0f2df99197c4683e883231d00c216d018dbdeb5c92845b31be1f5bcb05",
+      "reportSha256": "06d57dda5394be8770596b794e760a59704f6d0cd22d9ea5e1369482fdccfda8",
+      "requirementsSha256": "05e65f81f161d27bfd3f32f28fda42a5ca8519632d95846c6791b57a30dd08ae",
+      "approvedAt": "2026-12-21T07:53:09Z",
+      "approvedBy": "Codex acting on Chris’s instruction to fix production map source handling and rebuild Berlin. Optional hardware matrix omitted. No hardware runs on this digest.",
+      "targets": [
+        "WAVESHARE_AMOLED_175",
+        "WAVESHARE_AMOLED_206"
+      ],
+      "signingKeys": [
+        {
+          "keyId": "map-prod-2026-08",
+          "publicKeySha256": "8042e4bbac215fcebb44a157849b252a844f195e634f89a9b8fdd989cf681c12"
+        }
+      ]
+    },
+    {
+      "promotionId": "msr-20261221-worker-cb6903e3",
+      "candidateGitSha": "cb6903e306c64a0943fade2ce264ab3e79b0a205",
+      "producerBuildSha256": "938cd0180495a1b258aca3cb4a1fb42c2b4c207001a3075b96800c706bf0b847",
+      "workerImageDigest": "sha256:96448a6829d2451e71c4614fc1af70dc7bce4e478a7c777bb4781a430a908e19",
+      "firmwareVersion": "0.3.4",
+      "firmwareBuild": 107,
+      "firmwareGitSha": "5f76f445d4943c0984ed08eb299bba14a8b12cfd",
+      "iosBuild": "30",
+      "iosGitSha": "25107bf69edab1a62b092ee16bd5500ebe9bbdeb",
+      "iosBuildSha256": "95f7eb0f2df99197c4683e883231d00c216d018dbdeb5c92845b31be1f5bcb05",
+      "reportSha256": "98fde08384383bb872fd460a2f13e24f6c8a64f162416feb437c74f39604e0d0",
+      "requirementsSha256": "05e65f81f161d27bfd3f32f28fda42a5ca8519632d95846c6791b57a30dd08ae",
+      "approvedAt": "2026-12-21T17:42:32Z",
+      "approvedBy": "Codex acting on Chris’s instruction to deploy multi-extract map generation to production. Optional hardware matrix omitted. No hardware runs on this digest.",
+      "targets": [
+        "WAVESHARE_AMOLED_175",
+        "WAVESHARE_AMOLED_206"
+      ],
+      "signingKeys": [
+        {
+          "keyId": "map-prod-2026-08",
+          "publicKeySha256": "8042e4bbac215fcebb44a157849b252a844f195e634f89a9b8fdd989cf681c12"
+        }
+      ]
     }
   ]
 }

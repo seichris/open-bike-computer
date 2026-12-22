@@ -547,6 +547,7 @@ def create_app(
     ).strip().lower() in {"1", "true", "yes"}
     limits = JobLimits(max_active_jobs=int(os.environ.get("MAP_PLATFORM_MAX_ACTIVE_JOBS", "25")))
     admission_policy = QueueAdmissionPolicy.from_environment(deployment_channel)
+    source_cache = SourceCache(repo_root, data_root / "source-cache.json", data_root=data_root)
     source_provider = GeofabrikSourceProvider.from_environment(data_root)
     job_store = JobStore(
         data_root / "jobs",
@@ -580,7 +581,7 @@ def create_app(
         transport=bicycle_routing_transport,
     )
     service = MapJobService(
-        SourceIndex.from_json(source_index_path, fallback_provider=source_provider),
+        SourceIndex.from_json(source_index_path, fallback_provider=source_provider, source_cache=source_cache),
         job_store,
         limits=limits,
         building_target3_allowlist=building_target3_generation_allowlist(),
@@ -589,9 +590,9 @@ def create_app(
         generation_profile_policy=generation_profile_policy,
         deployment_channel=deployment_channel,
         estimate_coordinator=estimate_coordinator,
+        repo_root=repo_root,
         building_task_store=building_task_store,
     )
-    source_cache = SourceCache(repo_root, data_root / "source-cache.json", data_root=data_root)
     source_operations = SourceOperations(service, source_cache)
     pipeline = MapBuildPipeline(
         PipelinePaths(repo_root=repo_root, work_root=data_root / "work", pack_root=data_root / "packs"),

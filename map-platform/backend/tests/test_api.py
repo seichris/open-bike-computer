@@ -590,6 +590,14 @@ class MapJobRunAPITests(unittest.TestCase):
             "clientInstallationId": credential["clientInstallationId"],
             "clientRequestId": "request-target3-global",
         }
+        # Discovery is disabled. Singapore covers the request rectangle,
+        # but the full building input reaches outside the pinned polygon.
+        outside = self.app_attest.post_map_job(
+            self.client, credential=credential, payload={**payload, "clientRequestId": "request-target3-edge"},
+        )
+        self.assertEqual(outside.status_code, 400, outside.text)
+        self.assertIn("no configured source region", outside.json()["detail"])
+        payload["bbox"] = [13.30, 52.45, 13.50, 52.58]
         response = self.app_attest.post_map_job(
             self.client,
             credential=credential,
@@ -2959,7 +2967,7 @@ class MapJobRunAPITests(unittest.TestCase):
                 )
                 self.assertEqual(taipei.status_code, 200, taipei.text)
                 self.assertEqual(taipei.json()["sourceRegion"]["id"], "geofabrik-asia-taiwan")
-                self.assertEqual(fetch.call_count, 0)
+                self.assertEqual(fetch.call_count, 1)
 
                 prague_unreachable = self.app_attest.post_map_job(
                     client,

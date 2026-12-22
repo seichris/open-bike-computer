@@ -1,10 +1,22 @@
 """Provider-scoped transport: validate the initial URL and every redirect."""
 from __future__ import annotations
 
+import re
 import urllib.parse
 import urllib.request
 
 GEOFABRIK_HOSTS = frozenset({"download.geofabrik.de", "download.openstreetmap.fr"})
+
+GWDG_EXTRACT_ROOT = "https://ftp.gwdg.de/pub/misc/openstreetmap/download.geofabrik.de/"
+
+
+def _is_extract_redirect(source: str, target: str) -> bool:
+    # Only the matching current PBF can leave Geofabrik for this terminal mirror.
+    match = re.fullmatch(
+        r"https://download\.geofabrik\.de/(?:[A-Za-z0-9_-]+/)*([A-Za-z0-9_-]+-latest\.osm\.pbf)",
+        source,
+    )
+    return match is not None and target == GWDG_EXTRACT_ROOT + match[1]
 
 
 def validate_geofabrik_url(value: str) -> str:
@@ -28,8 +40,16 @@ class ProviderRedirectHandler(urllib.request.HTTPRedirectHandler):
     max_redirections = 3
 
     def redirect_request(self, request, response, code, message, headers, newurl):
-        validate_geofabrik_url(newurl)
+        source = validate_geofabrik_url(request.full_url)
+        mirror = _is_extract_redirect(source, newurl)
+        if not mirror or request.get_method() not in ("GET", "HEAD"):
+            validate_geofabrik_url(newurl)
         redirected = super().redirect_request(request, response, code, message, headers, newurl)
+        if redirected is not None and mirror:
+            # Only carry cache validators and range headers across this origin change.
+            for name in list(redirected.headers):
+                if name.lower() not in {"range", "if-range", "if-none-match", "if-modified-since"}:
+                    redirected.remove_header(name)
         if redirected is not None and request.get_method() == "HEAD":
             redirected.method = "HEAD"
         return redirected

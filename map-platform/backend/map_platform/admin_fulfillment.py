@@ -152,7 +152,9 @@ def _source_row(region_id: str, metadata: dict, region: SourceRegion | None) -> 
     return {
         "id": region_id,
         "name": region.name if region else region_id.removeprefix("geofabrik-"),
-        "sourceUrl": _safe_source_url(metadata.get("sourceUrl") or (region.url if region else None)),
+        "sourceUrl": None if metadata.get("inputSnapshots") else _safe_source_url(
+            metadata.get("sourceUrl") or (region.url if region else None)
+        ),
         "bytes": size,
         "downloadedAt": metadata.get("downloadedAt") or metadata.get("cachedAt"),
         "validatedAt": metadata.get("validatedAt"),
@@ -200,14 +202,16 @@ class SourceOperations:
         jobs, failures = self.service.store.list_with_failures()
         if failures:
             raise SourceOperationConflict("Map jobs could not be checked. Try again.")
-        if any(job.source_region.id == source_id and job.status in ACTIVE_STATUSES for job in jobs):
+        if any(job.status in ACTIVE_STATUSES and source_id in {
+            job.source_region.id, *(p.id for p in job.source_region.parts)
+        } for job in jobs):
             raise SourceOperationConflict("This extract is in use by a map build. Try again after it finishes.")
         metadata = self.cache.metadata().get("sources", {}).get(source_id, {})
         path = _source_cache_path(self.cache, metadata)
         if path is None or revision != source_file_revision(path):
             raise SourceOperationConflict("The cached extract changed. Reload and try again.")
         regions = {region.id: region for region in self.service.source_index.regions}
-        regions.update({job.source_region.id: job.source_region for job in jobs})
+        regions.update({r.id: r for job in jobs for r in (job.source_region, *job.source_region.parts)})
         region = regions.get(source_id)
         return path, _source_row(source_id, metadata, region), region
 
@@ -268,7 +272,7 @@ def production_inventory(
     source_operations: SourceOperations | None = None,
 ) -> dict:
     regions = {region.id: region for region in configured_regions}
-    regions.update({job.source_region.id: job.source_region for job in jobs})
+    regions.update({r.id: r for job in jobs for r in (job.source_region, *job.source_region.parts)})
     sources = []
     for region_id, metadata in sorted(cache.metadata().get("sources", {}).items()):
         row = _source_row(region_id, metadata, regions.get(region_id))
