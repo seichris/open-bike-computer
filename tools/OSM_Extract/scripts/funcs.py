@@ -216,6 +216,27 @@ def get_geoms(osm_geom, geometry_diagnostics=None):
     # else: print("ERROR: unknow geometry type:", geom_type)
     return geoms
 
+def _ground_type(feature_type, properties, feature_types):
+    """Prefer the tag that says what is there over how it is used or protected.
+
+    A fishing pond is still a water surface, and a wood that is a nature
+    reserve is still a wood.
+    """
+    def mapped(key):
+        value = properties.get(key)
+        return value and value in (feature_types.get(key) or ())
+
+    if feature_type is None or feature_type.startswith('building.'):
+        return feature_type
+    if properties.get('natural') == 'water' and mapped('natural'):
+        return WATER_AREA_TYPE
+    if feature_type in DESIGNATION_AREA_TYPES:
+        for key in ('natural', 'landuse'):
+            if mapped(key):
+                return f"{key}.{properties[key]}"
+    return feature_type
+
+
 def process_features(
     features,
     conf,
@@ -268,11 +289,7 @@ def process_features(
                         feature_type_tags.append( feat_subtype_tag + '.' + tags[feat_subtype_tag])
                 break
 
-        # Fishing ponds and the like are still a water surface.
-        if feature_type and properties.get('natural') == 'water' and \
-                not feature_type.startswith('building.') and \
-                'water' in conf['feature_types'].get('natural', []):
-            feature_type = WATER_AREA_TYPE
+        feature_type = _ground_type(feature_type, properties, conf['feature_types'])
 
         if not feature_type: 
             done += 1

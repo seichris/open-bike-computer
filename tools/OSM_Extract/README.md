@@ -112,8 +112,9 @@ Neighbouring blocks share their edge, so an area continues without a gap.
 
 Areas are stored largest first, by the size of the whole source area, so nothing
 is painted over by what surrounds it. Marinas and swimming areas go right before
-the water they lie on, and nature reserves before everything else. An area tagged `natural=water` is water, whatever else it
-is tagged as.
+the water they lie on, and nature reserves before everything else. The tag that
+says what is there decides the type: an area tagged `natural=water` is water
+even if it is also a fishing pond, and a wood stays a wood in a nature reserve.
 
 ## Renderer formats and OSM 3D buildings
 

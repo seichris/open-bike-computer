@@ -331,10 +331,11 @@ class GenericGeometryTests(unittest.TestCase):
             "leisure.nature_reserve", "leisure.park", "natural.water", "natural.wood",
         ])
 
-    def test_a_tagged_pond_is_water_whatever_else_it_is_used_for(self):
+    def test_the_tag_that_names_the_ground_decides_the_type(self):
         def extract(**properties):
             conf = {"feature_types": {
                 "building": [], "leisure": [], "natural": ["water", "wood"],
+                "landuse": ["meadow"],
             }}
             return [item["type"] for item in funcs.process_features([{
                 "properties": {"osm_way_id": "1", **properties},
@@ -345,6 +346,13 @@ class GenericGeometryTests(unittest.TestCase):
         self.assertEqual(extract(leisure="fishing", natural="water"), ["natural.water"])
         self.assertEqual(extract(leisure="park", natural="wood"), ["leisure.park"])
         self.assertEqual(extract(building="yes", natural="water"), ["building.yes"])
+        reserve = "nature_reserve"
+        self.assertEqual(extract(leisure=reserve, natural="wood"), ["natural.wood"])
+        self.assertEqual(extract(leisure=reserve, landuse="meadow"), ["landuse.meadow"])
+        self.assertEqual(extract(leisure=reserve, natural="cliff", landuse="port"),
+                         ["leisure.nature_reserve"])
+        self.assertEqual(extract(leisure=reserve), ["leisure.nature_reserve"])
+        self.assertEqual(extract(natural="wood"), ["natural.wood"])
 
     def test_an_area_beyond_the_reader_workspace_is_halved(self):
         shell = Point(2048, 2048).buffer(1900, quad_segs=600)
