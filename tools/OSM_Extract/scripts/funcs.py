@@ -30,6 +30,8 @@ MAX_GENERIC_POLYGON_PIECES_PER_BLOCK = 32768
 # The reader projects one whole area at a time, so its workspace follows the
 # largest ring. Areas above this are halved.
 MAX_AREA_POINTS = 8192
+# An outline that crosses itself more often than this is not worth repairing.
+MAX_REPAIRED_CROSSINGS = 256
 MAX_GEOMETRY_DROP_SAMPLES = 8
 _FMB_COORDINATE_GRID_SIZE = 1.0
 
@@ -97,10 +99,13 @@ def _record_geometry_drop(diagnostics, code, *, sample=None):
 
 
 def _ring_area(coordinates):
+    # Relative to the first point: products of whole map coordinates round the
+    # area of a small ring to nothing.
+    origin_x, origin_y = coordinates[0]
+    local = [(x - origin_x, y - origin_y) for x, y in coordinates]
     return sum(
-        (coordinates[index][0] * coordinates[index + 1][1])
-        - (coordinates[index + 1][0] * coordinates[index][1])
-        for index in range(len(coordinates) - 1)
+        first[0] * second[1] - second[0] * first[1]
+        for first, second in zip(local, local[1:])
     ) / 2.0
 
 
@@ -187,9 +192,12 @@ def _repaired_polygons(raw_component):
     a hole that sticks out of the area never adds to it.
     """
     def ring_area(raw_ring):
-        return unary_union(_polygonal_parts(shapely.make_valid(
-            Polygon(_canonical_ring(raw_ring, clockwise=False))
-        )))
+        ring = np.asarray(_canonical_ring(raw_ring, clockwise=False))
+        edges = shapely.linestrings(np.stack([ring[:-1], ring[1:]], axis=1))
+        crossings = STRtree(edges).query(edges, predicate="crosses").shape[1] // 2
+        if crossings > MAX_REPAIRED_CROSSINGS:
+            raise GenericGeometryError("polygon ring crosses itself too often")
+        return unary_union(_polygonal_parts(shapely.make_valid(Polygon(ring))))
 
     area = ring_area(raw_component[0])
     holes = []
@@ -199,8 +207,13 @@ def _repaired_polygons(raw_component):
         except GenericGeometryError:
             continue  # a hole without any area
     area = area.difference(unary_union(holes))
-    parts = [_canonicalize_shapely_polygon(part) for part in _polygonal_parts(area)]
-    if not parts:
+    parts = []
+    for part in _polygonal_parts(area):
+        try:
+            parts.append(_canonicalize_shapely_polygon(part))
+        except GenericGeometryError:
+            continue  # a leftover too thin to be an area
+    if not 0 < len(parts) <= MAX_REPAIRED_CROSSINGS:
         raise GenericGeometryError("polygon rings do not form a valid area")
     return parts
 

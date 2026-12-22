@@ -1,4 +1,5 @@
 import json
+import math
 import pathlib
 import subprocess
 import sys
@@ -353,6 +354,47 @@ class GenericGeometryTests(unittest.TestCase):
         self.assertFalse(whole.intersects(Point(-20, 750)))
         # The building pipeline keeps deciding about outlines on its own.
         self.assertEqual(extract(building="yes")[0], [])
+
+    def test_a_microscopic_crossing_does_not_lose_a_lake(self):
+        # Real map coordinates: rounding once turned tiny leftovers into errors.
+        lost = invalid = 0
+        for step in range(120):
+            angle = step * 0.7
+            size = (0.3, 0.1, 0.03, 0.01)[step % 4]
+            shore = list(Point(549_000 + step, 6_867_000 + step).buffer(
+                7_000, quad_segs=40).exterior.coords)
+            at = 5 + step
+            (x, y), (after_x, after_y) = shore[at], shore[at + 1]
+            spur = [
+                (x + (after_x - x) * 0.5 + size * math.cos(angle),
+                 y + (after_y - y) * 0.5 + size * math.sin(angle)),
+                (x + (after_x - x) * 0.4 - size * math.sin(angle),
+                 y + (after_y - y) * 0.4 + size * math.cos(angle)),
+                (x + (after_x - x) * 0.6 - size * math.cos(angle * 3),
+                 y + (after_y - y) * 0.6 - size * math.sin(angle * 3)),
+            ]
+            shore[at + 1:at + 1] = spur
+            polygon = Polygon(shore)
+            invalid += not polygon.is_valid
+            found = get_geoms(
+                {"type": "Polygon", "coordinates": [shore]}, repair_areas=True)
+            lost += sum(item.area for item in found) < 0.999 * 153_900_000
+        self.assertGreater(invalid, 10)
+        self.assertEqual(lost, 0)
+
+    def test_a_scribble_is_dropped_instead_of_stopping_the_map(self):
+        # 400 chords of a circle, almost all of them crossing each other.
+        scribble = [
+            (1000 * math.cos(index * 2.39996), 1000 * math.sin(index * 2.39996))
+            for index in range(400)
+        ]
+        scribble.append(scribble[0])
+        diagnostics = {}
+        self.assertEqual(get_geoms(
+            {"type": "Polygon", "coordinates": [scribble]}, diagnostics,
+            repair_areas=True,
+        ), [])
+        self.assertEqual(diagnostics["droppedByCode"], {"invalid_polygon_component": 1})
 
     def test_a_nature_reserve_never_hides_what_it_protects(self):
         def area(kind, geometry):
