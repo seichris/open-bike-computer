@@ -53,8 +53,32 @@ rm -f "${output_prefix}_lines.geojson"
 rm -f "${output_prefix}_polygons.geojson"
 rm -f "${output_prefix}_points.geojson"
 rm -f "${output_prefix}_building_relations.json"
-rm -f "${output_prefix}_relation_buildings.geojson"
-rm -f "${output_prefix}_relation_buildings.osm.pbf"
+rm -f "${output_prefix}_relation_outers.geojson"
+rm -f "${output_prefix}_relation_outers.osm.pbf"
+# GDAL spills large node tables to its temporary directory, which defaults to the
+# current one. Keep them with this conversion's own output.
+CPL_TMPDIR="$(cd "$(dirname "$output_prefix")" && pwd)"
+export CPL_TMPDIR
+
+# ogr2ogr can report an error, write a partial or empty layer, and still exit 0
+# (for example when the temporary directory is full or read-only). Such a layer
+# must never become a map without its roads. Only GEOS complaints about one
+# feature's geometry are tolerated; they do not end the read.
+convert_layer() {
+    local messages="${output_prefix}_ogr_messages.txt" status=0
+    ogr2ogr "$@" 2>"$messages" || status=$?
+    cat "$messages" >&2
+    if [ "$status" -ne 0 ]; then
+        exit "$status"
+    fi
+    if awk '/^ERROR / && !/^ERROR [0-9]+: (TopologyException|IllegalArgumentException):/ { found = 1 }
+            END { exit !found }' "$messages"; then
+        echo "GDAL reported an error but exited successfully; refusing an incomplete layer." >&2
+        exit 1
+    fi
+    rm -f "$messages"
+}
+
 ogr_options=(--config OGR_INTERLEAVED_READING YES)
 if [ "$#" -eq 3 ]; then
     # Selected mode has already bounded the PBF and rehydrated the exact source-index
@@ -66,10 +90,10 @@ fi
 if [ "$#" -eq 4 ]; then
     ogr_options+=(--config OSM_CONFIG_FILE "$(cd "$(dirname "$0")/../conf" && pwd)/osmconf-selected-building-closure.ini")
 fi
-ogr2ogr "${ogr_options[@]}" -t_srs EPSG:3857 -spat "$min_lon" "$min_lat" "$max_lon" "$max_lat" "${output_prefix}_lines.geojson" "$source_pbf" lines
-ogr2ogr "${ogr_options[@]}" -t_srs EPSG:3857 -spat "$min_lon" "$min_lat" "$max_lon" "$max_lat" "${output_prefix}_polygons.geojson" "$source_pbf" multipolygons
+convert_layer "${ogr_options[@]}" -t_srs EPSG:3857 -spat "$min_lon" "$min_lat" "$max_lon" "$max_lat" "${output_prefix}_lines.geojson" "$source_pbf" lines
+convert_layer "${ogr_options[@]}" -t_srs EPSG:3857 -spat "$min_lon" "$min_lat" "$max_lon" "$max_lat" "${output_prefix}_polygons.geojson" "$source_pbf" multipolygons
 if [ "$renderer_format" -eq 5 ]; then
-    ogr2ogr "${ogr_options[@]}" -t_srs EPSG:3857 -spat "$min_lon" "$min_lat" "$max_lon" "$max_lat" "${output_prefix}_points.geojson" "$source_pbf" points
+    convert_layer "${ogr_options[@]}" -t_srs EPSG:3857 -spat "$min_lon" "$min_lat" "$max_lon" "$max_lat" "${output_prefix}_points.geojson" "$source_pbf" points
 fi
 if [ "$#" -eq 3 ]; then
     python "$(dirname "$0")/extract_building_relations.py" "$source_pbf" "${output_prefix}_building_relations.json" \
@@ -81,14 +105,14 @@ elif [ "$#" -eq 4 ]; then
 else
     python "$(dirname "$0")/extract_building_relations.py" "$source_pbf" "${output_prefix}_building_relations.json"
 fi
-# GDAL never reports a building way on its own while it is an outer of an
-# assembled multipolygon or boundary relation (a campus, hospital site or
-# estate). Convert the listed candidates from a relation-free copy with the same
-# options; extract_features.py restores the ones GDAL's output really lost.
-python "$(dirname "$0")/restore_relation_buildings.py" "$source_pbf" \
-    "${output_prefix}_building_relations.json" "${output_prefix}_relation_buildings.osm.pbf"
-if [ -s "${output_prefix}_relation_buildings.osm.pbf" ]; then
-    ogr2ogr "${ogr_options[@]}" -t_srs EPSG:3857 -spat "$min_lon" "$min_lat" "$max_lon" "$max_lat" \
-        "${output_prefix}_relation_buildings.geojson" "${output_prefix}_relation_buildings.osm.pbf" multipolygons
-    rm -f "${output_prefix}_relation_buildings.osm.pbf"
+# GDAL never reports a closed area on its own while it is an outer of an
+# assembled multipolygon or boundary relation. Convert the listed candidates from
+# a relation-free copy with the same options; extract_features.py restores what
+# GDAL's output really lost.
+python "$(dirname "$0")/convert_relation_outers.py" "$source_pbf" \
+    "${output_prefix}_building_relations.json" "${output_prefix}_relation_outers.osm.pbf"
+if [ -s "${output_prefix}_relation_outers.osm.pbf" ]; then
+    convert_layer "${ogr_options[@]}" -t_srs EPSG:3857 -spat "$min_lon" "$min_lat" "$max_lon" "$max_lat" \
+        "${output_prefix}_relation_outers.geojson" "${output_prefix}_relation_outers.osm.pbf" multipolygons
+    rm -f "${output_prefix}_relation_outers.osm.pbf"
 fi

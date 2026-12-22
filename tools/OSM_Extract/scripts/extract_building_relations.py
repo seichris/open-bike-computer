@@ -13,11 +13,14 @@ import osmium
 
 from building_calibration_cache import canonical_json
 from building_source_index import BuildingSourceIndex, BuildingSourceIndexError
+from relation_outers import (
+    AREA_RELATION_TYPES,
+    RELATION_OUTER_WAYS_KEY,
+    is_closed_area_way,
+)
 from build_building_closure import output_bounds_e7
 
 
-# Relation types GDAL assembles into the multipolygons layer.
-AREA_RELATION_TYPES = frozenset({"multipolygon", "boundary"})
 
 
 def member_key(member) -> str:
@@ -57,21 +60,14 @@ class BuildingRelationHandler(osmium.SimpleHandler):
         self.single_part_wrappers: set[str] = set()
         self.exact_part_geometry_sources: set[str] = set()
         self.redundant_part_sources: set[str] = set()
-        # GDAL's OSM driver never emits a closed way on its own when it is an
-        # "outer" member of an assembled multipolygon or boundary relation;
-        # only the relation geometry is reported. That is correct when the
-        # relation carries the building, but a building drawn as one outer of
-        # a campus, hospital or estate multipolygon disappears entirely. Track
-        # closed building ways and their area-relation outer memberships
-        # (independent of the closure audit, by integer id to stay small on
-        # large extracts). Relations tagged as buildings carry their outers;
-        # every other membership is listed so conversion can restore the way
-        # unless GDAL's own output shows the relation carrying a building
-        # (an old-style multipolygon takes tags from one of its outers).
-        self.closed_building_way_ids: set[int] = set()
+        # Closed area ways and the area relations they are outers of. GDAL
+        # reports such a way only through its relation, so conversion needs the
+        # list to restore whatever the relation does not say itself. Integer
+        # ids keep this small on large extracts; it is independent of the
+        # closure audit.
+        self.closed_area_way_ids: set[int] = set()
         self.area_outer_relations: dict[int, list[str]] = {}
-        self.building_carrier_outer_ids: set[int] = set()
-        self.relation_outer_building_ways: dict[str, list[str]] = {}
+        self.relation_outer_ways: dict[str, list[str]] = {}
         self.old_style_geometry_source_candidates: dict[str, set[str]] = {}
 
     def node(self, node) -> None:
@@ -81,11 +77,8 @@ class BuildingRelationHandler(osmium.SimpleHandler):
 
     def way(self, way) -> None:
         key = f"w{way.id}"
-        if (
-            way.tags.get("building") not in (None, "", "no")
-            or way.tags.get("building:part") not in (None, "", "no")
-        ) and len(way.nodes) >= 4 and way.nodes[0].ref == way.nodes[-1].ref:
-            self.closed_building_way_ids.add(way.id)
+        if is_closed_area_way(way):
+            self.closed_area_way_ids.add(way.id)
         if not self.audit_enabled:
             return
         if key not in self.required_ways:
@@ -103,13 +96,8 @@ class BuildingRelationHandler(osmium.SimpleHandler):
         relation_tags = {tag.k: tag.v for tag in relation.tags}
         old_style = is_old_style_multipolygon(relation_tags)
         if relation_tags.get("type") in AREA_RELATION_TYPES:
-            carries_building = is_building_relation(relation_tags)
             for member in relation.members:
-                if member.type != "w" or member.role != "outer":
-                    continue
-                if carries_building:
-                    self.building_carrier_outer_ids.add(member.ref)
-                else:
+                if member.type == "w" and member.role == "outer":
                     self.area_outer_relations.setdefault(member.ref, []).append(
                         relation_key
                     )
@@ -266,14 +254,9 @@ class BuildingRelationHandler(osmium.SimpleHandler):
         source for their sole member and no other explicit associations.
         """
 
-        # A building way that is an outer of a tagged building multipolygon
-        # is represented by that relation's geometry (and, as a type=building
-        # outline, by parentGeometrySources).
-        self.relation_outer_building_ways = {
+        self.relation_outer_ways = {
             f"w{way_id}": sorted(set(self.area_outer_relations[way_id]))
-            for way_id in self.closed_building_way_ids
-            if way_id in self.area_outer_relations
-            and way_id not in self.building_carrier_outer_ids
+            for way_id in self.closed_area_way_ids & self.area_outer_relations.keys()
         }
         for parent, sources in self.old_style_geometry_source_candidates.items():
             self.parent_geometry_source_candidates.setdefault(parent, sources)
@@ -770,9 +753,9 @@ def main() -> None:
         result["parentGeometrySources"] = dict(
             sorted(handler.parent_geometry_sources.items())
         )
-    if handler.relation_outer_building_ways:
-        result["relationOuterBuildingWays"] = dict(
-            sorted(handler.relation_outer_building_ways.items())
+    if handler.relation_outer_ways:
+        result[RELATION_OUTER_WAYS_KEY] = dict(
+            sorted(handler.relation_outer_ways.items())
         )
     if closure_audit is not None:
         result["closureAudit"] = closure_audit

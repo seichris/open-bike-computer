@@ -147,7 +147,8 @@ jobs:
             scripts/building_pipeline.py \
             scripts/extract_features.py \
             scripts/extract_building_relations.py \
-            scripts/restore_relation_buildings.py \
+            scripts/convert_relation_outers.py \
+            scripts/relation_outers.py \
             scripts/block_progress.py \
             scripts/feature_types.py \
             scripts/font_asset.py \

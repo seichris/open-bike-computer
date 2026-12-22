@@ -1,21 +1,15 @@
 #!/usr/bin/env python
-"""Write the buildings GDAL may hide behind non-building area relations.
+"""Copy the area ways GDAL may hide behind relations into their own PBF.
 
-GDAL's OSM driver reports a closed way that is an ``outer`` member of an
-assembled multipolygon or boundary relation only through that relation's
-geometry. When the relation is not itself a building (a university campus, a
-hospital site, an estate), every building drawn as one of its outers vanishes
-from the converted layers, including explicit ``type=building`` outlines.
-
-``extract_building_relations.py`` lists those candidates, with their
-relations, as ``relationOuterBuildingWays``. This helper copies exactly those
-ways, with their tags and every referenced node present in the source, into a
-relation-free PBF. ``pbf_to_geojson.sh`` then converts that PBF with the same
-GDAL options, so the candidates have the geometry, projection and attribute
-shape of any other closed building way; ``extract_features.py`` keeps only
-the ones GDAL's own output really lost. Nodes missing from a clipped source
-are left out exactly as GDAL leaves them out of the original conversion. No
-output is written when there are no candidates.
+``extract_building_relations.py`` lists every closed area way that is an outer
+of a multipolygon or boundary relation as ``relationOuterWays``. This helper
+copies exactly those ways, with their tags and every referenced node present in
+the source, into a relation-free PBF. ``pbf_to_geojson.sh`` converts it with
+the same GDAL options, so each candidate has the geometry, projection and
+attribute shape of any other closed way, and ``extract_features.py`` keeps what
+GDAL's own output lost (see ``relation_outers.py``). Nodes missing from a
+clipped source are left out exactly as GDAL leaves them out of the original
+conversion. No output is written when there are no candidates.
 """
 
 from __future__ import annotations
@@ -26,15 +20,15 @@ from pathlib import Path
 
 import osmium
 
-from building_pipeline import relation_outer_building_ways
+from relation_outers import relation_outer_ways
 
 
 def candidate_way_ids(relations_path: Path) -> set[int]:
     value = json.loads(relations_path.read_text(encoding="utf-8"))
-    return {int(key[1:]) for key in relation_outer_building_ways(value)}
+    return {int(key[1:]) for key in relation_outer_ways(value)}
 
 
-def restore(source_pbf: Path, relations_path: Path, output_pbf: Path) -> int:
+def copy_ways(source_pbf: Path, relations_path: Path, output_pbf: Path) -> int:
     wanted = candidate_way_ids(relations_path)
     output_pbf.unlink(missing_ok=True)
     if not wanted:
@@ -51,7 +45,7 @@ def restore(source_pbf: Path, relations_path: Path, output_pbf: Path) -> int:
                 )
             )
     if {way.id for way in ways} != wanted:
-        raise ValueError("a relation outer building way is missing from the source")
+        raise ValueError("a relation outer way is missing from the source")
     referenced = {ref for way in ways for ref in way.nodes}
     nodes = []
     for node in osmium.FileProcessor(str(source_pbf), osmium.osm.NODE):
@@ -79,9 +73,9 @@ def main() -> None:
     parser.add_argument("relations", type=Path)
     parser.add_argument("output_pbf", type=Path)
     args = parser.parse_args()
-    restored = restore(args.source_pbf, args.relations, args.output_pbf)
-    if restored:
-        print(f"Converted {restored} relation outer building candidates", flush=True)
+    converted = copy_ways(args.source_pbf, args.relations, args.output_pbf)
+    if converted:
+        print(f"Copied {converted} relation outer area candidates", flush=True)
 
 
 if __name__ == "__main__":

@@ -33,11 +33,10 @@ from building_pipeline import (
     collect_building_features,
     load_relation_index,
     load_rules,
-    merge_relation_suppressed_buildings,
-    relation_outer_building_ways,
     prepare_buildings,
     projected_selection_geometry,
 )
+from relation_outers import lost_relation_outers, relation_outer_ways
 from building_calibration_cache import CalibrationCache, CalibrationCacheError, canonical_json
 from building_block_cache import (
     BuildingBlockCache,
@@ -126,7 +125,7 @@ if args.output_blocks is not None and args.renderer_format != 5:
 LINES_INPUT_FILE = "{}_lines.geojson".format(args.geojson_prefix)
 POLYGONS_INPUT_FILE = "{}_polygons.geojson".format(args.geojson_prefix)
 POINTS_INPUT_FILE = "{}_points.geojson".format(args.geojson_prefix)
-RELATION_BUILDINGS_INPUT_FILE = "{}_relation_buildings.geojson".format(args.geojson_prefix)
+RELATION_OUTERS_INPUT_FILE = "{}_relation_outers.geojson".format(args.geojson_prefix)
 CONF_FEATURES = '../conf/conf_extract.yaml'
 CONF_STYLES = '../conf/conf_styles.yaml'
 CONF_POIS = '../conf/poi_categories.yaml'
@@ -389,16 +388,34 @@ print("  Step 1/5 reading lines files")
 lines = json.load( open( LINES_INPUT_FILE, "r"))
 print("  Step 2/5 reading polygons files")
 polygons = json.load( open( POLYGONS_INPUT_FILE, "r"))
-if os.path.isfile(RELATION_BUILDINGS_INPUT_FILE):
-    # Buildings GDAL reported only through a non-building relation's geometry
-    # (see restore_relation_buildings.py) rejoin the polygon layer under their
-    # own way identity, so every map layer sees them like any closed building.
-    with open(RELATION_BUILDINGS_INPUT_FILE, "r") as restored_file:
-        restored_buildings = json.load(restored_file)["features"]
+building_source_polygons = polygons["features"]
+poi_only_polygons = []
+if os.path.isfile(RELATION_OUTERS_INPUT_FILE):
+    # Areas GDAL reported only through a relation that says something else
+    # rejoin the polygon layer under their own way identity.
+    with open(RELATION_OUTERS_INPUT_FILE, "r") as outers_file:
+        relation_outers = json.load(outers_file)["features"]
     with open(f"{args.geojson_prefix}_building_relations.json", "r") as relations_file:
-        outer_relations = relation_outer_building_ways(json.load(relations_file))
-    polygons["features"] = merge_relation_suppressed_buildings(
-        polygons["features"], restored_buildings, outer_relations
+        outer_relations = relation_outer_ways(json.load(relations_file))
+    restored_outers = lost_relation_outers(
+        polygons["features"], relation_outers, outer_relations
+    )
+    building_source_polygons = polygons["features"] + restored_outers.areas
+    polygons["features"] = building_source_polygons + restored_outers.not_building
+    poi_only_polygons = restored_outers.poi_only
+    print(
+        "RELATION_OUTERS:"
+        + json.dumps(
+            {
+                "candidates": len(relation_outers),
+                "restoredAreas": len(restored_outers.areas)
+                + len(restored_outers.not_building),
+                "restoredPois": len(poi_only_polygons),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ),
+        flush=True,
     )
 points = {"features": []}
 if includes_pois:
@@ -446,7 +463,7 @@ if includes_pois:
         poi_config = load_poi_config(CONF_POIS)
         poi_records, poi_stats = prepare_pois(
             points["features"],
-            polygons["features"],
+            polygons["features"] + poi_only_polygons,
             poi_config,
             selection_geometry=(selection_geometry if apply_selection_mask else None),
             emitted_blocks=block_positions,
@@ -738,7 +755,7 @@ if includes_buildings:
             building_normalization_started = time.perf_counter()
             buildings, building_report, _ = prepare_buildings(
                 collect_building_features(
-                    polygons["features"],
+                    building_source_polygons,
                     lines["features"],
                     relation_index,
                 ),

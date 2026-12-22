@@ -84,7 +84,7 @@ class BuildingRelationIngressTests(unittest.TestCase):
             members=[SimpleNamespace(**member) for member in members],
         )
 
-    def test_lists_buildings_gdal_may_hide_behind_area_relations(self):
+    def test_lists_areas_gdal_may_hide_behind_area_relations(self):
         def square(first_node, way_id, tags, closed=True):
             nodes = [first_node + offset for offset in range(4)]
             refs = nodes + ([nodes[0]] if closed else [])
@@ -127,12 +127,15 @@ class BuildingRelationIngressTests(unittest.TestCase):
             square(41, 21, {}),  # old-style first outer without a building
             square(45, 22, building),  # so this second outer is hidden
             square(49, 23, building),  # created_by keeps a relation old-style
+            square(53, 24, {"landuse": "forest"}),  # any area can be hidden
+            square(57, 25, {"highway": "service", "building": "no"}),
+            square(61, 26, {"name": "Not an area"}),
         ]
         relations = [
             relation(
                 901,
                 [(11, "outer"), (13, "outer"), (14, "inner"), (15, "outer"),
-                 (16, "outer")],
+                 (16, "outer"), (24, "outer"), (26, "outer")],
                 {"type": "multipolygon", "amenity": "university"},
             ),
             relation(902, [(12, "outer")], {"type": "multipolygon", "landuse": "residential"}),
@@ -157,19 +160,21 @@ class BuildingRelationIngressTests(unittest.TestCase):
                 handler = BuildingRelationHandler(expected_closure=closure)
                 handler.apply_file(str(source), locations=False)
                 handler.finalize()
-                # Tagged building relations carry their outers (w13, w19);
-                # inner, open, untagged and non-area memberships never hide
-                # a way. Old-style relations (w20, w22, w23) stay listed:
-                # conversion checks GDAL's output for the carried building.
+                # Inner, open, untagged and non-area memberships never hide a
+                # way. Every other outer is listed whatever its relation says:
+                # conversion compares the tags with GDAL's own output.
                 self.assertEqual(
-                    handler.relation_outer_building_ways,
+                    handler.relation_outer_ways,
                     {
                         "w11": ["r901"],
                         "w12": ["r902"],
+                        "w13": ["r901", "r903"],
                         "w17": ["r904"],
+                        "w19": ["r903"],
                         "w20": ["r906"],
                         "w22": ["r907"],
                         "w23": ["r908"],
+                        "w24": ["r901"],
                     },
                 )
 
@@ -712,7 +717,7 @@ class BuildingRelationIngressTests(unittest.TestCase):
                     "relations": 3,
                     "ambiguousParts": 1,
                     # r102 is an old-style multipolygon around building w10.
-                    "relationOuterBuildingWays": {"w10": ["r102"]},
+                    "relationOuterWays": {"w10": ["r102"]},
                 },
             )
             self.assertEqual(
@@ -720,7 +725,7 @@ class BuildingRelationIngressTests(unittest.TestCase):
                 '{"ambiguousParts":1,"parentTags":{"w10":{"type":"building"},'
                 '"w11":{"type":"building"},"w12":{"type":"building"}},'
                 '"partParents":{"w20":"w10","w21":"w12","w22":"w12"},'
-                '"relationOuterBuildingWays":{"w10":["r102"]},'
+                '"relationOuterWays":{"w10":["r102"]},'
                 '"relations":3,"schemaVersion":1}\n',
             )
 

@@ -130,8 +130,8 @@ class Target3CLITests(unittest.TestCase):
                 relation_index["closureAudit"]["closureNodeCount"],
                 8,
             )
-            self.assertNotIn("relationOuterBuildingWays", relation_index)
-            self.assertFalse((root / "features_relation_buildings.geojson").exists())
+            self.assertNotIn("relationOuterWays", relation_index)
+            self.assertFalse((root / "features_relation_outers.geojson").exists())
             self.assertEqual(stats["partCount"], 1)
             self.assertEqual(stats["relationAssociationCount"], 1)
 
@@ -157,11 +157,11 @@ class Target3CLITests(unittest.TestCase):
                 any(item["properties"].get("osm_way_id") for item in polygons["features"])
             )
             self.assertEqual(
-                relation_index["relationOuterBuildingWays"],
+                relation_index["relationOuterWays"],
                 {"w10": ["r200"], "w30": ["r200"]},
             )
             restored = json.loads(
-                (root / "features_relation_buildings.geojson").read_text()
+                (root / "features_relation_outers.geojson").read_text()
             )
             self.assertEqual(
                 sorted(
@@ -175,7 +175,7 @@ class Target3CLITests(unittest.TestCase):
                     for item in restored["features"]
                 )
             )
-            self.assertFalse((root / "features_relation_buildings.osm.pbf").exists())
+            self.assertFalse((root / "features_relation_outers.osm.pbf").exists())
             self.assertEqual(relation_index["partParents"], {"w20": "w10"})
             self.assertEqual(stats["partCount"], 1)
             self.assertEqual(stats["relationAssociationCount"], 1)

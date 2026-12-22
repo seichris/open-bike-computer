@@ -1,18 +1,8 @@
-import json
 import os
-import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from building_pipeline import (  # noqa: E402
-    merge_relation_suppressed_buildings,
-    relation_outer_building_ways,
-    source_object_key,
-)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -211,65 +201,47 @@ class PbfToGeoJSONTests(unittest.TestCase):
                 python_log.read_text(encoding="utf-8"),
             )
 
-    def test_gdal_hidden_relation_outers_are_restored_without_duplicates(self):
-        # Pins the GDAL behaviour the restoration relies on: closed outers of
-        # assembled area relations vanish from both layers, and an old-style
-        # multipolygon is emitted carrying a building from its tagged outer.
-        if shutil.which("ogr2ogr") is None:
-            self.skipTest("GDAL ogr2ogr is unavailable")
+    def _convert_with_ogr_messages(self, root, messages):
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        (root / "messages").write_text(messages, encoding="utf-8")
+        for name, body in (
+            ("ogr2ogr", f'cat "{root / "messages"}" >&2'),
+            ("python", ":"),
+        ):
+            tool = bin_dir / name
+            tool.write_text(f"#!/bin/sh\n{body}\nexit 0\n", encoding="utf-8")
+            tool.chmod(0o755)
+        environment = dict(os.environ)
+        environment["PATH"] = f"{bin_dir}{os.pathsep}{environment['PATH']}"
+        return subprocess.run(
+            ["bash", str(SCRIPT), "0", "0", "1", "1",
+             str(root / "source.osm.pbf"), str(root / "features")],
+            env=environment,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_an_error_gdal_reports_as_success_fails_the_conversion(self):
+        spill = "ERROR 1: Cannot copy /vsimem/osm_importer/nodes to ./osm_tmp_nodes_6_1\n"
+        geometry = "ERROR 1: TopologyException: side location conflict at 1 2\n"
+        for messages in (spill, geometry + spill, spill * 20000):
+            with self.subTest(size=len(messages)), tempfile.TemporaryDirectory() as tmp:
+                result = self._convert_with_ogr_messages(Path(tmp), messages)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("refusing an incomplete layer", result.stderr)
+                self.assertIn("Cannot copy", result.stderr)
+
+    def test_warnings_and_single_geometry_errors_do_not_fail_the_conversion(self):
+        messages = (
+            "Warning 1: something harmless\n"
+            "ERROR 1: TopologyException: side location conflict at 1 2\n"
+            "ERROR 1: IllegalArgumentException: Invalid number of points\n"
+        )
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            prefix = root / "features"
-            environment = dict(os.environ)
-            environment["PATH"] = os.pathsep.join(
-                (str(Path(sys.executable).parent), environment.get("PATH", ""))
-            )
-            subprocess.run(
-                [
-                    "bash",
-                    str(SCRIPT),
-                    "0",
-                    "0",
-                    "0.01",
-                    "0.01",
-                    str(ROOT / "tests" / "fixtures" / "relation_outer_buildings.osm"),
-                    str(prefix),
-                ],
-                check=True,
-                env=environment,
-                capture_output=True,
-                text=True,
-            )
-            polygons = json.loads((root / "features_polygons.geojson").read_text())
-            lines = json.loads((root / "features_lines.geojson").read_text())
-            converted = {
-                source_object_key(item["properties"]): item["properties"]
-                for item in polygons["features"]
-            }
-            self.assertEqual(set(converted), {"r200", "r300", "r400"})
-            self.assertEqual(converted["r300"]["building"], "yes")
-            self.assertFalse(
-                {"10", "30", "41", "50"}
-                & {str(item["properties"].get("osm_id")) for item in lines["features"]}
-            )
-            outer_relations = relation_outer_building_ways(
-                json.loads((root / "features_building_relations.json").read_text())
-            )
-            self.assertEqual(
-                outer_relations,
-                {"w10": ["r200"], "w30": ["r200"], "w41": ["r300"], "w50": ["r400"]},
-            )
-            candidates = json.loads(
-                (root / "features_relation_buildings.geojson").read_text()
-            )["features"]
-            merged = merge_relation_suppressed_buildings(
-                polygons["features"], candidates, outer_relations
-            )
-            self.assertEqual(
-                sorted(source_object_key(item["properties"]) for item in merged),
-                ["r200", "r300", "r400", "w10", "w30", "w50"],
-            )
-            self.assertFalse((root / "features_relation_buildings.osm.pbf").exists())
+            result = self._convert_with_ogr_messages(Path(tmp), messages)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse((Path(tmp) / "features_ogr_messages.txt").exists())
 
 
 if __name__ == "__main__":

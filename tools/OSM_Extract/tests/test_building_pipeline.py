@@ -25,8 +25,6 @@ from building_pipeline import (
     clip_buildings,
     collect_building_features,
     load_relation_index,
-    merge_relation_suppressed_buildings,
-    relation_outer_building_ways,
     prepare_buildings,
     projected_selection_geometry,
     source_object_key,
@@ -48,50 +46,6 @@ def feature(identifier, geometry, other_tags, *, building="yes", relation=False)
 
 
 class BuildingPipelineTests(unittest.TestCase):
-    def test_restored_relation_buildings_join_only_when_gdal_lost_them(self):
-        def feature(**properties):
-            return {"type": "Feature", "properties": properties, "geometry": None}
-
-        converted = [
-            feature(osm_id="900", building="yes"),  # old-style carrier
-            feature(osm_id="901", other_tags='"landuse"=>"grass"'),
-            feature(osm_id="902", other_tags='"building:part"=>"yes"'),
-            feature(osm_way_id="12"),
-        ]
-        candidates = [
-            feature(osm_way_id="11"),  # only a campus: restored
-            feature(osm_way_id="12"),  # GDAL kept the way itself
-            feature(osm_way_id="13"),  # carried by the old-style r900
-            feature(osm_way_id="14"),  # carried by a part relation
-        ]
-        outer_relations = {
-            "w11": ["r901"],
-            "w12": ["r901"],
-            "w13": ["r900", "r901"],
-            "w14": ["r902"],
-        }
-        merged = merge_relation_suppressed_buildings(
-            converted, candidates, outer_relations
-        )
-        self.assertEqual(
-            [source_object_key(item["properties"]) for item in merged],
-            ["r900", "r901", "r902", "w12", "w11"],
-        )
-        self.assertEqual(len(converted), 4)
-        with self.assertRaises(ValueError):
-            merge_relation_suppressed_buildings(
-                converted, [feature(osm_way_id="15")], outer_relations
-            )
-        for invalid in (
-            {"relationOuterBuildingWays": {"w1": []}},
-            {"relationOuterBuildingWays": {"w1": ["r2", "r1"]}},
-            {"relationOuterBuildingWays": {"r1": ["r2"]}},
-            {"relationOuterBuildingWays": ["w1"]},
-        ):
-            with self.assertRaises(ValueError):
-                relation_outer_building_ways(invalid)
-        self.assertEqual(relation_outer_building_ways({}), {})
-
     @classmethod
     def setUpClass(cls):
         raw = yaml.safe_load((ROOT / "conf" / "building_height_rules.yaml").read_text())
