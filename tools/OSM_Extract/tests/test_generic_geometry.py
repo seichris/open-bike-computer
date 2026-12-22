@@ -7,8 +7,8 @@ import unittest
 from unittest.mock import patch
 
 from PIL import Image
-from shapely import Point, Polygon, box, set_precision
-from shapely.ops import unary_union
+from shapely import LineString, Point, Polygon, box, set_precision
+from shapely.ops import polygonize, unary_union
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -18,7 +18,7 @@ from funcs import (  # noqa: E402
     BACKGROUND_COLOR,
     GenericGeometryError,
     GenericGeometryLimitError,
-    _validate_quantized_decomposition,
+    _validate_joined_ring,
     clip_polygons,
     clip_polygons_to_tile_budget,
     fit_polygons_to_feature_budget,
@@ -41,6 +41,24 @@ def styled_feature(geometry, identifier="source"):
         "geom": geometry,
         "_source_geometry_key": identifier,
     }
+
+
+def filled_area(features):
+    """The area an even-odd fill of each stored ring covers, as the firmware."""
+    faces = []
+    for feature in features:
+        assert not feature["geom"].interiors
+        ring = list(feature["geom"].exterior.coords)
+        edges = list(zip(ring, ring[1:]))
+        for face in polygonize(unary_union([LineString(edge) for edge in edges])):
+            x, y = face.representative_point().coords[0]
+            crossings = sum(
+                (y0 < y) != (y1 < y) and x < x0 + (y - y0) / (y1 - y0) * (x1 - x0)
+                for (x0, y0), (x1, y1) in edges
+            )
+            if crossings % 2:
+                faces.append(face)
+    return unary_union(faces)
 
 
 class GenericGeometryTests(unittest.TestCase):
@@ -90,18 +108,19 @@ class GenericGeometryTests(unittest.TestCase):
         self.assertEqual(diagnostics["tileFeatureBudget"]["omittedComponents"], 2)
 
     def test_aggregate_piece_limit_never_writes_part_of_a_component(self):
-        block = box(0, 0, 80, 80)
+        block = box(0, 0, 80, 30)
+        # The block cuts this U shape into its two arms.
         large_park = styled_feature(
-            Polygon(box(0, 0, 30, 30).exterior.coords, [box(5, 5, 25, 25).exterior.coords]),
+            Polygon([(0, 0), (20, 0), (20, 40), (30, 40), (30, 0), (50, 0),
+                     (50, 60), (0, 60), (0, 0)]),
             "large park",
         )
-        small_park = styled_feature(box(40, 0, 45, 5), "small park")
-        with patch("funcs._decompose_hole_free", wraps=funcs._decompose_hole_free) as decompose:
-            selected = clip_polygons_to_tile_budget(
-                [large_park, small_park], block, 5, 6, max_pieces_per_block=2,
-            )
+        small_park = styled_feature(box(60, 0, 65, 5), "small park")
+        self.assertEqual(len(clip_polygons([large_park], block)), 2)
+        selected = clip_polygons_to_tile_budget(
+            [large_park, small_park], block, 5, 6, max_pieces_per_block=2,
+        )
         self.assertEqual([feat["id"] for feat in selected], ["small park"])
-        self.assertEqual([call.args[1] for call in decompose.call_args_list], [2, 1, 1])
 
     def test_tile_budget_does_not_duplicate_invalid_geometry_samples(self):
         feature = styled_feature(Point(5, 5), "invalid")
@@ -132,12 +151,12 @@ class GenericGeometryTests(unittest.TestCase):
 
     def test_an_area_is_never_painted_over_by_the_one_around_it(self):
         lake = styled_feature(box(3000, 3000, 6000, 6000), "lake")
-        # Block edges and the hole split the park into pieces smaller than the
-        # lake, so only the size of the whole source area orders them safely.
+        # The block keeps a piece of the park that is smaller than the lake, so
+        # only the size of the whole source area orders them safely.
         park = styled_feature(
             Polygon(
                 box(100, 100, 8000, 8000).exterior.coords,
-                [box(3600, 500, 3700, 3900).exterior.coords],
+                [box(150, 2000, 7900, 4200).exterior.coords],
             ),
             "park",
         )
@@ -149,11 +168,10 @@ class GenericGeometryTests(unittest.TestCase):
             ["park", "lake", "pond", "a", "b"],
         )
         written = funcs.clip_polygons_to_tile_budget(
-            ordered, box(0, 0, 4095, 4096), 0, MAX_BLOCK_FEATURES
+            ordered, box(0, 0, 4096, 4096), 0, MAX_BLOCK_FEATURES
         )
         names = [feature["_source_geometry_key"] for feature in written]
-        self.assertGreater(names.count("park"), 1)
-        self.assertEqual(sorted(names, key=["park", "lake", "pond", "a", "b"].index), names)
+        self.assertEqual(names, ["park", "lake", "pond", "a", "b"])
 
     def test_polygon_and_multipolygon_preserve_holes_and_all_components(self):
         polygon = get_geoms(
@@ -207,7 +225,7 @@ class GenericGeometryTests(unittest.TestCase):
             },
         )
 
-    def test_clipping_decomposes_holes_without_area_loss_or_overlap(self):
+    def test_an_area_with_holes_stays_one_record(self):
         source = Polygon(
             [(0, 0), (30, 0), (30, 30), (0, 30), (0, 0)],
             [
@@ -215,20 +233,134 @@ class GenericGeometryTests(unittest.TestCase):
                 [(18, 16), (28, 16), (28, 26), (18, 26), (18, 16)],
             ],
         )
-        clipping_box = box(0, 0, 24, 24)
-        expected = source.intersection(clipping_box)
-        pieces = clip_polygons([styled_feature(source)], clipping_box)
-        geometries = [feature["geom"] for feature in pieces]
-        merged = unary_union(geometries)
+        for block in (box(0, 0, 24, 24), box(0, 0, 40, 40)):
+            with self.subTest(block=block.bounds):
+                expected = source.intersection(block)
+                pieces = clip_polygons([styled_feature(source)], block)
+                self.assertEqual(len(pieces), 1)
+                self.assertEqual(pieces[0]["bbox"], expected.bounds)
+                self.assertAlmostEqual(pieces[0]["geom"].area, expected.area)
+                self.assertLess(expected.symmetric_difference(filled_area(pieces)).area, 1e-3)
 
-        self.assertGreater(len(geometries), 1)
-        self.assertTrue(all(not geometry.interiors for geometry in geometries))
-        self.assertLess(expected.symmetric_difference(merged).area, 1e-7)
-        self.assertLess(abs(sum(item.area for item in geometries) - merged.area), 1e-7)
-        for interior in expected.interiors:
-            self.assertLess(merged.intersection(Polygon(interior)).area, 1e-7)
+    def test_a_lake_with_islands_is_never_cut_into_pieces(self):
+        # A long lake with a chain of islands, as in many city parks. Cut into
+        # triangles, most pieces fall below the size navigation still draws.
+        shore = Polygon([
+            (100, 100), (260, 60), (520, 90), (800, 70), (1000, 130), (980, 190),
+            (760, 170), (540, 200), (300, 160), (130, 190), (100, 100),
+        ])
+        islands = [Point(x, 125).buffer(size, quad_segs=6) for x, size in
+                   ((200, 14), (330, 6), (420, 20), (610, 11), (700, 5), (900, 18))]
+        lake = Polygon(shore.exterior, [island.exterior for island in islands])
+        pieces = clip_polygons([styled_feature(lake, "lake")], box(0, 0, 4096, 4096))
+        expected = set_precision(lake, 1.0, mode="valid_output")
+        self.assertEqual(len(pieces), 1)
+        self.assertEqual(pieces[0]["bbox"], expected.bounds)
+        filled = filled_area(pieces)
+        self.assertLess(expected.symmetric_difference(filled).area, 1e-2)
+        for island in expected.interiors:
+            self.assertFalse(filled.covers(Polygon(island).representative_point()))
 
-    def test_decomposition_is_stable_and_writes_identical_fmb_bytes(self):
+    def test_holes_that_touch_are_joined_without_gaps(self):
+        touching = {
+            # Corner to corner with the shell, and with each other.
+            "shell vertex": Polygon(
+                [(0, 0), (40, 0), (40, 40), (0, 40), (0, 0)],
+                [[(0, 0), (10, 5), (5, 10), (0, 0)]],
+            ),
+            "chain": Polygon(
+                [(0, 0), (40, 0), (40, 40), (0, 40), (0, 0)],
+                [box(5, 5, 10, 10).exterior, box(10, 10, 15, 15).exterior,
+                 box(15, 15, 20, 20).exterior],
+            ),
+            "island in a bay": Polygon(
+                [(0, 0), (60, 0), (60, 60), (40, 60), (40, 20), (20, 20), (20, 60),
+                 (0, 60), (0, 0)],
+                [box(5, 50, 8, 55).exterior, box(45, 50, 48, 55).exterior],
+            ),
+        }
+        for name, source in touching.items():
+            with self.subTest(name=name):
+                self.assertTrue(source.is_valid)
+                pieces = clip_polygons([styled_feature(source)], box(0, 0, 80, 80))
+                self.assertEqual(len(pieces), 1)
+                self.assertLess(source.symmetric_difference(filled_area(pieces)).area, 1e-3)
+
+    def test_neighbouring_blocks_share_their_edge(self):
+        # A one-unit gap showed as a black line across lakes at close zooms.
+        lake = styled_feature(box(3000, 3000, 6000, 6000), "lake")
+        blocks = [box(x, y, x + 4096, y + 4096) for x in (0, 4096) for y in (0, 4096)]
+        source = (ROOT / "scripts" / "extract_features.py").read_text(encoding="utf-8")
+        self.assertIn("mapblock_bbox = box(min_x, min_y, min_x + 4096, min_y + 4096)", source)
+        pieces = [piece for block in blocks for piece in clip_polygons([lake], block)]
+        self.assertEqual(sum(piece["geom"].area for piece in pieces), 3000 * 3000)
+
+    def test_water_stays_visible_under_marinas(self):
+        def area(kind, geometry):
+            return {**styled_feature(geometry, kind), "type": kind}
+
+        park = area("leisure.park", box(0, 0, 1000, 1000))
+        dock = area("natural.water", box(100, 100, 400, 400))
+        marina = area("leisure.marina", box(90, 90, 300, 300))
+        swimming = area("leisure.swimming_area", box(150, 150, 200, 200))
+        dry_marina = area("leisure.marina", box(600, 600, 700, 700))
+        island = area("landuse.grass", box(200, 200, 260, 260))
+        ordered = [item["id"] for item in funcs.order_areas_for_drawing(
+            [swimming, island, marina, dry_marina, dock, park]
+        )]
+        self.assertEqual(ordered[0], "leisure.park")
+        water = ordered.index("natural.water")
+        self.assertLess(ordered.index("leisure.swimming_area"), water)
+        self.assertEqual(ordered[1:water].count("leisure.marina"), 1)
+        self.assertLess(water, ordered.index("landuse.grass"))
+        # A marina on dry land keeps the place its size gives it.
+        self.assertEqual(ordered[water + 1:].count("leisure.marina"), 1)
+
+    def test_a_nature_reserve_never_hides_what_it_protects(self):
+        def area(kind, geometry):
+            return {**styled_feature(geometry, kind), "type": kind}
+
+        ordered = [item["id"] for item in funcs.order_areas_for_drawing([
+            area("natural.water", box(0, 0, 1000, 1000)),
+            area("natural.wood", box(1000, 0, 1900, 1000)),
+            # Smaller than the river and the wood it partly covers.
+            area("leisure.nature_reserve", box(800, 0, 1200, 500)),
+            area("leisure.park", box(0, 0, 3000, 3000)),
+        ])]
+        self.assertEqual(ordered, [
+            "leisure.nature_reserve", "leisure.park", "natural.water", "natural.wood",
+        ])
+
+    def test_a_tagged_pond_is_water_whatever_else_it_is_used_for(self):
+        def extract(**properties):
+            conf = {"feature_types": {
+                "building": [], "leisure": [], "natural": ["water", "wood"],
+            }}
+            return [item["type"] for item in funcs.process_features([{
+                "properties": {"osm_way_id": "1", **properties},
+                "geometry": {"type": "Polygon", "coordinates": [
+                    [[0, 0], [9, 0], [9, 9], [0, 9], [0, 0]]]},
+            }], conf)]
+
+        self.assertEqual(extract(leisure="fishing", natural="water"), ["natural.water"])
+        self.assertEqual(extract(leisure="park", natural="wood"), ["leisure.park"])
+        self.assertEqual(extract(building="yes", natural="water"), ["building.yes"])
+
+    def test_an_area_beyond_the_reader_workspace_is_halved(self):
+        shell = Point(2048, 2048).buffer(1900, quad_segs=600)
+        holes = [Point(x, y).buffer(20, quad_segs=8).exterior
+                 for x in range(900, 3200, 100) for y in range(900, 3200, 100)]
+        source = Polygon(shell.exterior, holes)
+        with patch("funcs.MAX_AREA_POINTS", 4000):
+            pieces = clip_polygons([styled_feature(source)], box(0, 0, 4096, 4096))
+        self.assertGreater(len(pieces), 1)
+        self.assertLess(len(pieces), 12)
+        self.assertTrue(all(len(item["geom"].exterior.coords) <= 4002 for item in pieces))
+        expected = set_precision(source, 1.0, mode="valid_output")
+        # Cutting rounds each crossing point to the grid once.
+        self.assertLess(abs(sum(item["geom"].area for item in pieces) - expected.area), 60)
+
+    def test_joining_is_stable_and_writes_identical_fmb_bytes(self):
         source = Polygon(
             [(0, 0), (30, 0), (30, 30), (0, 30), (0, 0)],
             [[(5, 5), (25, 5), (25, 25), (5, 25), (5, 5)]],
@@ -252,7 +384,7 @@ class GenericGeometryTests(unittest.TestCase):
 
     def test_fmb_precision_preserves_representable_real_world_hole(self):
         # Reduced EPSG:3857 coordinates from an ordinary parking relation that
-        # previously failed after its hole-free pieces were rounded to FMB.
+        # previously failed after its pieces were rounded to FMB.
         source = Polygon(
             [
                 (552.031362, 2224.15555),
@@ -281,25 +413,15 @@ class GenericGeometryTests(unittest.TestCase):
         expected = set_precision(source, 1.0, mode="valid_output")
         pieces = clip_polygons(
             [styled_feature(source)],
-            box(0, 0, 4095, 4096),
+            box(0, 0, 4096, 4096),
         )
-        geometries = [feature["geom"] for feature in pieces]
-        merged = unary_union(geometries)
+        filled = filled_area(pieces)
 
-        self.assertGreater(len(geometries), 1)
-        self.assertTrue(all(not geometry.interiors for geometry in geometries))
-        self.assertLess(expected.symmetric_difference(merged).area, 1e-7)
+        self.assertEqual(len(pieces), 1)
+        self.assertLess(expected.symmetric_difference(filled).area, 1e-3)
         self.assertGreater(expected.area, 1_700)
-        encoded = unary_union(
-            [
-                Polygon(
-                    [(round(x), round(y)) for x, y in geometry.exterior.coords]
-                )
-                for geometry in geometries
-            ]
-        )
         hole = Polygon(expected.interiors[0])
-        self.assertFalse(encoded.covers(hole.representative_point()))
+        self.assertFalse(filled.covers(hole.representative_point()))
 
     def test_fmb_precision_repairs_boundary_and_submetre_slivers(self):
         sources = (
@@ -329,20 +451,25 @@ class GenericGeometryTests(unittest.TestCase):
             with self.subTest(index=index):
                 pieces = clip_polygons(
                     [styled_feature(source, f"precision-{index}")],
-                    box(0, 0, 4095, 4096),
+                    box(0, 0, 4096, 4096),
                 )
                 self.assertTrue(pieces)
                 self.assertTrue(all(item["geom"].is_valid for item in pieces))
 
-    def test_fmb_precision_tolerance_still_rejects_filled_holes(self):
-        source = Polygon(
-            [(0, 0), (100, 0), (100, 100), (0, 100), (0, 0)],
-            [[(35, 35), (65, 35), (65, 65), (35, 65), (35, 35)]],
-        )
-        filled = Polygon(source.exterior)
-
-        with self.assertRaises(GenericGeometryError):
-            _validate_quantized_decomposition(source, [filled], 0, 0)
+    def test_a_ring_that_fills_or_moves_a_hole_is_rejected(self):
+        shell = [(0, 0), (100, 0), (100, 100), (0, 100), (0, 0)]
+        hole = [(35, 35), (35, 65), (65, 65), (65, 35), (35, 35)]
+        source = Polygon(shell, [hole])
+        joined = [(0, 0), *hole, *shell]
+        _validate_joined_ring(source, joined)
+        for name, walk in {
+            "filled": shell,
+            "one-way bridge": [*shell[:-1], *hole, (0, 0)],
+            "moved": [(0, 0), *[(x + 1, y) for x, y in hole], *shell],
+            "open": joined[:-1],
+        }.items():
+            with self.subTest(name=name), self.assertRaises(GenericGeometryError):
+                _validate_joined_ring(source, walk)
 
     def test_invalid_block_polygon_is_dropped_with_bounded_diagnostics(self):
         invalid = styled_feature(
@@ -394,57 +521,36 @@ class GenericGeometryTests(unittest.TestCase):
             ],
         )
 
-    def test_amplification_limit_fails_closed(self):
-        source = Polygon(
-            [(0, 0), (30, 0), (30, 30), (0, 30), (0, 0)],
-            [[(5, 5), (25, 5), (25, 25), (5, 25), (5, 5)]],
+    def test_piece_limits_fail_closed(self):
+        comb = Polygon(
+            [(0, 0), (90, 0), (90, 50), (80, 50), (80, 10), (60, 10), (60, 50),
+             (50, 50), (50, 10), (30, 10), (30, 50), (0, 50), (0, 0)]
         )
+        block = box(0, 20, 100, 60)
+        self.assertEqual(len(clip_polygons([styled_feature(comb)], block)), 3)
         with self.assertRaises(GenericGeometryLimitError) as raised:
-            clip_polygons(
-                [styled_feature(source)],
-                box(0, 0, 30, 30),
-                max_pieces_per_source=2,
-            )
+            clip_polygons([styled_feature(comb)], block, max_pieces_per_source=2)
         self.assertEqual(raised.exception.code, "generic_geometry_amplification_limit")
-
-        second = Polygon(
-            [(40, 0), (50, 0), (50, 10), (40, 10), (40, 0)]
-        )
         with self.assertRaises(GenericGeometryLimitError):
             clip_polygons(
-                [styled_feature(source), styled_feature(second, "second")],
-                box(0, 0, 60, 60),
-                max_pieces_per_block=8,
+                [styled_feature(comb), styled_feature(box(92, 20, 99, 30), "second")],
+                block, max_pieces_per_block=3,
             )
 
-    def test_dense_polygon_with_hole_fits_source_budget_without_area_loss(self):
-        # A detailed outer ring plus one hole needs over 2,048 triangles, even
-        # though the encoded polygon data still fits comfortably in one block.
+    def test_detailed_area_with_a_hole_encodes_one_small_record(self):
+        # Triangles once needed over 2,048 records for this area.
         shell = Point(2048, 2048).buffer(1600, quad_segs=600)
-        source = Polygon(
-            shell.exterior.coords,
-            [[(2000, 2000), (2100, 2000), (2100, 2100),
-              (2000, 2100), (2000, 2000)]],
+        source = Polygon(shell.exterior, [box(2000, 2000, 2100, 2100).exterior])
+        pieces = clip_polygons(
+            [styled_feature(source)], box(0, 0, 4096, 4096), max_pieces_per_source=1,
         )
-        block = box(0, 0, 4095, 4096)
-        with self.assertRaises(GenericGeometryLimitError):
-            clip_polygons(
-                [styled_feature(source)], block,
-                max_pieces_per_source=2048,
-            )
-
-        pieces = clip_polygons([styled_feature(source)], block)
-        self.assertGreater(len(pieces), 2048)
-        self.assertLessEqual(len(pieces), 4096)
-        self.assertTrue(all(not item["geom"].interiors for item in pieces))
+        self.assertEqual(len(pieces), 1)
         expected = set_precision(source, 1.0, mode="valid_output")
-        merged = unary_union([item["geom"] for item in pieces])
-        self.assertLess(expected.symmetric_difference(merged).area, 1e-7)
-
+        self.assertAlmostEqual(pieces[0]["geom"].area, expected.area)
         with tempfile.TemporaryDirectory() as tmp:
             output = pathlib.Path(tmp) / "dense.fmb"
             write_fmb(output, pieces, [], 0, 0, renderer_target=1)
-            self.assertLess(output.stat().st_size, 2 * 1024 * 1024)
+            self.assertLess(output.stat().st_size, 16 * 1024)
 
     def test_explicit_debug_render_keeps_hole_transparent(self):
         source = Polygon(
@@ -454,7 +560,7 @@ class GenericGeometryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             output = pathlib.Path(tmp) / "debug.png"
             render_map(
-                [styled_feature(source)],
+                clip_polygons([styled_feature(source)], box(0, 0, 64, 64)),
                 output,
                 min_x=0,
                 min_y=0,

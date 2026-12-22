@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 
 namespace map_scanline {
@@ -30,6 +32,31 @@ inline int16_t crossingX(int16_t startX, int16_t startY, int16_t endX,
   // pixels and the route mask follows the same building boundary.
   return static_cast<int16_t>(
       startX + double(fromStart) / deltaY * (int32_t(endX) - startX));
+}
+
+// The same crossing for either direction of the edge. An area walks the bridge
+// to each of its holes once in each direction (docs/fmb-v3.md), and the two
+// passes have to cancel to the pixel.
+inline int16_t edgeCrossingX(int16_t startX, int16_t startY, int16_t endX,
+                             int16_t endY, int16_t row) {
+  return startY < endY ? crossingX(startX, startY, endX, endY, row)
+                       : crossingX(endX, endY, startX, startY, row);
+}
+
+// Collects the row's crossings of a closed ring in ascending order. Spans
+// between crossings 0-1, 2-3 and so on are inside (even-odd rule). `nodes`
+// needs room for one crossing per ring edge.
+template <typename Points, typename Nodes>
+inline size_t sortedCrossings(const Points &points, int16_t row, Nodes &nodes) {
+  size_t count = 0;
+  for (size_t index = 0; index + 1 < points.size(); ++index) {
+    const auto &start = points[index];
+    const auto &end = points[index + 1];
+    if ((start.y < row) != (end.y < row))
+      nodes[count++] = edgeCrossingX(start.x, start.y, end.x, end.y, row);
+  }
+  std::sort(nodes.begin(), nodes.begin() + count);
+  return count;
 }
 
 } // namespace map_scanline

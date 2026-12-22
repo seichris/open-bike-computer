@@ -1004,7 +1004,7 @@ for init_x, init_y in progress.track(block_positions):
         # print("init_x, init_y", init_x, init_y)
         min_x = init_x & (~mapblock_mask)
         min_y = init_y & (~mapblock_mask)
-        mapblock_bbox = box( min_x, min_y, min_x + mapblock_mask, min_y + mapblock_mask + 1) # we add 1 in max_y to compensate rounding errors when rendering
+        mapblock_bbox = box(min_x, min_y, min_x + 4096, min_y + 4096)  # neighbours share their edge
         building_block_bbox = box(min_x, min_y, min_x + 4096, min_y + 4096)
 
         # clip features to the block area

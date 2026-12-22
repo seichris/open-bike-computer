@@ -26,6 +26,7 @@
 #include "mapLabelSelection.hpp"
 #include "mapLineStyle.hpp"
 #include "mapPoiIcon.hpp"
+#include "mapAreaDrawing.hpp"
 #include "mapScanline.hpp"
 #include "mapTransform.hpp"
 #include "map_projection.hpp"
@@ -2186,23 +2187,12 @@ bool Maps::fillPolygon(
       if (shouldCancelMapRenderWork())
         return false;
     }
-    int16_t nodes = 0;
-    for (size_t index = 0; index + 1 < p.points.size(); ++index) {
-      const Point16 &start = p.points[index];
-      const Point16 &end = p.points[index + 1];
-      if ((start.y < pixelY && end.y >= pixelY) ||
-          (start.y >= pixelY && end.y < pixelY)) {
-        if (nodes >= static_cast<int16_t>(scanlineNodes.size()))
-          return false;
-        scanlineNodes[nodes++] = map_scanline::crossingX(
-            start.x, start.y, end.x, end.y, pixelY);
-      }
-    }
-    std::sort(scanlineNodes.begin(), scanlineNodes.begin() + nodes);
+    const size_t nodes =
+        map_scanline::sortedCrossings(p.points, pixelY, scanlineNodes);
     uint16_t *row = surface.row(pixelY);
     if (row == nullptr)
       continue;
-    for (int16_t index = 0; index + 1 < nodes; index += 2) {
+    for (size_t index = 0; index + 1 < nodes; index += 2) {
       int32_t startX = std::max<int32_t>(0, scanlineNodes[index]);
       int32_t endX =
           std::min<int32_t>(surface.width, scanlineNodes[index + 1]);
@@ -3750,7 +3740,7 @@ bool Maps::readVectorMap(
     };
 
     const size_t polygonCount = block->polygonCount();
-    std::vector<uint8_t, PsramAllocator<uint8_t>> visited(polygonCount, 0);
+    std::vector<uint8_t, PsramAllocator<uint8_t>> reached(polygonCount, 0);
     const int minCellX =
         std::max(0, static_cast<int>(localViewport.min.x >> CELL_SHIFT));
     const int maxCellX = std::min(
@@ -3764,9 +3754,6 @@ bool Maps::readVectorMap(
     size_t polygonChecks = 0;
 
     const auto drawPolygonRecord = [&](size_t polygonIndex) -> bool {
-      if (polygonIndex >= polygonCount || visited[polygonIndex])
-        return true;
-      visited[polygonIndex] = true;
       if ((polygonChecks++ & 0x0fU) == 0 && shouldCancelMapRenderWork())
         return false;
       const auto polygon = block->polygonAt(polygonIndex);
@@ -3840,11 +3827,12 @@ bool Maps::readVectorMap(
       }
       projectedPolygon.bbox.min = Point16(minX, minY);
       projectedPolygon.bbox.max = Point16(maxX, maxY);
-      const uint8_t minimumSize = effectiveMinPolygonSize(blockStyle);
-      const int32_t area = static_cast<int32_t>(maxX - minX) *
-                           static_cast<int32_t>(maxY - minY);
-      if (minimumSize != 0 &&
-          area < static_cast<int32_t>(minimumSize) * minimumSize) {
+      const auto &stored = polygon.bbox;
+      if (map_area_drawing::tooSmallToDraw(
+              maxX - minX, maxY - minY, effectiveMinPolygonSize(blockStyle),
+              map_area_drawing::reachesBlockEdge(
+                  stored.min.x, stored.min.y, stored.max.x, stored.max.y,
+                  1 << MAPBLOCK_SIZE_BITS))) {
         return true;
       }
       projectedPolygon.typeId = polygon.typeId;
@@ -3852,19 +3840,10 @@ bool Maps::readVectorMap(
     };
 
     if (!block->polygonGrid.empty()) {
-      for (int cellY = minCellY; cellY <= maxCellY; ++cellY) {
-        for (int cellX = minCellX; cellX <= maxCellX; ++cellX) {
-          const int cellIndex = cellY * GRID_SIZE + cellX;
-          if (cellIndex < 0 ||
-              cellIndex >= static_cast<int>(block->polygonGrid.size())) {
-            continue;
-          }
-          for (const uint16_t polygonIndex : block->polygonGrid[cellIndex]) {
-            if (!drawPolygonRecord(polygonIndex))
-              return false;
-          }
-        }
-      }
+      if (!map_area_drawing::drawVisibleAreas(
+              block->polygonGrid, GRID_SIZE, minCellX, maxCellX, minCellY,
+              maxCellY, polygonCount, reached, drawPolygonRecord))
+        return false;
     } else {
       for (size_t polygonIndex = 0; polygonIndex < polygonCount;
            ++polygonIndex) {

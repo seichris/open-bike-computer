@@ -102,11 +102,18 @@ be included in a packaged map.
 
 Generic polygon clipping first reduces valid geometry through GEOS' valid-output
 one-metre precision model, matching the integer coordinate grid stored by FMB.
-Only then are holes decomposed into bounded hole-free pieces. This lets
-unrepresentable sub-metre edges collapse deterministically while retaining
-representable holes. The encoder still rejects decomposition amplification or
-an area change larger than the geometric boundary strip permitted by that
-one-metre quantization.
+This lets unrepresentable sub-metre edges collapse deterministically while
+retaining representable holes. An FMB area has a single ring, so holes are then
+joined to it by zero-width bridges (see [`docs/fmb-v3.md`](../../docs/fmb-v3.md)).
+An area therefore stays one record per block, whatever its holes: a lake cut
+into triangles lost the pieces that navigation considers too small to draw. The
+encoder rejects a ring whose edges do not cancel to exactly the source boundary.
+Neighbouring blocks share their edge, so an area continues without a gap.
+
+Areas are stored largest first, by the size of the whole source area, so nothing
+is painted over by what surrounds it. Marinas and swimming areas go right before
+the water they lie on, and nature reserves before everything else. An area tagged `natural=water` is water, whatever else it
+is tagged as.
 
 ## Renderer formats and OSM 3D buildings
 
