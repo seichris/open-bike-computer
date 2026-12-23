@@ -1,6 +1,6 @@
 #include "music_bond.hpp"
 #if defined(BICINO_MEDIA_HOOKS) && !APPLE_MEDIA_CLIENT_ENABLED
-// Compiling a diagnostic profile with the one-link rollback switch.
+// Keep the linker wrappers inert when a Music profile rolls back to one link.
 #include <NimBLEDevice.h>
 extern "C" {
 void __real_ble_gap_enc_event(uint16_t, int, int, int);

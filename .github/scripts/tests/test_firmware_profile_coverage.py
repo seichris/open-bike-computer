@@ -274,22 +274,29 @@ class FirmwareProfileCoverageTests(unittest.TestCase):
             self.assertEqual(lines, {'5', '10'} if two_link == '1' else {'7', '12'}, profile)
             (saw_two_link if two_link == '1' else saw_one_link).add(profile)
 
-        # Representative targets from distinct families prove the preincluded
-        # headers distinguish two-link AMOLED dev, production, and e-paper.
+        # Standard AMOLED production uses the same media transport as development.
+        # GNSS and e-paper production still require separate qualification.
         self.assertIn('WAVESHARE_AMOLED_175', saw_two_link)
         self.assertIn('WAVESHARE_AMOLED_175_REMOTE_DEBUG', saw_two_link)
         self.assertIn('WAVESHARE_AMOLED_206', saw_two_link)
-        self.assertIn('WAVESHARE_AMOLED_175_PRODUCTION', saw_one_link)
-        self.assertIn('WAVESHARE_AMOLED_206_PRODUCTION', saw_one_link)
+        for board in ('175', '206'):
+            production = f'WAVESHARE_AMOLED_{board}_PRODUCTION'
+            self.assertIn(production, saw_two_link)
+            self.assertEqual(effective_macros(production)['FIRMWARE_DIAGNOSTICS'], '0')
+        for profile in saw_two_link:
+            self.assertEqual(effective_macros(profile)['BICINO_EXPLICIT_LEASE'], '1', profile)
+        self.assertIn('WAVESHARE_AMOLED_175_GNSS', saw_two_link)
+        for profile in ('WAVESHARE_AMOLED_175_GNSS_PRODUCTION', 'WAVESHARE_EPAPER_397_PRODUCTION'):
+            self.assertIn(profile, saw_one_link)
+            self.assertEqual(effective_macros(profile)['BICINO_EXPLICIT_LEASE'], '0', profile)
         self.assertIn('WAVESHARE_EPAPER_397', saw_one_link)
         self.assertEqual(effective_macros('WAVESHARE_EPAPER_397').get('BICINO_EXPLICIT_LEASE'), '1')
-        self.assertEqual(effective_macros('WAVESHARE_AMOLED_175_PRODUCTION').get('BICINO_EXPLICIT_LEASE'), '0')
 
     def test_guard_detects_a_new_ordinary_or_lifecycle_only_branch(self):
         profiles = changed_components.select_firmware_targets('175')
         selected = ci_scopes.firmware_targets(['esp32/lib/ble_navigation/ble_navigation.cpp'], profiles)
         for expression in ('FIRMWARE_DIAGNOSTICS && !DEVICE_REMOTE_DEBUG',
-                           'BICINO_TWO_LINK && !DEVICE_REMOTE_DEBUG',
+                           'BICINO_TWO_LINK && FIRMWARE_DIAGNOSTICS && !DEVICE_REMOTE_DEBUG',
                            'FIRMWARE_OPERATIONS_V1_ENABLED && !MAP_POIS_RUNTIME_ENABLED'):
             source = f'#if {expression}\nint requires_another_profile;\n#endif\n'
             all_lines = set().union(*(active_lines(source, p) for p in profiles))

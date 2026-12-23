@@ -423,7 +423,18 @@ expected_targets = {
     "env:WAVESHARE_AMOLED_206_PRODUCTION": "WAVESHARE_AMOLED_206",
 }
 
+media_hooks = {
+    "-DBICINO_MEDIA_HOOKS=1",
+    "-Wl,--wrap=ble_gap_enc_event",
+    "-Wl,--wrap=ble_gap_repeat_pairing_event",
+    "-Wl,--wrap=ble_store_write_our_sec",
+    "-Wl,--wrap=ble_store_write_peer_sec",
+}
+for environment in ("env:WAVESHARE_AMOLED_175_GNSS_PRODUCTION", "env:WAVESHARE_EPAPER_397_PRODUCTION"):
+    assert media_hooks.isdisjoint(inherited_option(environment, "build_flags").split()), environment
+
 for environment, target in expected_targets.items():
+    assert media_hooks.issubset(inherited_option(environment, "build_flags").split()), environment
     assert inherited_option(environment, "custom_firmware_target") == target
     base = diagnostic_profiles[environment.replace("_PRODUCTION", "")][0]
     assert config.get(environment, "extends") == base
