@@ -244,6 +244,32 @@ any tagged building multipolygon. `RELATION_OUTERS:` in the log counts what was
 restored. The building block cache binds this through
 `extractionAlgorithmVersion` 2.
 
+A public extract can also refer to objects it does not contain, for example a
+hole whose way was deleted. GDAL then ignores the whole multipolygon. One such
+building relation must not fail a region, so the source index reads the source a
+second time, looking only for the absent IDs, and applies one rule by role
+(`incomplete_relations.py`):
+
+| Missing from the source | Result |
+| --- | --- |
+| Hole (`inner`) of a multipolygon | Drawn without that hole; leftover pieces of the same hole go too |
+| Outline (`outer`, or any other ring role) of a multipolygon | Relation left out |
+| `outline`/`outer` of a `type=building` relation | Relation left out |
+| Anything else (part, entrance, label) | Drawn without that member |
+
+Leaving a relation out removes only the relation: its remaining ways keep
+whatever their own tags say, and relations that refer to it follow the same rule.
+`repair_incomplete_relations.py` gives GDAL and the closure audit a copy of the
+clip with the reduced member lists. A member that **is** in the source but was
+lost by the scan, the clip or the hydration still fails with
+`building_relation_incomplete`. `BUILDING_STATS` reports the relations in the
+output blocks as `incompleteRelations` (`relationCount`, `leftOutCount` and up to
+eight `relationKeys`), also when every block comes from the cache.
+
+The index database gets its `incomplete_relations` table only for such a source.
+No algorithm version changes: a source like that could never be indexed before,
+so no sealed index or cached block of one exists, and all others are unaffected.
+
 The firmware fills areas in the order a block lists them, so
 `order_areas_for_drawing` writes larger source areas first. A lake or pitch stays
 visible on the park around it whatever order the source has them in.

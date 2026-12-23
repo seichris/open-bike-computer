@@ -218,6 +218,12 @@ retained as standalone target-3 parts. Ambiguous, nested, shared, or untagged
 relations still require corrected source data or an explicit product-policy
 review.
 
+A member that the source extract itself does not contain no longer raises this
+error. The relation is drawn without a missing hole or part, or left out when its
+outline is missing, and counted in `BUILDING_STATS.incompleteRelations`; see
+`tools/OSM_Extract/README.md`. "is in the source but was not indexed" or "source
+way ... is incomplete" means our own tools lost an object: treat it as a defect.
+
 Multiple explicit `outline` members within one otherwise complete
 `type=building` relation are handled separately from cross-relation ambiguity.
 The extractor preserves the declared outline set and the geometry stage must

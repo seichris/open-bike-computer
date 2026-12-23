@@ -11,7 +11,7 @@ import re
 import sqlite3
 import stat
 import tempfile
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 import uuid
 
 from building_calibration_cache import (
@@ -20,6 +20,7 @@ from building_calibration_cache import (
     atomic_write_json,
     canonical_json,
 )
+from incomplete_relations import drawable_members
 
 
 SOURCE_INDEX_SCHEMA_VERSION = 1
@@ -27,6 +28,15 @@ SOURCE_INDEX_ALGORITHM_VERSION = 3
 SOURCE_INDEX_CREATION_TOOL = "open-bike-building-source-index"
 SOURCE_INDEX_MAX_RELATION_DEPTH = 256
 SOURCE_INDEX_VERIFICATION_SCHEMA_VERSION = 1
+_SOURCE_INDEX_TABLES = frozenset(
+    {"metadata", "nodes", "ways", "relations", "relation_members"}
+)
+# Present only when the source itself lacks members of a building relation. The
+# index of a complete source is therefore unchanged, and since such a source
+# could never be indexed before, no sealed index or cache needs a new version.
+_INCOMPLETE_RELATIONS_TABLE = "incomplete_relations"
+MAX_REPORTED_INCOMPLETE_RELATIONS = 8
+_MEMBER_TABLES = {"n": "nodes", "w": "ways", "r": "relations"}
 SOURCE_INDEX_VERIFICATION_TOOL = "open-bike-building-source-index-verification"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _OBJECT_KEY = re.compile(r"[nwr][0-9]+")
@@ -395,6 +405,81 @@ class BuildingSourceIndex:
             ) from exc
         except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
             raise BuildingSourceIndexError("building_relation_incomplete", "source index build failed") from exc
+
+    def repaired_relations(self) -> dict[str, dict[str, list[dict[str, str]]]]:
+        """Relations drawn without some members, with their source members."""
+
+        connection = self.connect_verified_database()
+        try:
+            return {
+                key: {
+                    "sourceMembers": json.loads(source_json),
+                    "members": json.loads(members_json),
+                }
+                for key, source_json, members_json in (
+                    connection.execute(
+                        """
+                        SELECT incomplete.relation_key, incomplete.members_json,
+                               relations.members_json
+                        FROM incomplete_relations incomplete
+                        JOIN relations
+                          ON relations.object_key = incomplete.relation_key
+                        ORDER BY incomplete.relation_key
+                        """
+                    )
+                    if _has_incomplete_relations(connection)
+                    else ()
+                )
+            }
+        except (json.JSONDecodeError, sqlite3.Error, TypeError, ValueError) as exc:
+            raise BuildingSourceIndexError(
+                "building_relation_incomplete", "incomplete relation query failed"
+            ) from exc
+        finally:
+            connection.close()
+            self.verify_database_unchanged()
+
+    def incomplete_relation_report(
+        self, bounds_e7: Iterable[tuple[int, int, int, int]]
+    ) -> dict[str, Any]:
+        """Building relations in these bounds whose members the source lacks."""
+
+        rectangles = tuple(bounds_e7)
+        connection = self.connect_verified_database()
+        try:
+            rows = [
+                (key, left_out)
+                for key, bounds_json, left_out in (
+                    connection.execute(
+                        """
+                        SELECT incomplete.relation_key, incomplete.bounds_e7_json,
+                               relations.object_key IS NULL
+                        FROM incomplete_relations incomplete
+                        LEFT JOIN relations
+                          ON relations.object_key = incomplete.relation_key
+                        ORDER BY incomplete.relation_key
+                        """
+                    )
+                    if _has_incomplete_relations(connection)
+                    else ()
+                )
+                if (bounds := json.loads(bounds_json)) is not None
+                and _bounds_intersect_any(bounds, rectangles)
+            ]
+        except (json.JSONDecodeError, sqlite3.Error, TypeError, ValueError) as exc:
+            raise BuildingSourceIndexError(
+                "building_relation_incomplete", "incomplete relation query failed"
+            ) from exc
+        finally:
+            connection.close()
+            self.verify_database_unchanged()
+        return {
+            "relationCount": len(rows),
+            "leftOutCount": sum(left_out for _, left_out in rows),
+            "relationKeys": [
+                key for key, _ in rows[:MAX_REPORTED_INCOMPLETE_RELATIONS]
+            ],
+        }
 
     def closure_for_bounds(
         self,
@@ -1078,6 +1163,249 @@ def initialize_source_index_database(connection: sqlite3.Connection) -> None:
     )
 
 
+def _has_incomplete_relations(connection: sqlite3.Connection) -> bool:
+    return (
+        connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (_INCOMPLETE_RELATIONS_TABLE,),
+        ).fetchone()
+        is not None
+    )
+
+
+def set_aside_incomplete_relations(
+    connection: sqlite3.Connection,
+    source_contains: Callable[[set[str]], set[str]],
+) -> None:
+    """Reduce relations the source holds only in part to what may be drawn.
+
+    ``source_contains`` reads the source again, independently of the scan, and
+    returns which of the given object keys it does hold. Any such key was lost
+    by the scan, which stays an error.
+    """
+
+    absent = connection.execute(
+        """
+        SELECT member.member_key, MIN(member.relation_key)
+        FROM relation_members member
+        WHERE NOT EXISTS (SELECT 1 FROM nodes WHERE object_key = member.member_key)
+          AND NOT EXISTS (SELECT 1 FROM ways WHERE object_key = member.member_key)
+          AND NOT EXISTS (SELECT 1 FROM relations WHERE object_key = member.member_key)
+        GROUP BY member.member_key
+        ORDER BY member.member_key
+        """
+    ).fetchall()
+    if not absent:
+        return
+    missing = {key for key, _ in absent}
+    lost = source_contains(set(missing))
+    for key, relation_key in absent:
+        if key in lost:
+            raise BuildingSourceIndexError(
+                "building_relation_incomplete",
+                f"source relation {relation_key} member {key} is in the source "
+                "but was not indexed",
+            )
+
+    connection.execute(
+        """
+        CREATE TABLE incomplete_relations (
+            relation_key TEXT PRIMARY KEY,
+            tags_json TEXT NOT NULL,
+            members_json TEXT NOT NULL,
+            missing_json TEXT NOT NULL,
+            bounds_e7_json TEXT NOT NULL
+        )
+        """
+    )
+    # A relation that is left out is missing for the relations around it.
+    unavailable = set(missing)
+    parents_of = """
+        SELECT relation_key FROM relation_members
+        WHERE member_type = substr(?1, 1, 1) AND member_key = ?1
+        UNION
+        SELECT relation_key FROM incomplete_relations, json_each(members_json)
+        WHERE json_extract(json_each.value, '$.key') = ?1
+    """
+    pending = [
+        key
+        for member_key in sorted(missing)
+        for key, in connection.execute(parents_of, (member_key,))
+    ]
+    while pending:
+        relation_key = pending.pop()
+        if relation_key in unavailable:
+            continue
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO incomplete_relations
+            SELECT object_key, tags_json, members_json, '[]', 'null'
+            FROM relations WHERE object_key = ?
+            """,
+            (relation_key,),
+        )
+        tags, members = (
+            json.loads(value)
+            for value in connection.execute(
+                "SELECT tags_json, members_json FROM incomplete_relations "
+                "WHERE relation_key = ?",
+                (relation_key,),
+            ).fetchone()
+        )
+        kept = drawable_members(
+            tags, members, unavailable, _member_way_ends(connection, members)
+        )
+        connection.execute(
+            "DELETE FROM relation_members WHERE relation_key = ?", (relation_key,)
+        )
+        if kept is None:
+            connection.execute(
+                "DELETE FROM relations WHERE object_key = ?", (relation_key,)
+            )
+            unavailable.add(relation_key)
+            pending.extend(
+                key
+                for key, in connection.execute(parents_of, (relation_key,))
+            )
+            continue
+        connection.execute(
+            "UPDATE relations SET members_json = ? WHERE object_key = ?",
+            (_text(kept), relation_key),
+        )
+        connection.executemany(
+            "INSERT INTO relation_members VALUES (?, ?, ?, ?, ?)",
+            (
+                (relation_key, index, member["type"], member["key"], member["role"])
+                for index, member in enumerate(kept)
+            ),
+        )
+    # Only now is every relation that is left out known.
+    for relation_key, members_json in connection.execute(
+        "SELECT relation_key, members_json FROM incomplete_relations"
+    ).fetchall():
+        listed = {member["key"] for member in json.loads(members_json)}
+        connection.execute(
+            "UPDATE incomplete_relations SET missing_json = ? WHERE relation_key = ?",
+            (_text(sorted(listed & unavailable)), relation_key),
+        )
+
+
+def _member_way_ends(
+    connection: sqlite3.Connection, members: Iterable[dict[str, str]]
+) -> dict[str, tuple[str, str]]:
+    ends = {}
+    for key in {member["key"] for member in members if member["type"] == "w"}:
+        row = connection.execute(
+            "SELECT nodes_json FROM ways WHERE object_key = ?", (key,)
+        ).fetchone()
+        if row is not None:
+            nodes = json.loads(row[0])
+            ends[key] = (nodes[0]["key"], nodes[-1]["key"])
+    return ends
+
+
+def _verify_incomplete_relations(
+    connection: sqlite3.Connection, *, repair_bounds: bool
+) -> None:
+    """Prove that each incomplete relation was reduced by the shared rule only."""
+
+    rows = connection.execute(
+        "SELECT relation_key, tags_json, members_json, missing_json, bounds_e7_json "
+        "FROM incomplete_relations ORDER BY relation_key"
+    ).fetchall()
+    if not rows:
+        raise BuildingSourceIndexError(
+            "building_relation_incomplete", "source index database schema is invalid"
+        )
+    for relation_key, tags_json, members_json, missing_json, bounds_json in rows:
+        try:
+            normalized = _normalize_relation(
+                {
+                    "objectKey": relation_key,
+                    "tags": json.loads(tags_json),
+                    "members": json.loads(members_json),
+                }
+            )
+            missing = json.loads(missing_json)
+            bounds = json.loads(bounds_json)
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise BuildingSourceIndexError(
+                "building_relation_incomplete",
+                f"incomplete source relation {relation_key} is invalid",
+            ) from exc
+        members = normalized["members"]
+        absent = sorted(
+            {
+                member["key"]
+                for member in members
+                if connection.execute(
+                    f"SELECT 1 FROM {_MEMBER_TABLES[member['type']]} "
+                    "WHERE object_key = ?",
+                    (member["key"],),
+                ).fetchone()
+                is None
+            }
+        )
+        kept = (
+            drawable_members(
+                normalized["tags"],
+                members,
+                set(absent),
+                _member_way_ends(connection, members),
+            )
+            if absent
+            else None
+        )
+        stored = connection.execute(
+            "SELECT tags_json, members_json FROM relations WHERE object_key = ?",
+            (relation_key,),
+        ).fetchone()
+        if (
+            _text(normalized["tags"]) != tags_json
+            or _text(members) != members_json
+            or not absent
+            or missing != absent
+            or stored != (None if kept is None else (tags_json, _text(kept)))
+        ):
+            raise BuildingSourceIndexError(
+                "building_relation_incomplete",
+                f"incomplete source relation {relation_key} is invalid",
+            )
+        # Where the relation is, from whatever the source still has of it.
+        member_bounds = [
+            row
+            for member in members
+            if (
+                row := connection.execute(
+                    "SELECT min_lon_e7, min_lat_e7, max_lon_e7, max_lat_e7 "
+                    "FROM resolved_bounds WHERE object_key = ?",
+                    (member["key"],),
+                ).fetchone()
+            )
+        ]
+        computed = (
+            [
+                min(value[0] for value in member_bounds),
+                min(value[1] for value in member_bounds),
+                max(value[2] for value in member_bounds),
+                max(value[3] for value in member_bounds),
+            ]
+            if member_bounds
+            else None
+        )
+        if repair_bounds:
+            connection.execute(
+                "UPDATE incomplete_relations SET bounds_e7_json = ? "
+                "WHERE relation_key = ?",
+                (_text(computed), relation_key),
+            )
+        elif bounds != computed:
+            raise BuildingSourceIndexError(
+                "building_relation_incomplete",
+                f"incomplete source relation {relation_key} bounds are invalid",
+            )
+
+
 def verify_source_index_database(
     connection: sqlite3.Connection,
     *,
@@ -1089,7 +1417,8 @@ def verify_source_index_database(
             "SELECT name FROM sqlite_master WHERE type = 'table'"
         )
     }
-    if tables != {"metadata", "nodes", "ways", "relations", "relation_members"}:
+    has_incomplete_relations = _INCOMPLETE_RELATIONS_TABLE in tables
+    if tables - {_INCOMPLETE_RELATIONS_TABLE} != _SOURCE_INDEX_TABLES:
         raise BuildingSourceIndexError(
             "building_relation_incomplete", "source index database schema is invalid"
         )
@@ -1313,6 +1642,10 @@ def verify_source_index_database(
                     "building_relation_incomplete",
                     f"source relation {relation_key} bounds are invalid",
                 )
+    if has_incomplete_relations:
+        _verify_incomplete_relations(
+            connection, repair_bounds=repair_relation_bounds
+        )
 
     return {
         "nodeCount": connection.execute("SELECT COUNT(*) FROM nodes").fetchone()[0],
