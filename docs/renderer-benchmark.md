@@ -44,15 +44,15 @@ gates after the automated report passes.
 
 ## Profiles under test
 
-All profiles retain the total building limits of 96 records, 8192 points, and
-220000 projected pixels. They vary only the subset admitted for extrusion:
+All profiles retain the total building limits of 384 records, 20000 points, and
+650000 projected pixels. They vary only the subset admitted for extrusion:
 
 | Profile | Extruded records | Extruded points | Extruded pixels |
 | --- | ---: | ---: | ---: |
 | `flat` | 0 | 0 | 0 |
-| `current` | 32 | 3072 | 90000 |
-| `medium` | 40 | 3840 | 112500 |
-| `high` | 48 | 4608 | 135000 |
+| `current` | 192 | 12000 | 360000 |
+| `medium` | 240 | 15000 | 450000 |
+| `high` | 288 | 18000 | 540000 |
 
 Profiles are session-scoped and RAM-only. The runner performs a checked
 `current` cleanup window on success and a best-effort cleanup after setup or

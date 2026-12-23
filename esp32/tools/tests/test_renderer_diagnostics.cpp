@@ -26,12 +26,12 @@ RunIdentity runIdentity(const char *routeHash) {
 
 int main() {
   using renderer_tuning::Profile;
-  static_assert(renderer_tuning::kCurrent.buildings.maximumRecords == 96);
+  static_assert(renderer_tuning::kCurrent.buildings.maximumRecords == 384);
   static_assert(
-      renderer_tuning::kCurrent.buildings.maximumExtrudedRecords == 32);
+      renderer_tuning::kCurrent.buildings.maximumExtrudedRecords == 192);
   static_assert(
-      renderer_tuning::kMedium.buildings.maximumExtrudedRecords == 40);
-  static_assert(renderer_tuning::kHigh.buildings.maximumExtrudedPoints == 4608);
+      renderer_tuning::kMedium.buildings.maximumExtrudedRecords == 240);
+  static_assert(renderer_tuning::kHigh.buildings.maximumExtrudedPoints == 18000);
   static_assert(renderer_tuning::kFlat.buildings.maximumExtrudedPixels == 0);
   static_assert(renderer_tuning::kHigh.buildings.maximumRecords ==
                 renderer_tuning::kCurrent.buildings.maximumRecords);
@@ -211,7 +211,7 @@ int main() {
   assert(snapshot.build.resetReason == 1);
   assert(snapshot.measurementWindowId == 41);
   assert(snapshot.profile == Profile::Medium);
-  assert(snapshot.tuning.buildings.maximumExtrudedRecords == 40);
+  assert(snapshot.tuning.buildings.maximumExtrudedRecords == 240);
   assert(snapshot.windowMinimumInternalFree == 47000);
   assert(snapshot.windowMinimumInternalLargest == 29000);
   assert(snapshot.windowMinimumPsramFree == 2700000);
