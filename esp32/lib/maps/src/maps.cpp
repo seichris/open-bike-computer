@@ -4441,7 +4441,7 @@ bool Maps::readVectorMap(
       // the inexpensive bounds-based candidates first, then stop projecting
       // as soon as the total admission budget is full. Any farther record is
       // guaranteed to lose the same nearest-first selection, so projecting all
-      // 384 retained candidates only adds latency without changing a pixel.
+      // retained candidates only adds latency without changing a pixel.
       std::sort(candidates.begin(), candidates.end(),
                 [](const auto &left, const auto &right) {
                   return map_building_admission::nearer(left.key, right.key);
