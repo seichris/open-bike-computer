@@ -19,8 +19,12 @@ def section(path, start, end):
     return text[first:text.index(end, first)]
 
 
+MAP_READ_BUFFER = section("lib/maps/src/maps.cpp", "struct Maps::MapReadBuffer {",
+                          "bool Maps::refreshBuildingPages(")
+
+
 class FirmwareConcurrencyTests(unittest.TestCase):
-    def run_cpp(self, fixture, *arguments):
+    def run_cpp(self, fixture, *arguments, block=b"FMB\x01" + bytes(32), ascii_block=False):
         with tempfile.TemporaryDirectory(prefix="firmware-concurrency-") as directory:
             root = Path(directory)
             unit, binary = root / "test.cpp", root / "test"
@@ -31,8 +35,8 @@ class FirmwareConcurrencyTests(unittest.TestCase):
                             "-fno-sanitize-recover=all", "-I", str(ROOT / "lib"),
                             str(unit), "-o", str(binary)], check=True)
             # Real POSIX fixture, never an ESP32 mount or a device port.
-            (root / "block.fmb").write_bytes(b"FMB\x01" + bytes(32))
-            if "validation" in arguments:
+            (root / "block.fmb").write_bytes(block)
+            if arguments and arguments[0] in ("validation", "buffer", "cancel") and ascii_block:
                 (root / "block.fmb").unlink()
                 (root / "block.fmp").write_text("Polygons:0\nPolylines:0\n")
             result = subprocess.run([str(binary), str(root / "block"), *arguments],
@@ -930,17 +934,23 @@ int main() { Storage store; assert(store.mountMutex!=nullptr && creations==1); }
                 self.binary_allocation_case(fault)
 
     def test_binary_poi_allocation_failure_and_success(self):
-        for fault in ("poi-allocation", "poi-success", "grid", "offset"):
+        for fault in ("poi-allocation", "poi-success", "grid", "buffer", "cancel",
+                      "truncated", "sweep"):
             with self.subTest(fault=fault):
                 self.binary_allocation_case(fault)
 
     def binary_allocation_case(self, fault):
         reader = section("lib/maps/src/maps.cpp",
-                         "Maps::MapBlock *Maps::readMapBlockBinary(MapFile file, size_t fileSize)",
+                         "Maps::MapBlock *Maps::readMapBlockBinary(",
                          "/**\n * @brief Build spatial grid index")
+        reader = MAP_READ_BUFFER + reader
+        golden = dict(line.split("=") for line in
+                      (ROOT.parent / "tools/tests/fixtures/fmb/golden_blocks.txt")
+                      .read_text().splitlines() if line.startswith("fmb_"))
         fixture = Path(__file__).with_name("map_read_allocation_harness.cpp").read_text()
         self.run_cpp("#define REAL_BINARY_READER 1\n" +
-                     fixture.replace("// PRODUCTION_READER", reader), fault)
+                     fixture.replace("// PRODUCTION_READER", reader), fault,
+                     block=bytes.fromhex(golden["fmb_v6"]))
 
     def test_map_surface_admission_retries_without_partial_bindings(self):
         maps = "lib/maps/src/maps.cpp"
@@ -990,6 +1000,7 @@ struct Maps {
     int mercatorScale=1;
     map_probe_diagnostics::Code readCode=map_probe_diagnostics::Code::Ok;
     size_t geometryBytes() const {return 4096;}
+    void releaseBuildingPages() {}
     MapBlock(){++live;}
     ~MapBlock(){--live;}
   };
@@ -1014,6 +1025,8 @@ struct Maps {
     if(!x && (++attempts==1 || persist)) throw std::bad_alloc();
     return new MapBlock();
   }
+  // Page residency has its own host tests (test_map_building_pages).
+  bool refreshBuildingPages(const BBox&,MemCache&) {return true;}
   bool getMapBlocks(BBox&,MemCache&);
 };
 ''' + blocks + r'''
@@ -1060,6 +1073,181 @@ int main() {
       for(auto *b:cache.blocks) assert(b->inView && b->offset.x>=0);
     }
   }
+}
+''')
+
+    def test_building_pages_yield_memory_to_blocks_and_drawing(self):
+        refresh = section("lib/maps/src/maps.cpp", "struct Maps::MapReadBuffer {",
+                          "Maps::MapBlock *Maps::readMapBlock(")
+        accessors = section("lib/maps/src/maps.cpp", "bool Maps::MapBlock::hasResidentPage(",
+                            "std::optional<map_building_block::PackedBuilding>\n")
+        self.run_cpp(r'''
+#define BOARD_HAS_PSRAM 1
+#include "maps/src/mapBlockFormat.cpp"
+#include "maps/src/mapBuildingBlock.cpp"
+#include "maps/src/mapBlockStream.hpp"
+#include <algorithm>
+#include <atomic>
+#include <cassert>
+#include <cstdlib>
+#include <fcntl.h>
+#include <fstream>
+#include <memory>
+#include <string>
+#include <unistd.h>
+#include <vector>
+#define MAPIO_LOG(...) ((void)0)
+#define ESP_LOGE(...) ((void)0)
+#define MALLOC_CAP_SPIRAM 0
+constexpr size_t kBlock=600U*1024U;
+size_t freeMemory=0;
+unsigned seeks=0;
+size_t heap_caps_get_free_size(int) {return freeMemory;}
+size_t heap_caps_get_largest_free_block(int) {return freeMemory;}
+void *heap_caps_malloc(size_t n,int) {
+  if(n>freeMemory) return nullptr;
+  auto *memory=static_cast<std::max_align_t*>(malloc(n+sizeof(std::max_align_t)));
+  *reinterpret_cast<size_t*>(memory)=n; freeMemory-=n; return memory+1;
+}
+void trackedFree(void *pointer) {
+  if(!pointer) return;
+  auto *memory=static_cast<std::max_align_t*>(pointer)-1;
+  freeMemory+=*reinterpret_cast<size_t*>(memory); free(memory);
+}
+off_t countedSeek(int fd,off_t offset,int whence) {++seeks; return ::lseek(fd,offset,whence);}
+#define lseek countedSeek
+#define free trackedFree
+bool mapFiles=true;
+bool mapFilesAvailable() {return mapFiles;}
+bool shouldCancelMapRenderWork() {return false;}
+struct Point32 {int x=0,y=0;};
+struct BBox {Point32 min,max;};
+struct Maps {
+  using MapFile=std::unique_ptr<char,decltype(&free)>;
+  struct MapReadBuffer;
+  struct MapBlock {
+    struct BuildingPage {
+      uint16_t page=0; MapFile bytes{nullptr,&free};
+      map_building_block::PackedBlock data; MapBuildingVector<uint16_t> records;
+    };
+    bool inView=true; Point32 offset; std::string buildingPagesPath;
+    MapBuildingVector<map_building_pages::StoredPage> buildingPageDirectory;
+    std::vector<std::unique_ptr<BuildingPage>> residentBuildingPages;
+    bool hasResidentPage(uint16_t page) const;
+    MapBlock() {freeMemory-=kBlock;}
+    ~MapBlock() {residentBuildingPages.clear(); freeMemory+=kBlock;}
+  };
+  struct MemCache {std::vector<MapBlock*> blocks;};
+  std::atomic<size_t> cachedBlockCount{0};
+  bool refreshBuildingPages(const BBox&,MemCache&);
+};
+''' + accessors + refresh + r'''
+// One building of `points` corners in the box x..x+5, y..y+10.
+void append(std::vector<uint8_t> &out,int x,int y,int points) {
+  const auto u16=[&](int value) {out.push_back(uint8_t(value)); out.push_back(uint8_t(value>>8));};
+  out.insert(out.end(),{100,0,0,0,90,0,0,0});
+  for(int value:{x,y,x+5,y+10,1,points,0}) u16(value);
+  for(int i=0;i<points;++i) {u16(x+(i==1||i==2?5:0)); u16(y+(i==2||i==3?10:0));}
+  out.resize(out.size()+(points+7)/8);
+}
+int main(int argc,char **argv) {
+  using map_building_pages::kWorkingHeadroomBytes;
+  assert(argc==2);
+  const std::string path=std::string(argv[1])+".pages";
+  freeMemory=16U<<20;
+  Maps maps; Maps::MemCache cache;
+  auto *seen=new Maps::MapBlock, *cached=new Maps::MapBlock;
+  cached->inView=false; cached->offset.x=-4096;
+  seen->buildingPagesPath=path;
+  // Eight pages in a row, page 0 nearest to the middle of the view.
+  std::vector<uint8_t> file;
+  constexpr int kPoints=16000;
+  for(int i=0;i<8;++i) {
+    std::vector<uint8_t> page={1,0,0,0,uint8_t(kPoints),uint8_t(kPoints>>8),0,0};
+    append(page,10*i,0,kPoints);
+    map_building_pages::StoredPage stored;
+    stored.entry={uint32_t(file.size()),uint32_t(page.size()),
+                  map_building_pages::crc32(page.data(),page.size()),
+                  1,int16_t(10*i),0,int16_t(10*i+5),10};
+    stored.residentBytes=stored.entry.length;
+    seen->buildingPageDirectory.push_back(stored);
+    file.insert(file.end(),page.begin(),page.end());
+  }
+  const size_t kPage=seen->buildingPageDirectory[0].residentBytes;
+  std::ofstream(path,std::ios::binary).write(reinterpret_cast<char*>(file.data()),file.size());
+  cache.blocks={cached,seen};
+  BBox view{{-100,-100},{100,100}};
+  const auto resident=[&] {
+    std::vector<int> out; for(auto &p:seen->residentBuildingPages) out.push_back(p->page);
+    std::sort(out.begin(),out.end()); return out;
+  };
+  // Free memory while no page is resident; the read buffer is on top.
+  constexpr size_t kStaging=16U*1024U;
+  const auto leave=[&](size_t bytes) {seen->residentBuildingPages.clear(); freeMemory=bytes+kStaging;};
+
+  // Plenty of memory: every page loads and the cached block stays.
+  assert(maps.refreshBuildingPages(view,cache));
+  assert(resident().size()==8 && cache.blocks.size()==2);
+  // A second look at the same view reads nothing.
+  seeks=0;
+  assert(maps.refreshBuildingPages(view,cache) && resident().size()==8 && seeks==0);
+
+  // Short of memory: the off-screen block goes before any building does.
+  leave(kWorkingHeadroomBytes+2*kPage);
+  assert(maps.refreshBuildingPages(view,cache));
+  assert(cache.blocks.size()==1 && cache.blocks[0]==seen && maps.cachedBlockCount==1);
+  assert(resident().size()==8 && freeMemory>=kWorkingHeadroomBytes);
+
+  // Nothing left to drop: the nearest pages load and the refresh succeeds.
+  leave(kWorkingHeadroomBytes+3*kPage);
+  assert(maps.refreshBuildingPages(view,cache));
+  assert((resident()==std::vector<int>{0,1,2}) && freeMemory>=kWorkingHeadroomBytes);
+
+  // Memory taken since then: the farthest resident pages are given up.
+  freeMemory=kWorkingHeadroomBytes-kPage-1U;
+  assert(maps.refreshBuildingPages(view,cache));
+  assert((resident()==std::vector<int>{0}) && freeMemory>=kWorkingHeadroomBytes);
+
+  // Below the headroom without pages there are none, and still no failure.
+  leave(1024);
+  assert(maps.refreshBuildingPages(view,cache) && resident().empty());
+
+  // Leaving the area releases everything.
+  leave(4U<<20);
+  assert(maps.refreshBuildingPages(view,cache) && resident().size()==8);
+  assert(maps.refreshBuildingPages({{1000,1000},{1100,1100}},cache) && resident().empty());
+
+  // Without map storage no file is opened.
+  mapFiles=false; seeks=0;
+  assert(maps.refreshBuildingPages(view,cache) && resident().empty() && seeks==0);
+  mapFiles=true;
+
+  // Bands of the block's own section: one read serves every wanted band, and
+  // records keep their number in the block.
+  file.assign(100,0);
+  for(int band:{3,0,2,1,0}) append(file,0,band*1024+100,5);
+  map_block_stream::BuildingIndex index;
+  std::vector<uint8_t> section(8,0);
+  section.insert(section.end(),file.begin()+100,file.end());
+  index.append(section.data(),section.size(),92); index.finish();
+  assert(index.pages.size()==4 && index.pages[0].entry.offset==100);
+  std::ofstream(path,std::ios::binary).write(reinterpret_cast<char*>(file.data()),file.size());
+  seen->buildingPageDirectory=index.pages;
+  seeks=0;
+  assert(maps.refreshBuildingPages({{0,0},{3000,3000}},cache));
+  assert(resident().size()==4 && seeks==1);
+  std::vector<std::vector<uint16_t>> numbers(4);
+  for(auto &page:seen->residentBuildingPages) numbers[page->page].assign(page->records.begin(),page->records.end());
+  assert((numbers==std::vector<std::vector<uint16_t>>{{1,4},{3},{2},{0}}));
+
+  // A changed file or a missing card costs buildings, never the map.
+  seen->residentBuildingPages.clear();
+  file.back()^=1;
+  std::ofstream(path,std::ios::binary).write(reinterpret_cast<char*>(file.data()),file.size());
+  assert(maps.refreshBuildingPages({{0,0},{3000,3000}},cache) && resident().empty());
+  ::unlink(path.c_str());
+  assert(maps.refreshBuildingPages({{0,0},{3000,3000}},cache) && resident().empty());
+  delete seen;
 }
 ''')
 
@@ -1712,7 +1900,8 @@ int main() {
         reader = section("lib/maps/src/maps.cpp", "Maps::MapBlock *Maps::readMapBlock(String fileName)",
                          "Point16 Maps::MapPoints::operator[]")
         fixture = (Path(__file__).with_name("map_read_allocation_harness.cpp")).read_text()
-        self.run_cpp(fixture.replace("// PRODUCTION_READER", reader), fault)
+        self.run_cpp(fixture.replace("// PRODUCTION_READER", MAP_READ_BUFFER + reader),
+                     fault, ascii_block=True)
 
 
 if __name__ == "__main__":

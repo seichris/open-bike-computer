@@ -74,7 +74,10 @@ The existing single map worker owns decoded blocks and rasterizes into the
 existing back buffer. `prepareMapScene` reuses a complete, epoch-bound block
 rectangle when it covers a new camera's bounds. It invalidates that lease
 before any block loader/evictor mutates it; incomplete coverage is retried,
-not cached as complete. A scene generation identifies each prepared set.
+not cached as complete. A scene generation identifies each prepared set. The
+rectangle covers whole blocks; buildings are resident only
+[near a view](fmd-building-pages.md#how-the-renderer-holds-buildings), so a
+reused scene still refreshes them.
 
 This is a separation of decoded-scene preparation from camera rasterization,
 not a second geometry cache or four full-screen layers. The existing front,

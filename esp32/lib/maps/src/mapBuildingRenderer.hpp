@@ -101,7 +101,9 @@ struct OrderKey {
   double depth = 0.0;
   int32_t blockX = 0;
   int32_t blockY = 0;
-  uint16_t recordIndex = 0;
+  // Record key within the block (map_building_pages::sourceKey): pages
+  // follow the block's own records, which keep their plain index.
+  uint32_t recordIndex = 0;
 };
 
 inline bool rendersBefore(const OrderKey &left, const OrderKey &right) {

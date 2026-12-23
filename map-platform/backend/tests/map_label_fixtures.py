@@ -150,6 +150,43 @@ def repeated_building_fmb4(record_count: int, *, points_per_ring: int = 4) -> by
     return bytes(data)
 
 
+def building_pages_fmd1(page_records: tuple[int, ...] = (3, 2)) -> bytes:
+    """Encode FMD1 building pages from the shared fixture building record.
+
+    Each page repeats the record ``n`` times; the directory carries the
+    record bounds, CRC-32 and canonical back-to-back offsets.
+    """
+    import zlib
+
+    data = bytearray(one_building_fmb4())
+    _, offset, length = _section_span(data, 4)
+    record = bytes(data[offset + 8:offset + length])
+    points = struct.unpack_from("<H", record, 18)[0]
+    bounds = struct.unpack_from("<hhhh", record, 8)
+    sections = [
+        struct.pack("<HHI", count, 0, count * points) + record * count
+        for count in page_records
+    ]
+    cursor = 16 + 24 * len(sections)
+    output = bytearray(
+        struct.pack(
+            "<4sBBHII", b"FMD1", 1, 0, len(sections),
+            sum(page_records), sum(page_records) * points,
+        )
+    )
+    for count, section in zip(page_records, sections):
+        output.extend(
+            struct.pack(
+                "<IIIHHhhhh", cursor, len(section), zlib.crc32(section) & 0xFFFFFFFF,
+                count, 0, *bounds,
+            )
+        )
+        cursor += len(section)
+    for section in sections:
+        output.extend(section)
+    return bytes(output)
+
+
 def fmb6_with_pois(
     poi_records: tuple[tuple[int, int, int, int, int, int], ...] = (
         (12, 34, 2, 3, 2, 0),

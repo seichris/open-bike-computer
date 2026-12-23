@@ -147,8 +147,7 @@ def synthetic_features(seed):
                 LineString([(4000, 2000), (4192, 2000)]),
                 [{"midpoint": (4096.0, 2000.0), "rank": -1}],
             ),
-            # Reach a block only within half a metre of its clip box, including
-            # the extra metre above min_y + 4095 that extract_features adds.
+            # Reach a block only within half a metre of its shared edge.
             line_feature("edge-graze", LineString([(4094.5, 500), (4100, 520)])),
             line_feature("top-strip", LineString([(1000, 4095.4), (1300, 4095.6)])),
             line_feature("empty", LineString()),
@@ -173,7 +172,7 @@ def synthetic_features(seed):
         )
     polygons.extend(
         [
-            # Spans several blocks and needs hole-free decomposition in each.
+            # Spans several blocks and has holes in some of them.
             polygon_feature(
                 "lake",
                 Polygon(

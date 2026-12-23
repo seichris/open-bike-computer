@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="open-bike-computer-tests">
+  <!--
+    A university campus multipolygon whose outers are buildings. GDAL reports
+    only the campus geometry, never the outer ways, so both the explicit
+    type=building outline (w10, with part w20) and the plain building w30
+    would vanish from the converted layers without restoration.
+  -->
+  <node id="1" lat="0.0010" lon="0.0010" version="1" />
+  <node id="2" lat="0.0010" lon="0.0100" version="1" />
+  <node id="3" lat="0.0100" lon="0.0100" version="1" />
+  <node id="4" lat="0.0100" lon="0.0010" version="1" />
+  <node id="5" lat="0.0030" lon="0.0030" version="1" />
+  <node id="6" lat="0.0030" lon="0.0080" version="1" />
+  <node id="7" lat="0.0080" lon="0.0080" version="1" />
+  <node id="8" lat="0.0080" lon="0.0030" version="1" />
+  <node id="9" lat="0.0120" lon="0.0120" version="1" />
+  <node id="10" lat="0.0120" lon="0.0180" version="1" />
+  <node id="11" lat="0.0180" lon="0.0180" version="1" />
+  <node id="12" lat="0.0180" lon="0.0120" version="1" />
+  <way id="10" version="1">
+    <nd ref="1" /><nd ref="2" /><nd ref="3" /><nd ref="4" /><nd ref="1" />
+    <tag k="building" v="hospital" />
+    <tag k="name" v="Teaching Hospital" />
+  </way>
+  <way id="20" version="1">
+    <nd ref="5" /><nd ref="6" /><nd ref="7" /><nd ref="8" /><nd ref="5" />
+    <tag k="building:part" v="yes" />
+    <tag k="building:levels" v="16" />
+  </way>
+  <way id="30" version="1">
+    <nd ref="9" /><nd ref="10" /><nd ref="11" /><nd ref="12" /><nd ref="9" />
+    <tag k="building" v="university" />
+  </way>
+  <relation id="100" version="1">
+    <member type="way" ref="10" role="outline" />
+    <member type="way" ref="20" role="part" />
+    <tag k="type" v="building" />
+  </relation>
+  <relation id="200" version="1">
+    <member type="way" ref="10" role="outer" />
+    <member type="way" ref="30" role="outer" />
+    <tag k="type" v="multipolygon" />
+    <tag k="amenity" v="university" />
+    <tag k="name" v="Campus" />
+  </relation>
+</osm>

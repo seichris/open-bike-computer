@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, utils
 from map_platform.map_stream import (
     FIXED_HEADER_BYTES,
     MAX_BLOCK_BYTES,
+    MAX_BUILDING_PAGES_BYTES,
     MAX_RELATIVE_PATH_BYTES,
     P256_ORDER,
     SIGNATURE_DOMAIN,
@@ -302,6 +303,28 @@ class MapStreamFormatTests(unittest.TestCase):
                         }
                     ],
                 }
+            )
+
+    def test_canonical_manifest_gives_building_pages_their_own_budget(self):
+        from map_platform.map_artifact_validation import MAX_BUILDING_PAGE_FILE_BYTES
+
+        def manifest(path, byte_count):
+            return {
+                "schemaVersion": 1,
+                "mapId": "map",
+                "files": [{"path": path, "bytes": byte_count, "sha256": "0" * 64}],
+            }
+
+        # Every reader caps the sidecar at 16 MiB, not at the 2 MiB block cap.
+        self.assertEqual(MAX_BUILDING_PAGES_BYTES, MAX_BUILDING_PAGE_FILE_BYTES)
+        pages = "VECTMAP/map/+0000+0000/1_2.fmd"
+        canonical_manifest_bytes(manifest(pages, MAX_BLOCK_BYTES + 1))
+        canonical_manifest_bytes(manifest(pages, MAX_BUILDING_PAGES_BYTES))
+        with self.assertRaises(MapStreamFormatError):
+            canonical_manifest_bytes(manifest(pages, MAX_BUILDING_PAGES_BYTES + 1))
+        with self.assertRaises(MapStreamFormatError):
+            canonical_manifest_bytes(
+                manifest("VECTMAP/map/+0000+0000/1_2.fmb", MAX_BLOCK_BYTES + 1)
             )
 
     def test_signature_envelope_rejects_malleable_high_s_twin(self):

@@ -228,6 +228,7 @@ enum MapCompatibilityContractTests {
         testFrozenCorpusStillValidates(corpus)
         testThisAppReadsEveryContractProfile(corpus)
         testDurableInstallUsesDeviceReaderCapabilities(corpus)
+        testBuildingPagesNeedTheBikesPageReader()
         testCatalogEligibilityForBothApps(corpus)
         testCatalogSelectionFollowsBikeTrust(corpus)
         testBikeTrustComesFromAuthenticatedStatus(corpus)
@@ -307,6 +308,89 @@ enum MapCompatibilityContractTests {
         assertEqual(Set(corpus.maps.map(\.profile)),
                     Set(profiles.compactMap { $0["id"] as? String }),
                     "frozen corpus covers every contract profile")
+    }
+
+    /// A paged map (FMD1 building pages, docs/fmd-building-pages.md) carries
+    /// no durable-contract marker and installs only on firmware whose own
+    /// reader report lists building-pages; every older bike refuses it
+    /// before any payload is sent.
+    fileprivate static func testBuildingPagesNeedTheBikesPageReader() {
+        let readers = readerCapabilityFixture()
+        guard let productionReader = readers["production"] else {
+            corpusFailure("reader capability fixture lines exist")
+        }
+        let pageReader = productionReader.replacingOccurrences(
+            of: "\"3d-buildings\",", with: "\"3d-buildings\",\"building-pages\","
+        )
+        assert(pageReader != productionReader, "page reader fixture differs")
+        let capability = "dev=" + String(repeating: "a", count: 64)
+        let paged = OfflineMapReaderRequirements(
+            schemaVersion: 1,
+            streamFormat: OfflineMapArtifact.bikeMapStreamFormat,
+            manifestSchemaVersion: 1,
+            renderer: "esp32-fmb",
+            rendererFormatVersion: 4,
+            requiredFeatures: ["3d-buildings", "building-pages", "contours", "street-labels"]
+        )
+        assert(OfflineMapReaderCompatibilityPolicy.supports(paged),
+               "this app validates and forwards building pages")
+        func evaluate(_ reader: String?, legacy: Bool = false) -> MapInstallProtocolEvaluation {
+            let status = deviceStatus(trust: [capability], mapReader: reader)
+            let capabilities = legacy
+                ? DeviceMapReaderCapabilityPolicy.capabilities(
+                    reported: nil,
+                    legacyFeatures: LegacyDeviceRendererFeatures(
+                        streetLabels: true, buildings3D: true, contours: true, mapPois: true
+                    )
+                )
+                : status.mapReader
+            return MapInstallProtocolSelector.evaluate(
+                isBikeMapStream: true,
+                signatureTrustCapability: capability,
+                readerRequirements: paged,
+                compatibilityContract: nil,
+                deviceReaderCapabilities: capabilities,
+                requiredFirmwareVersion: nil,
+                requiredFirmwareBuild: nil,
+                requiredFirmwareGitSha: nil,
+                containsTerrain: false,
+                supportsTerrainExperiments: false,
+                deviceStatus: status
+            )
+        }
+        assertEqual(evaluate(pageReader), .streamV2,
+                    "firmware with the page reader installs a paged map")
+        assertEqual(evaluate(productionReader).rejection, .deviceReaderUnsupported,
+                    "production firmware without the page reader refuses a paged map")
+        assertEqual(evaluate(nil, legacy: true).rejection, .deviceReaderUnsupported,
+                    "firmware that predates the reader report refuses a paged map")
+        // The same map without pages still installs on production firmware.
+        let unpaged = OfflineMapReaderRequirements(
+            schemaVersion: 1,
+            streamFormat: paged.streamFormat,
+            manifestSchemaVersion: 1,
+            renderer: paged.renderer,
+            rendererFormatVersion: 4,
+            requiredFeatures: ["3d-buildings", "contours", "street-labels"]
+        )
+        let productionStatus = deviceStatus(trust: [capability], mapReader: productionReader)
+        assertEqual(
+            MapInstallProtocolSelector.evaluate(
+                isBikeMapStream: true,
+                signatureTrustCapability: capability,
+                readerRequirements: unpaged,
+                compatibilityContract: nil,
+                deviceReaderCapabilities: productionStatus.mapReader,
+                requiredFirmwareVersion: nil,
+                requiredFirmwareBuild: nil,
+                requiredFirmwareGitSha: nil,
+                containsTerrain: false,
+                supportsTerrainExperiments: false,
+                deviceStatus: productionStatus
+            ),
+            .streamV2,
+            "an unpaged map keeps installing on production firmware"
+        )
     }
 
     fileprivate static func testDurableInstallUsesDeviceReaderCapabilities(_ corpus: Corpus) {

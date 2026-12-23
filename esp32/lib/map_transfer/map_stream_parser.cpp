@@ -1,5 +1,6 @@
 #include "map_stream_parser.hpp"
 #include "../maps/src/mapBlockFormat.hpp"
+#include "../maps/src/mapBuildingPages.hpp"
 #include "../maps/src/mapFontAssetFormat.hpp"
 #include "../maps/src/mapNearbyCoverage.hpp"
 #include "../maps/src/mapTerrain.hpp"
@@ -934,7 +935,8 @@ bool safeMapPath(std::string_view path, const std::string &mapId,
                              ? filename.substr(filename.size() - 4)
                              : std::string_view{};
   const bool block = extension == ".fme" || extension == ".fmh" || extension == ".fmb" ||
-                     extension == ".fmp";
+                     extension == ".fmp" ||
+                     (MAP_BUILDING_PAGES_RUNTIME_ENABLED && extension == ".fmd");
   if (!fontAsset && !poiIndexAsset &&
       (filename.size() < 5 || !block)) {
     return false;
@@ -1196,8 +1198,11 @@ bool parseMapStreamManifest(std::string_view manifestText,
   uint32_t fontAssetCount = 0;
   uint32_t poiIndexCount = 0;
   uint32_t legacyTextBlockCount = 0;
-  std::string_view secondPreviousPath;
   std::string_view previousPath;
+  // Sidecars sort directly after their block: .fmb, then .fmd (building
+  // pages), .fme and .fmh, each sharing the block's path stem.
+  std::string_view blockStem;
+  bool blockHasPages = false;
   for (size_t fileIndex = 0; fileIndex < parsed.files.size(); fileIndex++) {
     MapStreamFileDescriptor &file = parsed.files[fileIndex];
     if (file.pathOffset > manifestText.size() ||
@@ -1218,18 +1223,25 @@ bool parseMapStreamManifest(std::string_view manifestText,
          (parsed.metadata.formatVersion != 4 ||
           file.bytes != map_terrain::SHADE_BYTES ||
           !endsWith(previousPath, ".fme") ||
-          !endsWith(secondPreviousPath, ".fmb") ||
           previousPath.substr(0, previousPath.size() - 4) !=
               path.substr(0, path.size() - 4) ||
-          secondPreviousPath.substr(0, secondPreviousPath.size() - 4) !=
-              path.substr(0, path.size() - 4))) ||
+          blockStem != path.substr(0, path.size() - 4))) ||
+        (endsWith(path, ".fmd") &&
+         (parsed.metadata.formatVersion < 3 ||
+          parsed.metadata.formatVersion > 5 || blockHasPages ||
+          !endsWith(previousPath, ".fmb") ||
+          blockStem != path.substr(0, path.size() - 4) ||
+          file.bytes < map_building_pages::kHeaderBytes +
+                           map_building_pages::kEntryBytes + 8U)) ||
         file.bytes == 0 ||
         file.bytes >
             (endsWith(path, "/assets/street-labels.fma")
                  ? map_font_asset_format::kMaximumFontAssetBytes
                  : (endsWith(path, "/assets/nearby-pois.fpi")
                         ? 16u + 32u * 16384u
-                        : map_block_format::kMaximumBlockBytes)) ||
+                        : (endsWith(path, ".fmd")
+                               ? map_building_pages::kMaximumFileBytes
+                               : map_block_format::kMaximumBlockBytes))) ||
         (!previousPath.empty() && path <= previousPath) ||
         payloadBytes > MAP_STREAM_MAX_PAYLOAD_BYTES - file.bytes) {
       return false;
@@ -1246,7 +1258,12 @@ bool parseMapStreamManifest(std::string_view manifestText,
       poiIndexCount++;
     if (endsWith(path, ".fmp"))
       legacyTextBlockCount++;
-    secondPreviousPath = previousPath;
+    if (endsWith(path, ".fmb")) {
+      blockStem = path.substr(0, path.size() - 4);
+      blockHasPages = false;
+    } else if (endsWith(path, ".fmd")) {
+      blockHasPages = true;
+    }
     previousPath = path;
   }
   if (((parsed.metadata.formatVersion == 2 ||

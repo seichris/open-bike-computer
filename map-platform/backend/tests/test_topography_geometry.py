@@ -34,7 +34,12 @@ from map_platform.map_stream import write_map_stream_artifact
 from map_platform.manifest import PipelineMetadata, build_manifest, write_pack_archive
 from map_platform.models import Bounds, GeometryMode, JobStatus, MapJob, NormalizedGeometry, SourceRegion
 from map_platform.pipeline import MapBuildPipeline, PipelinePaths, validate_final_assembly_artifact
-from tests.map_label_fixtures import one_building_fmb4, one_label_fma1
+from tests.map_label_fixtures import (
+    building_pages_fmd1,
+    one_building_fmb4,
+    one_label_fma1,
+    repeated_building_fmb4,
+)
 
 
 @unittest.skipUnless(importlib.util.find_spec("rasterio"), "topography native dependencies required")
@@ -179,6 +184,26 @@ class TopographyGeometryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "do not match the terrain files"):
             build_manifest(self.packaged_job, device, PipelineMetadata(), topography=self.receipt)
 
+    def test_building_pages_survive_full_packaging(self):
+        from map_platform.map_artifact_validation import validate_fmd1
+
+        self.building_pages = True
+        self.test_generated_topography_receipt_survives_full_packaging()
+        device = self.root / "pair/device"
+        pages = list(device.rglob("*.fmd"))
+        self.assertEqual([path.name for path in pages], ["0_0.fmd"])
+        self.assertEqual(pages[0].read_bytes(), building_pages_fmd1((3, 2)))
+        self.assertEqual(validate_fmd1(pages[0].read_bytes()).building_records, 5)
+        self.assertEqual(self.receipt["buildingCount"], 5)
+        self.assertEqual(validate_fmb5(pages[0].with_suffix(".fmb")).building_records, 0)
+        self.assertEqual(
+            self.published_reader_features(),
+            ["3d-buildings", "building-pages", "contours", "street-labels"],
+        )
+        # Production packaging (no building-pages permission) refuses pages.
+        with self.assertRaisesRegex(ValueError, "building-pages feature"):
+            build_manifest(self.packaged_job, device, PipelineMetadata(), topography=self.receipt)
+
     def test_fine_hillshade_without_terrain_packs_like_profile_one(self):
         # An all-void or offshore DEM sample yields no terrain or shade grids.
         self.package_fine_hillshade_without_terrain([], [])
@@ -268,7 +293,11 @@ class TopographyGeometryTests(unittest.TestCase):
         source = self.root / "source"
         block = source / "VECTMAP/test-map/+000+000/0_0.fmb"
         block.parent.mkdir(parents=True)
-        block.write_bytes(one_building_fmb4())
+        if getattr(self, "building_pages", False):
+            block.write_bytes(repeated_building_fmb4(0))
+            block.with_suffix(".fmd").write_bytes(building_pages_fmd1((3, 2)))
+        else:
+            block.write_bytes(one_building_fmb4())
         font = source / "VECTMAP/test-map/assets/street-labels.fma"
         font.parent.mkdir()
         font.write_bytes(one_label_fma1())
@@ -299,7 +328,10 @@ class TopographyGeometryTests(unittest.TestCase):
         elif "terrainGrids" in self.sample:
             job.request["target"]["terrainProfileVersion"] = 1
         job.map_id = "test-map"
-        manifest = build_manifest(job, device, PipelineMetadata(), topography=receipt)
+        manifest = build_manifest(
+            job, device, PipelineMetadata(), topography=receipt,
+            allow_building_pages=getattr(self, "building_pages", False),
+        )
         archive = write_pack_archive(device, manifest, self.root / "topography.zip")
         stream = write_map_stream_artifact(
             device, {**manifest, "producer": {"buildSha256": "a" * 64,

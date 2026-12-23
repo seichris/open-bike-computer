@@ -231,6 +231,7 @@ def stream_required_features(job: MapJob, features: list[str]) -> list[str]:
     producer derived from that manifest, not from the request.
     """
     from .fine_hillshade import READER_FEATURE
+    from .map_artifact_validation import BUILDING_PAGES_READER_FEATURE
 
     metrics = job.artifact_metrics if isinstance(job.artifact_metrics, dict) else {}
     recorded = metrics.get(STREAM_READER_FEATURES_METRIC)
@@ -251,7 +252,9 @@ def stream_required_features(job: MapJob, features: list[str]) -> list[str]:
         or recorded != sorted(set(recorded))
     ):
         raise CatalogPublicationError("recorded map stream reader features are invalid")
-    if set(recorded) - {READER_FEATURE} != set(features):
+    # Features that follow the signed files rather than the request.
+    file_derived = {READER_FEATURE, BUILDING_PAGES_READER_FEATURE}
+    if set(recorded) - file_derived != set(features):
         raise CatalogPublicationError(
             "map stream reader features do not match the map descriptor"
         )

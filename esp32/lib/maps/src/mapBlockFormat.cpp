@@ -1017,15 +1017,56 @@ std::optional<ValidatedBlock> ValidatedBlock::parse(
   }
   if (!validator.finish())
     return std::nullopt;
-  return ValidatedBlock(data, validator.v3DirectoryStart_, validator.binaryPolylineCount_);
+  ValidatedBlock block;
+  block.version_ = validator.binaryVersion_;
+  block.polylineCount_ = validator.binaryPolylineCount_;
+  for (size_t index = 0; index < kSections; ++index) {
+    const Section section = validator.section(static_cast<SectionType>(index + 1U));
+    block.sections_[index] = section;
+    if (section.length != 0)
+      block.bytes_[index] = data + section.offset;
+  }
+  return block;
+}
+
+std::optional<ValidatedBlock>
+ValidatedBlock::withoutBuildings(const StreamValidator &validator,
+                                 const uint8_t *sections) {
+  if (validator.failed_ || validator.format_ != StreamValidator::Format::Binary ||
+      validator.binaryState_ != StreamValidator::BinaryState::Complete)
+    return std::nullopt;
+  ValidatedBlock block;
+  block.version_ = validator.binaryVersion_;
+  block.polylineCount_ = validator.binaryPolylineCount_;
+  size_t offset = 0;
+  for (size_t index = 0; index < kSections; ++index) {
+    const auto type = static_cast<SectionType>(index + 1U);
+    const Section section = validator.section(type);
+    if (section.length == 0 || type == SectionType::Buildings)
+      continue;
+    block.sections_[index] = section;
+    block.bytes_[index] = sections + offset;
+    offset += section.length;
+  }
+  return block;
 }
 
 Section ValidatedBlock::section(SectionType type) const {
-  const uint8_t id = static_cast<uint8_t>(type);
-  if (version() < 3 || id == 0 || id > version())
+  const size_t index = static_cast<size_t>(type) - 1U;
+  return index < kSections ? sections_[index] : Section{};
+}
+
+const uint8_t *ValidatedBlock::bytes(SectionType type) const {
+  const size_t index = static_cast<size_t>(type) - 1U;
+  return index < kSections ? bytes_[index] : nullptr;
+}
+
+Section StreamValidator::section(SectionType type) const {
+  const size_t index = static_cast<size_t>(type) - 1U;
+  if (index >= v3SectionCount_ || (binaryState_ != BinaryState::V3Sections &&
+                                   binaryState_ != BinaryState::Complete))
     return {};
-  const uint8_t *entry = data_ + directoryOffset_ + 8U + (id - 1U) * 16U;
-  return {littleEndian32(entry + 4), littleEndian32(entry + 8)};
+  return {v3Sections_[index].offset, v3Sections_[index].length};
 }
 
 bool validate(const uint8_t *data, size_t size) {

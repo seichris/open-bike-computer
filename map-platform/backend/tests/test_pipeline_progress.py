@@ -346,6 +346,12 @@ class PipelineProgressTests(unittest.TestCase):
 
     def test_limit_diagnostic_sanitizer_rejects_untyped_values(self):
         self.assertIsNone(sanitize_limit_diagnostic({"subtype": "anything"}))
+        self.assertEqual(
+            sanitize_limit_diagnostic(
+                {"subtype": "building_pages", "measured": 1025, "limit": 1024}
+            ),
+            {"subtype": "building_pages", "measured": 1025, "limit": 1024},
+        )
         self.assertIsNone(sanitize_limit_diagnostic("building_records"))
         self.assertEqual(
             sanitize_limit_diagnostic(

@@ -27,6 +27,16 @@ MAX_BUILDING_POINTS = 131072
 MAX_DENSE_BUILDING_POINTS = 147456
 MAX_BLOCK_POIS = 16384
 MAX_BLOCK_BYTES = 2 * 1024 * 1024
+# FMD1 building pages: a per-block sidecar (``<bx>_<by>.fmd``) that holds a
+# crowded block's buildings as spatial pages, each an FMB v4 building section
+# within the standard per-block building limits. Readers keep only the pages
+# near the rider resident, so memory and per-frame work stay bounded however
+# many buildings the block holds. See docs/fmd-building-pages.md.
+FMD_MAGIC = b"FMD1"
+FMD_VERSION = 1
+MAX_BUILDING_PAGES = 1024
+MAX_BUILDING_PAGE_BYTES = MAX_BLOCK_BYTES
+MAX_BUILDING_PAGE_FILE_BYTES = 16 * 1024 * 1024
 
 _DIRECTORY_HEADER = struct.Struct("<4sB3x")
 _DIRECTORY_ENTRY = struct.Struct("<BBHIII")
@@ -39,6 +49,8 @@ _BUILDING_FIXED = struct.Struct("<BBBBHHhhhhH")
 _BUILDING_RING = struct.Struct("<HBB")
 _POI_SECTION_HEADER = struct.Struct("<HHI")
 _POI_RECORD = struct.Struct("<hhBBBB")
+_FMD_HEADER = struct.Struct("<4sBBHII")
+_FMD_PAGE_ENTRY = struct.Struct("<IIIHHhhhh")
 
 _VARIANT_KIND = {
     "local": 0,
@@ -55,8 +67,10 @@ LIMIT_SUBTYPE_BUILDING_POINTS = "building_points"
 LIMIT_SUBTYPE_BASE_FEATURES = "base_features"
 LIMIT_SUBTYPE_BLOCK_BYTES = "block_bytes"
 LIMIT_SUBTYPE_POI_RECORDS = "poi_records"
+LIMIT_SUBTYPE_BUILDING_PAGES = "building_pages"
 LIMIT_SUBTYPES = frozenset(
     {
+        LIMIT_SUBTYPE_BUILDING_PAGES,
         LIMIT_SUBTYPE_BUILDING_RECORDS,
         LIMIT_SUBTYPE_BUILDING_POINTS,
         LIMIT_SUBTYPE_BASE_FEATURES,
@@ -492,6 +506,221 @@ def _validated_building_section(section, metadata, *, allow_dense):
     ):
         raise MapFormatError("preencoded building section does not match metadata")
     return section, dict(metadata)
+
+
+def _record_bbox_union(records):
+    boxes = [tuple(int(value) for value in record["bbox"]) for record in records]
+    return (
+        min(box[0] for box in boxes),
+        min(box[1] for box in boxes),
+        max(box[2] for box in boxes),
+        max(box[3] for box in boxes),
+    )
+
+
+def encode_building_pages(pages):
+    """Encode one block's building pages as an FMD1 sidecar.
+
+    ``pages`` is a list of non-empty record lists in canonical page order.
+    Every page is an FMB v4 building section within the standard per-block
+    limits, so a reader validates and indexes it exactly like the building
+    section of an ordinary block. The directory gives each page's byte range,
+    CRC-32, record count and the exact union of its records' bounds, which
+    readers use to keep only nearby pages resident.
+    """
+    if not 1 <= len(pages) <= MAX_BUILDING_PAGES:
+        raise MapFormatLimitError(
+            "building page count exceeds FMD1 limits",
+            subtype=LIMIT_SUBTYPE_BUILDING_PAGES,
+            measured=len(pages),
+            limit=MAX_BUILDING_PAGES,
+        )
+    encoded = []
+    total_records = 0
+    total_points = 0
+    for page in pages:
+        if not page:
+            raise MapFormatError("building page is empty")
+        section, metadata = encode_building_section(page)
+        if len(section) > MAX_BUILDING_PAGE_BYTES:
+            raise MapFormatLimitError(
+                "building page exceeds the FMD1 page byte limit",
+                subtype=LIMIT_SUBTYPE_BLOCK_BYTES,
+                measured=len(section),
+                limit=MAX_BUILDING_PAGE_BYTES,
+            )
+        encoded.append((section, metadata, _record_bbox_union(page)))
+        total_records += metadata["buildings"]
+        total_points += metadata["buildingPoints"]
+    offset = _FMD_HEADER.size + _FMD_PAGE_ENTRY.size * len(encoded)
+    total_bytes = offset + sum(len(section) for section, _, _ in encoded)
+    if total_bytes > MAX_BUILDING_PAGE_FILE_BYTES:
+        raise MapFormatLimitError(
+            "building pages exceed the FMD1 file byte limit",
+            subtype=LIMIT_SUBTYPE_BLOCK_BYTES,
+            measured=total_bytes,
+            limit=MAX_BUILDING_PAGE_FILE_BYTES,
+        )
+    data = bytearray(
+        _FMD_HEADER.pack(
+            FMD_MAGIC, FMD_VERSION, 0, len(encoded), total_records, total_points
+        )
+    )
+    for section, metadata, bbox in encoded:
+        data.extend(
+            _FMD_PAGE_ENTRY.pack(
+                offset,
+                len(section),
+                zlib.crc32(section) & 0xFFFFFFFF,
+                metadata["buildings"],
+                0,
+                *bbox,
+            )
+        )
+        offset += len(section)
+    for section, _, _ in encoded:
+        data.extend(section)
+    return bytes(data), {
+        "buildings": total_records,
+        "buildingPoints": total_points,
+        "buildingBytes": len(data),
+        "buildingPages": len(encoded),
+    }
+
+
+def decode_building_section(section):
+    """Decode an encoded FMB v4 building section back into producer records.
+
+    Used to page a cached block whose assembled FMB would exceed the block
+    byte limit. The result re-encodes to the same bytes.
+    """
+    if not isinstance(section, bytes) or len(section) < _BUILDING_SECTION_HEADER.size:
+        raise MapFormatError("building section is truncated")
+    record_count, reserved, declared_points = _BUILDING_SECTION_HEADER.unpack_from(section)
+    if reserved != 0:
+        raise MapFormatError("building section header is invalid")
+    cursor = _BUILDING_SECTION_HEADER.size
+    records = []
+    try:
+        for _ in range(record_count):
+            (
+                type_id,
+                flags,
+                provenance,
+                record_reserved,
+                height_dm,
+                minimum_height_dm,
+                minimum_x,
+                minimum_y,
+                maximum_x,
+                maximum_y,
+                ring_count,
+            ) = _BUILDING_FIXED.unpack_from(section, cursor)
+            cursor += _BUILDING_FIXED.size
+            if record_reserved != 0:
+                raise MapFormatError("building record is invalid")
+            rings = []
+            for _ in range(ring_count):
+                point_count, ring_flags, ring_reserved = _BUILDING_RING.unpack_from(section, cursor)
+                cursor += _BUILDING_RING.size
+                if ring_reserved != 0:
+                    raise MapFormatError("building ring is invalid")
+                points = [
+                    struct.unpack_from("<hh", section, cursor + index * 4)
+                    for index in range(point_count)
+                ]
+                cursor += 4 * point_count
+                mask = section[cursor:cursor + (point_count + 7) // 8]
+                if len(mask) != (point_count + 7) // 8:
+                    raise MapFormatError("building wall mask is truncated")
+                cursor += len(mask)
+                rings.append(
+                    {
+                        "flags": ring_flags,
+                        "points": points,
+                        "walls": [bool(mask[index // 8] >> (index % 8) & 1) for index in range(point_count)],
+                    }
+                )
+            records.append(
+                {
+                    "type_id": type_id,
+                    "flags": flags,
+                    "provenance": provenance,
+                    "height_dm": height_dm,
+                    "minimum_height_dm": minimum_height_dm,
+                    "bbox": (minimum_x, minimum_y, maximum_x, maximum_y),
+                    "rings": rings,
+                }
+            )
+    except struct.error as exc:
+        raise MapFormatError("building section is truncated") from exc
+    if cursor != len(section) or sum(
+        len(ring["points"]) for item in records for ring in item["rings"]
+    ) != declared_points:
+        raise MapFormatError("building section length or point count is invalid")
+    return records
+
+
+def building_pages_metadata(data):
+    """Return the totals of an FMD1 sidecar after checking its framing.
+
+    This checks the header, the canonical directory layout and every page's
+    CRC-32; record-level validation belongs to the readers and the backend.
+    """
+    if not isinstance(data, bytes) or len(data) < _FMD_HEADER.size:
+        raise MapFormatError("building pages are truncated")
+    if len(data) > MAX_BUILDING_PAGE_FILE_BYTES:
+        raise MapFormatError("building pages exceed the FMD1 file byte limit")
+    magic, version, reserved, page_count, records, points = _FMD_HEADER.unpack_from(data)
+    if (
+        magic != FMD_MAGIC
+        or version != FMD_VERSION
+        or reserved != 0
+        or not 1 <= page_count <= MAX_BUILDING_PAGES
+    ):
+        raise MapFormatError("building page header is invalid")
+    offset = _FMD_HEADER.size + _FMD_PAGE_ENTRY.size * page_count
+    if offset > len(data):
+        raise MapFormatError("building page directory is truncated")
+    page_records = 0
+    page_points = 0
+    for index in range(page_count):
+        (
+            page_offset,
+            length,
+            crc,
+            record_count,
+            entry_reserved,
+            minimum_x,
+            minimum_y,
+            maximum_x,
+            maximum_y,
+        ) = _FMD_PAGE_ENTRY.unpack_from(data, _FMD_HEADER.size + index * _FMD_PAGE_ENTRY.size)
+        if (
+            page_offset != offset
+            or not _BUILDING_SECTION_HEADER.size <= length <= MAX_BUILDING_PAGE_BYTES
+            or length > len(data) - offset
+            or entry_reserved != 0
+            or not 1 <= record_count <= MAX_BLOCK_BUILDINGS
+            or minimum_x > maximum_x
+            or minimum_y > maximum_y
+            or zlib.crc32(data[offset:offset + length]) & 0xFFFFFFFF != crc
+        ):
+            raise MapFormatError("building page directory is invalid")
+        section_records, _, section_points = _BUILDING_SECTION_HEADER.unpack_from(data, offset)
+        if section_records != record_count:
+            raise MapFormatError("building page record count differs from its directory")
+        page_records += section_records
+        page_points += section_points
+        offset += length
+    if offset != len(data) or page_records != records or page_points != points:
+        raise MapFormatError("building page totals or length are invalid")
+    return {
+        "buildings": records,
+        "buildingPoints": points,
+        "buildingBytes": len(data),
+        "buildingPages": page_count,
+    }
 
 
 # Retain the private name for existing fixture and compatibility imports.

@@ -26,13 +26,13 @@ inline bool decode(const map_block_format::ValidatedBlock &block, Block &output,
   if (cancelled && cancelled()) return false;
   const auto section = block.section(map_block_format::SectionType::Contours);
   if (section.length == 0) return true;
-  const uint8_t *data = block.data();
+  const uint8_t *data = block.bytes(map_block_format::SectionType::Contours);
   const auto u16 = [&](size_t offset) { return map_byte_order::readLe16(data + offset); };
   const auto u32 = [&](size_t offset) {
     return uint32_t(u16(offset)) | (uint32_t(u16(offset + 2)) << 16);
   };
   const auto s16 = [&](size_t offset) { return static_cast<int16_t>(u16(offset)); };
-  size_t offset = section.offset;
+  size_t offset = 0;
   Block result;
   result.minorIntervalM = u16(offset + 2); result.indexIntervalM = u16(offset + 4);
   const uint16_t count = u16(offset + 6);

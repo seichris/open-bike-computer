@@ -26,6 +26,18 @@ MAX_BUILDING_RINGS = 32
 MAX_BUILDING_POINTS = 131072
 MAX_DENSE_BUILDING_POINTS = 147456
 MAX_POIS = 16384
+# FMD1 building pages (docs/fmd-building-pages.md). Each page is an FMB v4
+# building section within the standard building limits above.
+BUILDING_PAGES_READER_FEATURE = "building-pages"
+FMD_MAGIC = b"FMD1"
+FMD_VERSION = 1
+MAX_BUILDING_PAGES = 1024
+MAX_BUILDING_PAGE_BYTES = MAX_FMB_BYTES
+MAX_BUILDING_PAGE_FILE_BYTES = 16 * 1024 * 1024
+# Renderer targets whose blocks carry buildings and may therefore page them.
+BUILDING_PAGE_RENDERER_FORMAT_VERSIONS = frozenset({3, 4, 5})
+_FMD_HEADER = struct.Struct("<4sBBHII")
+_FMD_PAGE_ENTRY = struct.Struct("<IIIHHhhhh")
 
 _FMA_HEADER = struct.Struct("<4sBBBBIIIIII")
 _FMA_FACE_PREFIX = struct.Struct("<BBH32s")
@@ -446,8 +458,13 @@ def _validate_poi_section(section: bytes) -> tuple[int, tuple[int, int, int, int
 
 
 def _validate_building_section(
-    section: bytes, *, allow_dense: bool,
+    section: bytes, *, allow_dense: bool, bounds: list[int] | None = None,
 ) -> tuple[int, tuple[int, int, int, int, int], bool]:
+    """Validate one FMB v4 building section.
+
+    When ``bounds`` is a list it receives the union of the records' declared
+    bounds as ``[min_x, min_y, max_x, max_y]``.
+    """
     header, cursor = _take(section, 0, 8, "FMB v4 building header")
     record_count, reserved, declared_points = struct.unpack("<HHI", header)
     dense_buildings = (
@@ -522,9 +539,101 @@ def _validate_building_section(
                 raise ValueError("FMB v4 wall mask has non-canonical padding")
         if tuple(record_bounds) != (minimum_x, minimum_y, maximum_x, maximum_y):
             raise ValueError("FMB v4 building bounds do not match its rings")
+        if bounds is not None:
+            if not bounds:
+                bounds.extend(record_bounds)
+            else:
+                bounds[0] = min(bounds[0], minimum_x)
+                bounds[1] = min(bounds[1], minimum_y)
+                bounds[2] = max(bounds[2], maximum_x)
+                bounds[3] = max(bounds[3], maximum_y)
     if cursor != len(section) or actual_points != declared_points:
         raise ValueError("FMB v4 building section has trailing or missing data")
     return record_count, tuple(provenance_counts), dense_buildings
+
+
+@dataclass(frozen=True)
+class BuildingPagesMetadata:
+    page_count: int
+    building_records: int
+    building_points: int
+    building_provenance: tuple[int, int, int, int, int]
+
+
+def validate_fmd1(data: bytes) -> BuildingPagesMetadata:
+    """Validate an FMD1 building-page sidecar completely.
+
+    The layout must be canonical (pages back to back in directory order, no
+    gaps or trailing bytes), every page must pass the standard FMB v4
+    building-section validation, its CRC-32 and record count must match the
+    directory, and the directory bounds must be the exact union of the
+    page's record bounds, which readers rely on to skip distant pages.
+    """
+    if not FMD_HEADER_SIZE <= len(data) <= MAX_BUILDING_PAGE_FILE_BYTES:
+        raise ValueError("FMD1 building pages have an invalid length")
+    magic, version, reserved, page_count, records, points = _FMD_HEADER.unpack_from(data)
+    if (
+        magic != FMD_MAGIC
+        or version != FMD_VERSION
+        or reserved != 0
+        or not 1 <= page_count <= MAX_BUILDING_PAGES
+    ):
+        raise ValueError("FMD1 building page header is invalid")
+    offset = _FMD_HEADER.size + _FMD_PAGE_ENTRY.size * page_count
+    if offset > len(data):
+        raise ValueError("FMD1 building page directory is truncated")
+    total_records = 0
+    total_points = 0
+    provenance = [0, 0, 0, 0, 0]
+    for index in range(page_count):
+        (
+            page_offset,
+            length,
+            crc,
+            record_count,
+            entry_reserved,
+            minimum_x,
+            minimum_y,
+            maximum_x,
+            maximum_y,
+        ) = _FMD_PAGE_ENTRY.unpack_from(
+            data, _FMD_HEADER.size + index * _FMD_PAGE_ENTRY.size
+        )
+        if (
+            page_offset != offset
+            or not 8 <= length <= MAX_BUILDING_PAGE_BYTES
+            or length > len(data) - offset
+            or entry_reserved != 0
+            or record_count == 0
+        ):
+            raise ValueError("FMD1 building page directory entry is invalid")
+        section = data[offset:offset + length]
+        if zlib.crc32(section) & 0xFFFFFFFF != crc:
+            raise ValueError("FMD1 building page checksum mismatch")
+        bounds: list[int] = []
+        page_records, page_provenance, _ = _validate_building_section(
+            section, allow_dense=False, bounds=bounds
+        )
+        if page_records != record_count or bounds != [
+            minimum_x, minimum_y, maximum_x, maximum_y,
+        ]:
+            raise ValueError("FMD1 building page differs from its directory entry")
+        total_records += page_records
+        total_points += struct.unpack_from("<I", section, 4)[0]
+        for kind, value in enumerate(page_provenance):
+            provenance[kind] += value
+        offset += length
+    if offset != len(data) or total_records != records or total_points != points:
+        raise ValueError("FMD1 building page totals or length are invalid")
+    return BuildingPagesMetadata(page_count, records, points, tuple(provenance))
+
+
+FMD_HEADER_SIZE = _FMD_HEADER.size
+
+
+def building_page_paths(paths) -> list[str]:
+    """Return the FMD1 sidecar paths of a pack's file list."""
+    return [path for path in paths if path.endswith(".fmd")]
 
 
 def summarize_fmb4_buildings(paths: list[Path]) -> dict[str, int]:
@@ -544,6 +653,13 @@ def summarize_fmb_buildings(
     counts = [0, 0, 0, 0, 0]
     records = 0
     for path in paths:
+        if path.suffix == ".fmd":
+            # Paged blocks keep every building in the sidecar.
+            pages = validate_fmd1(path.read_bytes())
+            records += pages.building_records
+            for index, value in enumerate(pages.building_provenance):
+                counts[index] += value
+            continue
         metadata = (
             validate_fmb4(path, allow_dense_buildings=allow_dense_buildings)
             if renderer_format_version == 3 else validator(path)
@@ -604,7 +720,15 @@ def validate_renderer_artifacts(
     format_version: int,
     *,
     allow_dense_buildings: bool = False,
+    allow_building_pages: bool = False,
 ) -> bool:
+    """Validate a pack's renderer files; return whether any block is dense.
+
+    FMD1 building pages are accepted only with ``allow_building_pages``
+    (readers must report the building-pages feature), only for renderer
+    targets with buildings, only beside their own block, and only when that
+    block's own building section is empty so no building is stored twice.
+    """
     dense_buildings = False
     paths = [entry["path"] for entry in files]
     path_set = set(paths)
@@ -632,6 +756,20 @@ def validate_renderer_artifacts(
                 raise ValueError("terrain sidecar identity differs from block path")
             if relative[:-4] + ".fmb" not in path_set:
                 raise ValueError("terrain sidecar has no map block")
+    page_paths = building_page_paths(paths)
+    if page_paths and not allow_building_pages:
+        raise ValueError("building pages require readers with the building-pages feature")
+    if page_paths and format_version not in BUILDING_PAGE_RENDERER_FORMAT_VERSIONS:
+        raise ValueError("building pages require a renderer target with buildings")
+    paged_blocks = set()
+    for relative in page_paths:
+        if relative[:-4] + ".fmb" not in path_set:
+            raise ValueError("building pages have no map block")
+        page_path = map_root / relative
+        if page_path.stat().st_size > MAX_BUILDING_PAGE_FILE_BYTES:
+            raise ValueError("building pages exceed the FMD1 file byte limit")
+        validate_fmd1(page_path.read_bytes())
+        paged_blocks.add(relative[:-4] + ".fmb")
     fmb_paths = [path for path in paths if path.endswith(".fmb")]
     fmp_paths = [path for path in paths if path.endswith(".fmp")]
     font_relative = f"VECTMAP/{map_id}/assets/street-labels.fma"
@@ -648,6 +786,8 @@ def validate_renderer_artifacts(
                 {2: validate_fmb3, 4: validate_fmb5, 5: validate_fmb6}[format_version](map_root / relative)
             )
             dense_buildings |= block.dense_buildings
+            if relative in paged_blocks and block.building_records != 0:
+                raise ValueError("a paged block must keep its buildings only in its pages")
             if block.profile_fingerprint != font.profile_fingerprint:
                 raise ValueError("FMB/FMA1 profile fingerprint mismatch")
             if block.maximum_glyph_id > font.glyph_count:
