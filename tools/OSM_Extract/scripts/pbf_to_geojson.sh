@@ -55,6 +55,7 @@ rm -f "${output_prefix}_points.geojson"
 rm -f "${output_prefix}_building_relations.json"
 rm -f "${output_prefix}_relation_outers.geojson"
 rm -f "${output_prefix}_relation_outers.osm.pbf"
+rm -f "${output_prefix}_repaired.osm.pbf"
 # GDAL spills large node tables to its temporary directory, which defaults to the
 # current one. Keep them with this conversion's own output.
 CPL_TMPDIR="$(cd "$(dirname "$output_prefix")" && pwd)"
@@ -90,6 +91,16 @@ fi
 if [ "$#" -eq 4 ]; then
     ogr_options+=(--config OSM_CONFIG_FILE "$(cd "$(dirname "$0")/../conf" && pwd)/osmconf-selected-building-closure.ini")
 fi
+if [ "$#" -ge 3 ]; then
+    # GDAL ignores a multipolygon with a missing way completely. Where the source
+    # itself lacks only a hole, continue with a copy that no longer lists it. The
+    # closure audit below reads the same copy as GDAL.
+    python "$(dirname "$0")/repair_incomplete_relations.py" "$source_pbf" "$1" \
+        "${output_prefix}_repaired.osm.pbf"
+    if [ -s "${output_prefix}_repaired.osm.pbf" ]; then
+        source_pbf="${output_prefix}_repaired.osm.pbf"
+    fi
+fi
 convert_layer "${ogr_options[@]}" -t_srs EPSG:3857 -spat "$min_lon" "$min_lat" "$max_lon" "$max_lat" "${output_prefix}_lines.geojson" "$source_pbf" lines
 convert_layer "${ogr_options[@]}" -t_srs EPSG:3857 -spat "$min_lon" "$min_lat" "$max_lon" "$max_lat" "${output_prefix}_polygons.geojson" "$source_pbf" multipolygons
 if [ "$renderer_format" -eq 5 ]; then
@@ -116,3 +127,4 @@ if [ -s "${output_prefix}_relation_outers.osm.pbf" ]; then
         "${output_prefix}_relation_outers.geojson" "${output_prefix}_relation_outers.osm.pbf" multipolygons
     rm -f "${output_prefix}_relation_outers.osm.pbf"
 fi
+rm -f "${output_prefix}_repaired.osm.pbf"

@@ -13,8 +13,8 @@ import osmium
 
 from building_calibration_cache import canonical_json
 from building_source_index import BuildingSourceIndex, BuildingSourceIndexError
+from incomplete_relations import AREA_RELATION_TYPES
 from relation_outers import (
-    AREA_RELATION_TYPES,
     RELATION_OUTER_WAYS_KEY,
     is_closed_area_way,
 )
