@@ -853,6 +853,9 @@ struct NavigationProtocolTests {
             await testDeviceTransferManagerWaitsForMapToken(startupDelayNanoseconds: 9_000_000_000)
             await testDeviceTransferManagerSurfacesFreshMapRejectionEarly()
             await testDeviceTransferManagerKeepsMapStartupBeforeFirstLinkStatus()
+            testDeviceTransferSessionReadyMessage()
+            testDeviceNetworkJoinSpeedAndEvidence()
+            await testDeviceTransferManagerStartsMapFromCompactMessage()
             print("Delayed map startup regression passed")
             return
         }
@@ -1163,6 +1166,8 @@ struct NavigationProtocolTests {
         await testDeviceTransferManagerConfirmsDebugExit()
         await testBrowserDebugExitReleasesLeaseAfterFreshConfirmation()
         await testDeviceTransferManagerUsesFreshDeviceSessionWithoutMapStatus()
+        testDeviceTransferSessionReadyMessage()
+        await testDeviceTransferManagerStartsMapFromCompactMessage()
         await testFirmwareTransferSurvivesNetworkStartupReconnect()
         await testFirmwareTransferSurfacesFreshRejectionAndExits()
         await testFirmwareTransferCancellationExits()

@@ -121,6 +121,46 @@
         }
       }
     },
+    "Getting Bicino’s Wi-Fi ready. Your iPhone will ask to join it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das WLAN von Bicino wird vorbereitet. Dein iPhone fragt dann, ob es sich verbinden soll."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparando la red Wi-Fi de Bicino. Tu iPhone te pedirá conectarte a ella."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Préparation du Wi-Fi de Bicino. Votre iPhone vous proposera de le rejoindre."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparazione del Wi-Fi di Bicino. L’iPhone ti chiederà di accedervi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在准备 Bicino 的无线局域网。iPhone 会询问是否加入。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在準備 Bicino 的 Wi-Fi。iPhone 會詢問是否加入。"
+          }
+        }
+      }
+    },
     "In Settings > Bluetooth, forget only this Bicino. If unsure which device it is, cancel." : {
       "localizations" : {
         "de" : {
@@ -19368,52 +19408,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "實體確認後無法完成配對。"
-          }
-        }
-      }
-    },
-    "Could not join device Wi-Fi %@: %@" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Verbindung mit dem Wi-Fi des Geräts %@ nicht möglich: %@"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Could not join device Wi-Fi %1$@: %2$@"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No se pudo conectar al Wi-Fi del dispositivo %@: %@"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossible de rejoindre le Wi-Fi de l’appareil %@ : %@"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossibile collegarsi al Wi-Fi del dispositivo %@: %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法加入设备 Wi-Fi %@：%@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法加入裝置 Wi-Fi %@：%@"
           }
         }
       }
@@ -66750,46 +66744,6 @@
         }
       }
     },
-    "Tap Join when your iPhone asks to connect to Bicino." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tippe auf „Verbinden“, wenn dein iPhone die Verbindung mit Bicino anfragt."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Toca «Conectar» cuando el iPhone te pregunte si quieres conectarte a Bicino."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Touchez « Rejoindre » lorsque votre iPhone propose de se connecter à Bicino."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tocca «Accedi» quando l’iPhone chiede di connettersi a Bicino."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "当 iPhone 询问是否加入 Bicino 网络时，请轻点“加入”。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "當 iPhone 詢問是否加入 Bicino 網路時，請點一下「加入」。"
-          }
-        }
-      }
-    },
     "Tap to Switch Screens" : {
       "localizations" : {
         "de" : {
@@ -79460,6 +79414,46 @@
         }
       }
     },
+    "Waiting for your iPhone’s Join message. Tap Join when it appears." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Warten auf die Verbindungsanfrage deines iPhone. Tippe auf „Verbinden“, sobald sie erscheint."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esperando el aviso de conexión de tu iPhone. Toca «Conectar» cuando aparezca."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En attente du message de connexion de votre iPhone. Touchez « Rejoindre » lorsqu’il apparaît."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In attesa della richiesta di accesso dell’iPhone. Tocca «Accedi» quando appare."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待 iPhone 的加入提示。出现提示时，请轻点“加入”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待 iPhone 的加入提示。出現提示時，請點一下「加入」。"
+          }
+        }
+      }
+    },
     "Waiting in map queue" : {
       "localizations" : {
         "de" : {
@@ -82866,42 +82860,42 @@
         }
       }
     },
-    "Your iPhone stayed on another Wi-Fi network. Keep Bicino nearby and try again." : {
+    "Your iPhone did not join Bicino’s Wi-Fi. Check that Wi-Fi is on and turn off Personal Hotspot. Then try again and tap Join when your iPhone asks." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dein iPhone blieb mit einem anderen WLAN verbunden. Lass Bicino in der Nähe und versuche es erneut."
+            "value" : "Dein iPhone hat sich nicht mit dem WLAN von Bicino verbunden. Prüfe, ob WLAN eingeschaltet ist, und schalte den persönlichen Hotspot aus. Versuche es dann erneut und tippe auf „Verbinden“, wenn dein iPhone fragt."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tu iPhone sigue conectado a otra red Wi-Fi. Mantén Bicino cerca y vuelve a intentarlo."
+            "value" : "Tu iPhone no se conectó a la red Wi-Fi de Bicino. Comprueba que el Wi-Fi esté activado y desactiva «Compartir Internet». Luego vuelve a intentarlo y toca «Conectar» cuando el iPhone te lo pida."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Votre iPhone est resté connecté à un autre réseau Wi-Fi. Gardez Bicino à proximité et réessayez."
+            "value" : "Votre iPhone n’a pas rejoint le Wi-Fi de Bicino. Vérifiez que le Wi-Fi est activé et désactivez le partage de connexion. Réessayez ensuite et touchez « Rejoindre » lorsque votre iPhone le propose."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Il tuo iPhone è rimasto connesso a un’altra rete Wi-Fi. Tieni Bicino vicino e riprova."
+            "value" : "L’iPhone non si è connesso al Wi-Fi di Bicino. Controlla che il Wi-Fi sia attivo e disattiva l’hotspot personale. Poi riprova e tocca «Accedi» quando l’iPhone lo chiede."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你的 iPhone 仍连接着其他无线局域网。请将 Bicino 放在附近并重试。"
+            "value" : "iPhone 未加入 Bicino 的无线局域网。请检查无线局域网是否已打开，并关闭个人热点。然后重试，并在 iPhone 询问时轻点“加入”。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你的 iPhone 仍連接其他 Wi-Fi 網路。請將 Bicino 放在附近並再試一次。"
+            "value" : "iPhone 未加入 Bicino 的 Wi-Fi。請確認 Wi-Fi 已開啟，並關閉個人熱點。然後再試一次，並在 iPhone 詢問時點一下「加入」。"
           }
         }
       }
@@ -88130,46 +88124,6 @@
         }
       }
     },
-    "preparing transfer" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Übertragung wird vorbereitet"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "preparando la transferencia"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "préparation du transfert"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "preparazione del trasferimento"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在准备传输"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在準備傳輸"
-          }
-        }
-      }
-    },
     "public toilet" : {
       "localizations" : {
         "de" : {
@@ -88526,46 +88480,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在要求裝置診斷"
-          }
-        }
-      }
-    },
-    "requesting device transfer mode" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Übertragungsmodus des Geräts wird angefordert"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "solicitando el modo de transferencia del dispositivo"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "demande du mode transfert de l’appareil"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "richiesta della modalità di trasferimento del dispositivo"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在请求设备传输模式"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在要求裝置傳輸模式"
           }
         }
       }

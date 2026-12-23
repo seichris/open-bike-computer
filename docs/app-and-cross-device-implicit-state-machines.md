@@ -416,7 +416,9 @@ rebind.
 association, keep-applied, association accepted); `DeviceNetworkApplyGate` (`:981-1084`,
 explicit resolution enum + four bools); observation gate; coordinator pending applies.
 AlreadyOnTarget / StaleAssociation / ApplyRequested / ApplyCallback / ApplyTimeout(60 s) /
-Observing(12 s) / ProbeWindow(20 s) / Ready / Retry / Terminal. Smell: `keepAppliedConfiguration`
+Observing(12 s) / ProbeWindow(20 s) / Ready / Retry / Terminal. An application accepted
+within 1.5 s without the Join message observes for 6 s and probes three times instead.
+The first settle delay applies only when the app has a saved configuration. Smell: `keepAppliedConfiguration`
 is a `defer`-driven side channel; `lastApplyError` is nulled in two branches; the loop
 breaks from three places with different meanings.
 
@@ -518,7 +520,7 @@ consecutive no-route probes, stale association. Probing → Ready | NonRetryable
 StaleSuspected | Deadline. Contained.
 
 **D-17 Small ones** — `MapTransferStartupPolicy.waitForSession` (`:415-441`, 30 s, never
-renewed); fresh-failure policy (`:1126`, "fresh" = error sequence advanced past the link's
+renewed; ends on a compact `DRDY` or a full `DSTS`, each with its own revision); fresh-failure policy (`:1126`, "fresh" = error sequence advanced past the link's
 first revision); observation gate one-shot; unreadable cleanup record poison bit;
 once-per-device automatic check latch; benchmark window cooldown; rejected handoff count.
 
