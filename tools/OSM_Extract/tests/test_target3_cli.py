@@ -43,6 +43,7 @@ def write_block_cache_identity(
         "geometryBufferMeters": 256,
         "relationRetryBufferMeters": 512,
         "maxGeometryBufferMeters": 2048,
+        "extractionAlgorithmVersion": 2,
         "normalizationAlgorithmVersion": 2,
         "blockEncodingAlgorithmVersion": 2,
         "geometryEngine": {"name": "shapely", "version": "2.0.7"},
@@ -106,121 +107,16 @@ class Target3CLITests(unittest.TestCase):
             )
 
     def test_ogr_untagged_relation_outline_reaches_strict_target_three(self):
-        host_font = next(
-            (path for path in HOST_FONT_CANDIDATES if path.is_file()),
-            None,
-        )
-        self.assertIsNotNone(host_font, "host font fixture is unavailable")
-        if shutil.which("ogr2ogr") is None:
-            self.skipTest("GDAL ogr2ogr is unavailable")
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            prefix = root / "features"
-            source = (
-                ROOT
-                / "tests"
-                / "fixtures"
-                / "untagged_building_relation.osm"
-            )
-            environment = os.environ.copy()
-            environment["PATH"] = os.pathsep.join(
-                (str(pathlib.Path(sys.executable).parent), environment.get("PATH", ""))
-            )
-            environment.update(
-                {
-                    "OBC_LABEL_LATIN_FONT": str(host_font),
-                    "OBC_LABEL_CJK_FONT": str(host_font),
-                }
-            )
-            rules, rules_sha = load_rules(
-                ROOT / "conf" / "building_height_rules.yaml"
-            )
-            source_sha = hashlib.sha256(source.read_bytes()).hexdigest()
-            sample_cells = [
-                (x, y) for x in range(-1, 2) for y in range(-1, 2)
-            ]
-            scope = {
-                "schemaVersion": 1,
-                "policy": {
-                    "policyVersion": 5,
-                    "blockGridVersion": 1,
-                    "blockSizeMeters": 4096,
-                    "selectionSemantics": "complete_blocks_no_selection_edge_clipping",
-                    "relationClosureMode": "source_snapshot_index",
-                    "maxRelationObjectsPerJob": 1_000,
-                    "geometryBufferMeters": 256,
-                    "relationRetryBufferMeters": 512,
-                    "maxGeometryBufferMeters": 2048,
-                },
-                "outputBlocks": [
-                    {"x": 0, "y": 0, "boundsMeters": [0, 0, 4096, 4096]}
-                ],
-                "calibration": {
-                    "cellSizeMeters": rules.cell_size_meters,
-                    "haloCells": rules.halo_cells,
-                    "minimumSamples": rules.minimum_samples,
-                    "sampleCells": [list(cell) for cell in sample_cells],
-                },
-            }
-            scope_sha = hashlib.sha256(canonical_json(scope)).hexdigest()
-            scope_path = root / "scope-plan.json"
-            scope_path.write_bytes(
-                canonical_json({**scope, "scopePlanSha256": scope_sha}) + b"\n"
-            )
-            source_index_result = root / "source-index-result.json"
-            indexed = subprocess.run(
-                [
-                    sys.executable,
-                    str(ROOT / "scripts" / "build_building_source_index.py"),
-                    "--source-pbf",
-                    str(source),
-                    "--source-sha256",
-                    source_sha,
-                    "--cache-root",
-                    str(root / "cache"),
-                    "--result-json",
-                    str(source_index_result),
-                ],
-                cwd=ROOT / "scripts",
-                env=environment,
-                text=True,
-                capture_output=True,
-            )
-            self.assertEqual(indexed.returncode, 0, indexed.stdout + indexed.stderr)
-            source_index_manifest = json.loads(
-                source_index_result.read_text()
-            )["manifestPath"]
-            converted = subprocess.run(
-                [
-                    "bash",
-                    str(ROOT / "scripts" / "pbf_to_geojson.sh"),
-                    "0",
-                    "0",
-                    "0.02",
-                    "0.02",
-                    str(source),
-                    str(prefix),
-                    source_index_manifest,
-                    str(scope_path),
-                    "0",
-                ],
-                cwd=ROOT / "scripts",
-                env=environment,
-                text=True,
-                capture_output=True,
-            )
-            self.assertEqual(
-                converted.returncode,
-                0,
-                converted.stdout + converted.stderr,
+            relation_index, stats = self._run_strict_target_three(
+                root, "untagged_building_relation.osm"
             )
             lines = json.loads((root / "features_lines.geojson").read_text())
             self.assertIn(
                 "10",
                 {str(item["properties"].get("osm_id")) for item in lines["features"]},
             )
-            relation_path = root / "features_building_relations.json"
-            relation_index = json.loads(relation_path.read_text())
             self.assertEqual(relation_index["partParents"], {"w20": "w10"})
             self.assertEqual(
                 relation_index["parentTags"]["w10"]["height"],
@@ -234,71 +130,226 @@ class Target3CLITests(unittest.TestCase):
                 relation_index["closureAudit"]["closureNodeCount"],
                 8,
             )
-
-            calibration_cache = CalibrationCache(
-                root / "cache",
-                CalibrationIdentity(
-                    source_snapshot_sha256=source_sha,
-                    rules_sha256=rules_sha,
-                    building_profile_version=1,
-                    cell_size_meters=rules.cell_size_meters,
-                    halo_cells=rules.halo_cells,
-                    minimum_samples=rules.minimum_samples,
-                ),
-            )
-            calibration_cache.materialize_cells(sample_cells, {})
-            block_cache_identity = write_block_cache_identity(
-                root,
-                source_sha,
-                rules_sha,
-                calibration_cache.key,
-                calibration_cache.key_root / "manifest.json",
-            )
-            output = root / "map"
-            rendered = subprocess.run(
-                [
-                    sys.executable,
-                    str(ROOT / "scripts" / "extract_features.py"),
-                    "0",
-                    "0",
-                    "0.02",
-                    "0.02",
-                    str(prefix),
-                    str(output),
-                    "--renderer-format",
-                    "3",
-                    "--preferred-language",
-                    "en",
-                    "--scope-plan",
-                    str(scope_path),
-                    "--calibration-manifest",
-                    str(calibration_cache.key_root / "manifest.json"),
-                    "--calibration-source-sha256",
-                    source_sha,
-                    "--building-block-cache-root",
-                    str(root / "block-cache"),
-                    "--building-block-cache-identity",
-                    str(block_cache_identity),
-                ],
-                cwd=ROOT / "scripts",
-                env=environment,
-                text=True,
-                capture_output=True,
-            )
-            self.assertEqual(
-                rendered.returncode,
-                0,
-                rendered.stdout + rendered.stderr,
-            )
-            stats = json.loads(
-                next(
-                    line for line in rendered.stdout.splitlines()
-                    if line.startswith("BUILDING_STATS:")
-                ).removeprefix("BUILDING_STATS:")
-            )
+            self.assertNotIn("relationOuterWays", relation_index)
+            self.assertFalse((root / "features_relation_outers.geojson").exists())
             self.assertEqual(stats["partCount"], 1)
             self.assertEqual(stats["relationAssociationCount"], 1)
-            self.assertTrue(list(output.rglob("*.fmb")))
+
+    def test_buildings_outlining_a_campus_multipolygon_survive_conversion(self):
+        # GDAL hides the closed outer ways of an assembled non-building
+        # multipolygon. Before restoration the explicit outline w10 was
+        # missing and strict target three failed building_relation_incomplete.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            relation_index, stats = self._run_strict_target_three(
+                root, "campus_outer_building_relation.osm"
+            )
+            polygons = json.loads((root / "features_polygons.geojson").read_text())
+            self.assertEqual(
+                {
+                    str(item["properties"].get("osm_id"))
+                    for item in polygons["features"]
+                    if item["properties"].get("osm_id")
+                },
+                {"200"},
+            )
+            self.assertFalse(
+                any(item["properties"].get("osm_way_id") for item in polygons["features"])
+            )
+            self.assertEqual(
+                relation_index["relationOuterWays"],
+                {"w10": ["r200"], "w30": ["r200"]},
+            )
+            restored = json.loads(
+                (root / "features_relation_outers.geojson").read_text()
+            )
+            self.assertEqual(
+                sorted(
+                    item["properties"]["osm_way_id"] for item in restored["features"]
+                ),
+                ["10", "30"],
+            )
+            self.assertTrue(
+                all(
+                    item["geometry"]["type"] == "MultiPolygon"
+                    for item in restored["features"]
+                )
+            )
+            self.assertFalse((root / "features_relation_outers.osm.pbf").exists())
+            self.assertEqual(relation_index["partParents"], {"w20": "w10"})
+            self.assertEqual(stats["partCount"], 1)
+            self.assertEqual(stats["relationAssociationCount"], 1)
+            self.assertEqual(stats["sourceCount"], 3)
+            self.assertEqual(stats["outlineCount"], 2)
+
+    def _run_strict_target_three(self, root, fixture_name):
+        host_font = next(
+            (path for path in HOST_FONT_CANDIDATES if path.is_file()),
+            None,
+        )
+        self.assertIsNotNone(host_font, "host font fixture is unavailable")
+        if shutil.which("ogr2ogr") is None:
+            self.skipTest("GDAL ogr2ogr is unavailable")
+        prefix = root / "features"
+        source = ROOT / "tests" / "fixtures" / fixture_name
+        environment = os.environ.copy()
+        environment["PATH"] = os.pathsep.join(
+            (str(pathlib.Path(sys.executable).parent), environment.get("PATH", ""))
+        )
+        environment.update(
+            {
+                "OBC_LABEL_LATIN_FONT": str(host_font),
+                "OBC_LABEL_CJK_FONT": str(host_font),
+            }
+        )
+        rules, rules_sha = load_rules(
+            ROOT / "conf" / "building_height_rules.yaml"
+        )
+        source_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+        sample_cells = [
+            (x, y) for x in range(-1, 2) for y in range(-1, 2)
+        ]
+        scope = {
+            "schemaVersion": 1,
+            "policy": {
+                "policyVersion": 5,
+                "blockGridVersion": 1,
+                "blockSizeMeters": 4096,
+                "selectionSemantics": "complete_blocks_no_selection_edge_clipping",
+                "relationClosureMode": "source_snapshot_index",
+                "maxRelationObjectsPerJob": 1_000,
+                "geometryBufferMeters": 256,
+                "relationRetryBufferMeters": 512,
+                "maxGeometryBufferMeters": 2048,
+            },
+            "outputBlocks": [
+                {"x": 0, "y": 0, "boundsMeters": [0, 0, 4096, 4096]}
+            ],
+            "calibration": {
+                "cellSizeMeters": rules.cell_size_meters,
+                "haloCells": rules.halo_cells,
+                "minimumSamples": rules.minimum_samples,
+                "sampleCells": [list(cell) for cell in sample_cells],
+            },
+        }
+        scope_sha = hashlib.sha256(canonical_json(scope)).hexdigest()
+        scope_path = root / "scope-plan.json"
+        scope_path.write_bytes(
+            canonical_json({**scope, "scopePlanSha256": scope_sha}) + b"\n"
+        )
+        source_index_result = root / "source-index-result.json"
+        indexed = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts" / "build_building_source_index.py"),
+                "--source-pbf",
+                str(source),
+                "--source-sha256",
+                source_sha,
+                "--cache-root",
+                str(root / "cache"),
+                "--result-json",
+                str(source_index_result),
+            ],
+            cwd=ROOT / "scripts",
+            env=environment,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(indexed.returncode, 0, indexed.stdout + indexed.stderr)
+        source_index_manifest = json.loads(
+            source_index_result.read_text()
+        )["manifestPath"]
+        converted = subprocess.run(
+            [
+                "bash",
+                str(ROOT / "scripts" / "pbf_to_geojson.sh"),
+                "0",
+                "0",
+                "0.02",
+                "0.02",
+                str(source),
+                str(prefix),
+                source_index_manifest,
+                str(scope_path),
+                "0",
+            ],
+            cwd=ROOT / "scripts",
+            env=environment,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(
+            converted.returncode,
+            0,
+            converted.stdout + converted.stderr,
+        )
+        relation_path = root / "features_building_relations.json"
+        relation_index = json.loads(relation_path.read_text())
+
+        calibration_cache = CalibrationCache(
+            root / "cache",
+            CalibrationIdentity(
+                source_snapshot_sha256=source_sha,
+                rules_sha256=rules_sha,
+                building_profile_version=1,
+                cell_size_meters=rules.cell_size_meters,
+                halo_cells=rules.halo_cells,
+                minimum_samples=rules.minimum_samples,
+            ),
+        )
+        calibration_cache.materialize_cells(sample_cells, {})
+        block_cache_identity = write_block_cache_identity(
+            root,
+            source_sha,
+            rules_sha,
+            calibration_cache.key,
+            calibration_cache.key_root / "manifest.json",
+        )
+        output = root / "map"
+        rendered = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts" / "extract_features.py"),
+                "0",
+                "0",
+                "0.02",
+                "0.02",
+                str(prefix),
+                str(output),
+                "--renderer-format",
+                "3",
+                "--preferred-language",
+                "en",
+                "--scope-plan",
+                str(scope_path),
+                "--calibration-manifest",
+                str(calibration_cache.key_root / "manifest.json"),
+                "--calibration-source-sha256",
+                source_sha,
+                "--building-block-cache-root",
+                str(root / "block-cache"),
+                "--building-block-cache-identity",
+                str(block_cache_identity),
+            ],
+            cwd=ROOT / "scripts",
+            env=environment,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(
+            rendered.returncode,
+            0,
+            rendered.stdout + rendered.stderr,
+        )
+        stats = json.loads(
+            next(
+                line for line in rendered.stdout.splitlines()
+                if line.startswith("BUILDING_STATS:")
+            ).removeprefix("BUILDING_STATS:")
+        )
+        self.assertTrue(list(output.rglob("*.fmb")))
+        return relation_index, stats
 
     def test_target_three_cli_emits_closed_line_parts_and_edge_blocks(self):
         host_font = next(

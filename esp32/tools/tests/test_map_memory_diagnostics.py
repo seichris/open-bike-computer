@@ -38,7 +38,7 @@ class MapMemoryDiagnosticsTests(unittest.TestCase):
     def test_variable_frame_scratch_uses_psram(self):
         for declaration in (
             "PsramAllocator<map_projection::GroundPoint>>",
-            "std::vector<uint8_t, PsramAllocator<uint8_t>> visited",
+            "std::vector<uint8_t, PsramAllocator<uint8_t>> reached",
             "std::vector<uint8_t, PsramAllocator<uint8_t>> admission",
         ):
             self.assertIn(declaration, MAP_RENDERER_SOURCE)

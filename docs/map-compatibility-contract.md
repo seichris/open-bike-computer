@@ -127,6 +127,11 @@ capability bits. A durable POI map on stock firmware is refused before upload
 with "This Bicino's firmware can't read this map's features". That
 message never points to a firmware build.
 
+Maps with [FMD1 building pages](fmd-building-pages.md) are outside the
+contract. They need the `building-pages` reader feature and firmware 0.3.8,
+carry no marker, and come only from the development channel until each board
+passes the page gates. Bikes without the feature refuse them in the same way.
+
 ## How each component applies the contract
 
 - **Producer.** The worker stamps the marker only for a registered profile that

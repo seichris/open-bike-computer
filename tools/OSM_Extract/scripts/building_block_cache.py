@@ -16,6 +16,7 @@ from typing import Any, Callable, Mapping
 import shapely
 
 from building_calibration_cache import canonical_json
+from map_format import MapFormatError, building_pages_metadata
 
 
 BUILDING_BLOCK_CACHE_SCHEMA_VERSION = 1
@@ -37,6 +38,21 @@ _BLOCK_STATS_KEYS = {
     "classDefaultHeightCount",
     "sectionBytes",
 }
+# Present only on a block whose records were coalesced to fit the FMB v4
+# per-block limits, so a cache hit still reports that coalescing. Blocks
+# within the limits keep exactly the keys above.
+_BLOCK_COALESCING_STATS_KEYS = {
+    "coalescedRecordCount",
+    "coalescedSourceRecordCount",
+}
+# Present only on a block stored as FMD1 building pages: its cached section
+# is then the sidecar (every record), and the block keeps an empty section.
+_BLOCK_PAGING_STATS_KEYS = {"buildingPageCount"}
+_ALLOWED_BLOCK_STATS_KEY_SETS = (
+    _BLOCK_STATS_KEYS,
+    _BLOCK_STATS_KEYS | _BLOCK_COALESCING_STATS_KEYS,
+    _BLOCK_STATS_KEYS | _BLOCK_PAGING_STATS_KEYS,
+)
 
 
 class BuildingBlockCacheError(RuntimeError):
@@ -93,6 +109,7 @@ def load_building_block_cache_identity(path: str | Path) -> dict[str, Any]:
             <= body["maxGeometryBufferMeters"]
         )
         or any(not _SHA256_RE.fullmatch(str(item or "")) for item in hashes)
+        or not _positive_int(body.get("extractionAlgorithmVersion"))
         or not _positive_int(body.get("normalizationAlgorithmVersion"))
         or not _positive_int(body.get("blockEncodingAlgorithmVersion"))
         or body.get("geometryEngine")
@@ -179,6 +196,7 @@ class BuildingBlockCache:
                 if not isinstance(section, bytes) or not section:
                     raise BuildingBlockCacheError("building block section is invalid")
                 stats = self._validate_stats(raw_stats, len(section))
+                self._validate_paging(section, stats)
                 section_sha256 = hashlib.sha256(section).hexdigest()
                 relative_section_path = f"sections/{section_sha256}.bin"
                 section_path = self.namespace / relative_section_path
@@ -291,13 +309,15 @@ class BuildingBlockCache:
             or hashlib.sha256(payload).hexdigest() != section["sha256"]
         ):
             raise BuildingBlockCacheError("building block section is corrupt")
+        self._validate_paging(payload, stats)
         return payload
 
     @staticmethod
     def _validate_stats(value: Any, section_bytes: int) -> dict[str, int]:
         if (
             not isinstance(value, Mapping)
-            or set(value) != _BLOCK_STATS_KEYS
+            or set(value)
+            not in _ALLOWED_BLOCK_STATS_KEY_SETS
             or any(
                 isinstance(item, bool) or not isinstance(item, int) or item < 0
                 for item in value.values()
@@ -314,9 +334,33 @@ class BuildingBlockCache:
                 )
             )
             != value.get("recordCount")
+            or (
+                "coalescedRecordCount" in value
+                and not (
+                    1 <= value["coalescedRecordCount"] <= value["recordCount"]
+                    and value["coalescedSourceRecordCount"]
+                    >= 2 * value["coalescedRecordCount"]
+                )
+            )
         ):
             raise BuildingBlockCacheError("building block statistics are invalid")
-        return {key: int(value[key]) for key in sorted(_BLOCK_STATS_KEYS)}
+        return {key: int(value[key]) for key in sorted(value)}
+
+    @staticmethod
+    def _validate_paging(section: bytes, stats: Mapping[str, int]) -> None:
+        """Check that a paged entry holds FMD1 pages covering every record."""
+        if "buildingPageCount" not in stats:
+            return
+        try:
+            metadata = building_pages_metadata(section)
+        except MapFormatError as exc:
+            raise BuildingBlockCacheError("building block pages are invalid") from exc
+        if (
+            metadata["buildingPages"] != stats["buildingPageCount"]
+            or metadata["buildings"] != stats["recordCount"]
+            or metadata["buildingPoints"] != stats["pointCount"]
+        ):
+            raise BuildingBlockCacheError("building block pages differ from statistics")
 
     @staticmethod
     def _block_coordinates(min_x: int, min_y: int) -> tuple[int, int]:

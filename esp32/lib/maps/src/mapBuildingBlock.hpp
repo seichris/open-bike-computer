@@ -104,6 +104,8 @@ class PackedBlock {
 public:
   bool index(const map_block_format::ValidatedBlock &block,
              bool (*cancelled)());
+  // Indexes a standalone, already validated building section (an FMD1 page).
+  bool indexSection(const uint8_t *section, size_t length, bool (*cancelled)());
   size_t size() const { return offsets_.size(); }
   PackedBuilding operator[](size_t index) const;
   Stats stats;

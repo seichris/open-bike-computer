@@ -73,7 +73,9 @@ def build_equivalence_record_from_zip(
                         "ZIP contains an unsafe or duplicate entry path"
                     )
                 names.add(name)
-                if info.is_dir() or not name.endswith(".fmb"):
+                # FMD1 building pages carry a paged block's buildings, so
+                # equivalence covers them beside the blocks.
+                if info.is_dir() or not name.endswith((".fmb", ".fmd")):
                     continue
                 payload = archive.read(info)
                 if not payload:
@@ -88,7 +90,7 @@ def build_equivalence_record_from_zip(
             f"unable to read ZIP artifact: {path}"
         ) from exc
 
-    if not fmb_hashes:
+    if not any(name.endswith(".fmb") for name in fmb_hashes):
         raise BuildingEquivalenceError("ZIP contains no FMB entries")
     return {
         "fmbSha256ByPath": dict(sorted(fmb_hashes.items())),
@@ -113,7 +115,7 @@ def _hashes(value: Any, label: str) -> dict[str, str]:
             or not path
             or "\\" in path
             or path.startswith("/")
-            or not path.endswith(".fmb")
+            or not path.endswith((".fmb", ".fmd"))
             or any(part in {"", ".", ".."} for part in parts)
             or not isinstance(digest, str)
             or _SHA256.fullmatch(digest) is None

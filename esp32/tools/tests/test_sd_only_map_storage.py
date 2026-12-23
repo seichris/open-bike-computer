@@ -100,8 +100,10 @@ RENDERER_ENTRY_POINTS = (
 
 def renderer_harness(mutate=None):
     maps = source("lib/maps/src/maps.cpp")
-    renderer = "".join(definition(maps, signature)
-                       for signature in RENDERER_ENTRY_POINTS)
+    renderer = between(maps, "struct Maps::MapReadBuffer {",
+                       "bool Maps::refreshBuildingPages(")
+    renderer += "".join(definition(maps, signature)
+                        for signature in RENDERER_ENTRY_POINTS)
     if mutate is not None:
         renderer = mutate(renderer)
     harness = source("tools/tests/map_storage_boundary_harness.cpp")

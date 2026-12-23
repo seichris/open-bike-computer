@@ -46,7 +46,7 @@ CORNER_CONTACT_ROAD = [
 
 def block_box(min_x, min_y):
     # The exact block geometry extract_features.py clips with.
-    return box(min_x, min_y, min_x + 4095, min_y + 4096)
+    return box(min_x, min_y, min_x + 4096, min_y + 4096)
 
 
 def expected_line_parts(line, block):
