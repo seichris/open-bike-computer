@@ -101,10 +101,10 @@ bool decode(const map_block_format::ValidatedBlock &block, uint16_t polylineCoun
   if (polylineCount != std::numeric_limits<uint16_t>::max() &&
       block.polylineCount() != polylineCount)
     return fail(error, "FMB geometry/label boundary mismatch");
-  const uint8_t *data = block.data();
-  output.stringCount = le16(data + strings.offset);
+  output.stringCount = le16(block.bytes(SectionType::Strings));
   const auto runs = block.section(SectionType::ShapedRuns);
-  size_t cursor = runs.offset;
+  const uint8_t *data = block.bytes(SectionType::ShapedRuns);
+  size_t cursor = 0;
   const size_t runEnd = cursor + runs.length;
   const uint16_t runCount = le16(data + cursor);
   cursor += 2;
@@ -128,7 +128,8 @@ bool decode(const map_block_format::ValidatedBlock &block, uint16_t polylineCoun
     return fail(error, "invalid FMB shaped-run table");
 
   const auto labels = block.section(SectionType::RoadLabels);
-  cursor = labels.offset;
+  data = block.bytes(SectionType::RoadLabels);
+  cursor = 0;
   const size_t labelEnd = cursor + labels.length;
   output.profileFingerprint = le32(data + cursor);
   const uint16_t labelCount = le16(data + cursor + 4);

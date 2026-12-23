@@ -88,16 +88,49 @@ union of the page's record bounds. The whole file is at most 16 MiB. A paged
 | Backend (`map_artifact_validation.validate_fmd1`) | Full validation of every page and record. Requires the sibling `.fmb` with 0 inline buildings. Counts page records into the signed `buildings` summary and the topography receipt. |
 | Firmware install (`map_building_pages::StreamValidator`) | Streams header, directory, per-page CRC-32 and section headers. Accepts `.fmd` only directly after its `.fmb` and only when `MAP_BUILDING_PAGES_RUNTIME_ENABLED`. |
 | Firmware activation (`map_transfer.cpp`) | Validates every page completely and adds page records and provenance to the totals checked against the signed manifest. |
-| Firmware renderer (`Maps::refreshBuildingPages`) | Reads the directory with the block, then keeps the pages that reach the view (plus a quarter-view margin), nearest first, within 1 MiB. The nearest page is always kept. Each page is CRC-checked and fully validated before indexing. A page that fails is skipped and logged. |
+| Firmware renderer (`Maps::refreshBuildingPages`) | Reads the directory with the block, then keeps the pages that reach the view (plus a quarter-view margin), nearest first, within 1 MiB and the free memory. Each page is CRC-checked and fully validated before indexing. A page that fails is skipped and logged. |
 | iOS (`BikeMapStreamFormat`) | Admits `.fmd` up to 16 MiB beside its `.fmb`, checks the `FMD1` header, and derives the `building-pages` reader feature. |
 
 Renderer cost per frame does not change: the renderer considers the nearest
 384 candidates and admits at most 96 records, whatever the source. If the
-pages that reach a view ever exceed the 1 MiB residency budget, the nearest
-pages are drawn and the farthest wait until the view moves closer; the map
+pages that reach a view ever exceed the 1 MiB residency budget or the free
+memory, the nearest pages are drawn and the farthest wait until the view moves closer; the map
 never fails to draw. In the Havana regression the largest view needs 632 KB.
-Unpaged blocks keep their record keys, so their draw order and pixels are
-unchanged. Paged records use the key `(page + 1) << 15 | record`.
+Buildings of an unpaged block keep their record number as key, whichever band
+holds them, so their draw order and pixels are unchanged. Paged records use the key `(page + 1) << 15 | record`.
+
+## How the renderer holds buildings
+
+A view can touch four blocks at once, and an ordinary dense city block is about
+1 MB. Holding whole files took up to 4.6 MB at a block corner in Central
+London, more than a 1.75-inch board has left, so the map showed "Map memory
+low" there. The renderer therefore never keeps a block file
+(`mapBlockStream.hpp`). It reads each `.fmb` once from front to back, validates
+every byte, and keeps:
+
+- streets and areas, in segments of at most 32 KiB (or one larger record);
+- the decoded labels, contours and POIs, whose file bytes are dropped after
+  decoding;
+- for the buildings only a directory of where they are.
+
+This needs no change to maps: it applies to every installed `.fmb`, on every
+firmware profile. Producers write building records in west-to-east order, so
+the reader cuts the section into runs of about 24 KiB, each a narrow
+north-south strip, and each run into four bands of 1,024 m. A band is loaded
+and dropped like an FMD1 page, by the same code and under the same budget. Its
+run is read again from the `.fmb` and must match the CRC-32 taken when the
+block was validated. Another record order would only make the bands wider.
+
+Pages and bands are detail the view can do without for a moment, so they give
+way to everything else:
+
+- 512 KiB of external memory stays free for drawing;
+- cached blocks outside the view are dropped to make room for them;
+- after that the farthest pages wait;
+- when a visible block itself cannot be allocated, all of them are released
+  first.
+
+Moving within blocks that are already loaded refreshes them as well.
 
 ## Compatibility
 

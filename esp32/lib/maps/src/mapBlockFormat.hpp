@@ -54,27 +54,36 @@ struct Section {
   uint32_t length = 0;
 };
 
-// Borrows one complete FMB buffer. Its owner must keep the bytes alive and
-// unchanged until every decoder using the view has returned.
+class StreamValidator;
+
+// Borrows the sections of one valid FMB block. Their owner must keep the bytes
+// alive and unchanged until every decoder using the view has returned.
 class ValidatedBlock {
 public:
   static std::optional<ValidatedBlock> parse(const uint8_t *data, size_t size,
                                              bool (*cancelled)() = nullptr,
                                              bool *wasCancelled = nullptr);
-  const uint8_t *data() const { return data_; }
-  uint8_t version() const { return data_[3]; }
+  // The view of a block read as a stream (mapBlockStream.hpp). `sections` is
+  // the file from its first section to its end with the building section left
+  // out, which this view reports as absent. Empty unless the whole file passed
+  // `validator`.
+  static std::optional<ValidatedBlock>
+  withoutBuildings(const StreamValidator &validator, const uint8_t *sections);
+  uint8_t version() const { return version_; }
   uint16_t polylineCount() const { return polylineCount_; }
-  // A zero length denotes a section absent in this format version.
+  // Position in the file. A zero length denotes a section absent in this
+  // format version.
   Section section(SectionType type) const;
+  // First byte of a present section, nullptr for an absent one.
+  const uint8_t *bytes(SectionType type) const;
 
 private:
-  ValidatedBlock(const uint8_t *data, size_t directoryOffset,
-                 uint16_t polylineCount)
-      : data_(data), directoryOffset_(directoryOffset),
-        polylineCount_(polylineCount) {}
-  const uint8_t *data_;
-  size_t directoryOffset_;
-  uint16_t polylineCount_;
+  static constexpr size_t kSections = 6;
+  ValidatedBlock() = default;
+  uint8_t version_ = 0;
+  uint16_t polylineCount_ = 0;
+  Section sections_[kSections] = {};
+  const uint8_t *bytes_[kSections] = {};
 };
 
 class StreamValidator {
@@ -83,6 +92,11 @@ public:
   bool feed(const uint8_t *data, size_t size);
   bool finish();
   bool failed() const { return failed_; }
+  // Offset of the section directory; 0 until all geometry was seen, and in
+  // versions without sections.
+  size_t extensionStart() const { return v3DirectoryStart_; }
+  // Zero length until the whole directory was accepted.
+  Section section(SectionType type) const;
 
 private:
   friend class ValidatedBlock;

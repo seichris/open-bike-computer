@@ -358,7 +358,10 @@ public:
   void cancelNearbySearch() {}
   void pauseNearbySearchOnStorageOwner() { activeNearbyCursor.reset(); }
   void discardReadyRenderResult() { readyRenderResultValid = false; }
-  MapBlock *readMapBlockBinary(std::unique_ptr<char, decltype(&free)>, size_t) {
+  using MapFile = std::unique_ptr<char, decltype(&free)>;
+  struct MapReadBuffer;
+  MapBlock *readMapBlockBinary(int, size_t, const std::string &, uint32_t &);
+  MapBlock *validBlock() {
     auto *block = new MapBlock();
     block->formatVersion = binaryFormatVersion;
     block->readCode = map_probe_diagnostics::Code::Ok;
@@ -396,6 +399,10 @@ public:
 #define opendir(...) countedOpendir(__VA_ARGS__)
 #define readdir(...) countedReaddir(__VA_ARGS__)
 // PRODUCTION_RENDERER
+Maps::MapBlock *Maps::readMapBlockBinary(int, size_t, const std::string &, uint32_t &) {
+  MapReadBuffer staging(0); // Production allocates its read buffer first.
+  return validBlock();
+}
 #undef readdir
 #undef opendir
 #undef stat

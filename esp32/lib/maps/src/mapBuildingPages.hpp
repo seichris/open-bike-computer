@@ -42,9 +42,18 @@ constexpr size_t kMaximumFileBytes = 16U * 1024U * 1024U;
 constexpr size_t kMaximumDirectoryBytes =
     kHeaderBytes + kEntryBytes * static_cast<size_t>(kMaximumPages);
 // Renderer residency budget across every cached block. The nearest page is
-// always admitted (it is at most kMaximumPageBytes), farther ones only while
-// the budget lasts.
+// always chosen (it is at most kMaximumPageBytes), farther ones only while
+// the budget lasts. Loading also needs pageFitsMemory.
 constexpr size_t kResidentBudgetBytes = 1024U * 1024U;
+// External memory left free for drawing the frame once pages are resident.
+// Pages are optional detail: a view short of memory shows fewer buildings
+// instead of no map.
+constexpr size_t kWorkingHeadroomBytes = 512U * 1024U;
+
+inline bool pageFitsMemory(size_t freeBytes, size_t largestBlock, size_t length) {
+  return largestBlock >= length && freeBytes >= kWorkingHeadroomBytes &&
+         freeBytes - kWorkingHeadroomBytes >= length;
+}
 // A rendered building is keyed by source and record. Source 0 is the
 // block's own building section (up to the dense limit of 20,480 records);
 // page p is source p + 1.
@@ -70,6 +79,20 @@ struct PageEntry {
   int16_t minY = 0;
   int16_t maxX = 0;
   int16_t maxY = 0;
+};
+
+constexpr size_t kSectionHeaderBytes = 8;
+constexpr uint8_t kNoBand = 0xFF;
+
+// A piece of a block's buildings the renderer can load by itself: a page of
+// the FMD1 sidecar, or one band of a run of records inside the block's own
+// building section (mapBlockStream.hpp). For a band, `entry` gives the run's
+// byte range and checksum and the band's own record count and bounds.
+struct StoredPage {
+  PageEntry entry;
+  uint32_t residentBytes = 0;
+  uint16_t firstRecord = 0;
+  uint8_t band = kNoBand;
 };
 
 struct Directory {

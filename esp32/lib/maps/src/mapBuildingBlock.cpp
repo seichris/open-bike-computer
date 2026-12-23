@@ -47,7 +47,8 @@ bool PackedBlock::index(const map_block_format::ValidatedBlock &block,
   const auto section = block.section(map_block_format::SectionType::Buildings);
   if (section.length == 0)
     return true;
-  return indexSection(block.data() + section.offset, section.length, cancelled);
+  return indexSection(block.bytes(map_block_format::SectionType::Buildings),
+                      section.length, cancelled);
 }
 
 bool PackedBlock::indexSection(const uint8_t *section, size_t length,
@@ -119,8 +120,8 @@ bool decode(const map_block_format::ValidatedBlock &block, Block &output,
   const auto section = block.section(map_block_format::SectionType::Buildings);
   if (section.length == 0)
     return true;
-  const uint8_t *data = block.data();
-  size_t cursor = section.offset;
+  const uint8_t *data = block.bytes(map_block_format::SectionType::Buildings);
+  size_t cursor = 0;
   const size_t end = cursor + section.length;
   const uint16_t count = le16(data + cursor);
   cursor += 8;

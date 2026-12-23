@@ -40,8 +40,8 @@ bool decode(const map_block_format::ValidatedBlock &block, Block &output,
   const auto section = block.section(map_block_format::SectionType::Pois);
   if (section.length == 0)
     return true;
-  const uint8_t *data = block.data();
-  size_t cursor = section.offset;
+  const uint8_t *data = block.bytes(map_block_format::SectionType::Pois);
+  size_t cursor = 0;
   const size_t end = cursor + section.length;
   output.stats.sectionOffset = section.offset;
   output.stats.sectionBytes = section.length;

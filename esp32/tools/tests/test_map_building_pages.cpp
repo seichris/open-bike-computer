@@ -320,6 +320,18 @@ void testResidencyIsBoundedAndNearestFirst() {
   assert(pages::distanceSquaredToBounds(13, 14, 0, 0, 10, 10) == 25.0);
 }
 
+void testPagesLeaveDrawingHeadroom() {
+  constexpr size_t kPage = 64U * 1024U;
+  constexpr size_t kNeeded = pages::kWorkingHeadroomBytes + kPage;
+  assert(pages::pageFitsMemory(kNeeded, kPage, kPage));
+  assert(!pages::pageFitsMemory(kNeeded - 1U, kPage, kPage));
+  // Free memory in smaller pieces cannot hold the page.
+  assert(!pages::pageFitsMemory(8U * kNeeded, kPage - 1U, kPage));
+  // No underflow when even the headroom is gone.
+  assert(!pages::pageFitsMemory(0, 0, 0));
+  assert(pages::pageFitsMemory(pages::kWorkingHeadroomBytes, 0, 0));
+}
+
 void testRecordKeys() {
   // Unpaged blocks keep their plain record index, so their draw order and
   // pixels are unchanged.
@@ -346,6 +358,7 @@ int main() {
   testPointLimitPerPage();
   testCorruptionIsRejected();
   testResidencyIsBoundedAndNearestFirst();
+  testPagesLeaveDrawingHeadroom();
   testRecordKeys();
   testInstallValidatorFollowsTheRuntimeGate();
   std::cout << "map building pages tests passed (runtime="

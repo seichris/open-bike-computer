@@ -1,4 +1,5 @@
 #include "../../lib/maps/src/mapBlockFormat.hpp"
+#include "../../lib/maps/src/mapBlockStream.hpp"
 #include "../../lib/maps/src/mapBuildingBlock.hpp"
 #include "../../lib/maps/src/mapByteOrder.hpp"
 #include "../../lib/maps/src/mapContourBlock.hpp"
@@ -223,6 +224,194 @@ static void checkSharedBlock(const std::vector<uint8_t> &bytes,
   assert(!map_contour_block::decode(*block, contours, [] { return true; }));
 }
 
+static bool feedAll(map_block_stream::BlockStream &stream,
+                    const std::vector<uint8_t> &bytes, size_t chunk) {
+  for (size_t offset = 0; offset < bytes.size(); offset += chunk)
+    if (!stream.feed(bytes.data() + offset, std::min(chunk, bytes.size() - offset)))
+      return false;
+  return true;
+}
+
+// Reading a block as a stream must keep the same geometry, sections and
+// buildings as reading it whole, wherever the chunks are cut.
+static void checkStream(const std::vector<uint8_t> &bytes) {
+  using map_block_format::SectionType;
+  using map_building_pages::detail::le16;
+  const auto whole = map_block_format::ValidatedBlock::parse(bytes.data(), bytes.size());
+  assert(whole);
+  for (const size_t chunk : {size_t{1}, size_t{7}, size_t{1024}, bytes.size()}) {
+    map_block_stream::BlockStream stream(bytes.size());
+    assert(feedAll(stream, bytes, chunk));
+    const auto view = stream.finish();
+    assert(view && view->version() == whole->version() &&
+           view->polylineCount() == whole->polylineCount());
+    // Moving the geometry out must keep its record pointers valid.
+    const auto geometry = std::move(stream.geometry);
+    assert(geometry.version() == whole->version());
+    size_t offset = 4;
+    for (const bool line : {false, true}) {
+      const auto &records = line ? geometry.polylines() : geometry.polygons();
+      assert(records.size() == le16(bytes.data() + offset));
+      offset += 2;
+      for (const uint8_t *record : records) {
+        const size_t head = (whole->version() >= 2 ? 14U : 13U) + (line ? 1U : 0U);
+        const size_t size = head + 4U * le16(bytes.data() + offset + head - 2U);
+        assert(std::equal(record, record + size, bytes.data() + offset));
+        offset += size;
+      }
+    }
+    for (const auto type : {SectionType::Strings, SectionType::ShapedRuns,
+                            SectionType::RoadLabels, SectionType::Contours,
+                            SectionType::Pois}) {
+      const auto section = whole->section(type);
+      assert(view->section(type).length == section.length);
+      if (section.length != 0)
+        assert(std::equal(whole->bytes(type), whole->bytes(type) + section.length,
+                          view->bytes(type)));
+    }
+    assert(view->section(SectionType::Buildings).length == 0 &&
+           view->bytes(SectionType::Buildings) == nullptr);
+
+    // The pages hold every building once, unchanged, under its own number.
+    map_building_block::PackedBlock inlineBuildings;
+    assert(inlineBuildings.index(*whole, nullptr));
+    const auto &index = stream.buildings;
+    assert(index.stats.records == inlineBuildings.stats.records &&
+           index.stats.rings == inlineBuildings.stats.rings &&
+           index.stats.points == inlineBuildings.stats.points &&
+           index.stats.provenance == inlineBuildings.stats.provenance);
+    std::vector<unsigned> seen(inlineBuildings.size(), 0);
+    for (const auto &page : index.pages) {
+      const uint8_t *run = bytes.data() + page.entry.offset;
+      std::vector<uint8_t> section(page.residentBytes);
+      std::vector<uint16_t> records;
+      assert(map_block_stream::extractPage(run, page.entry.length, page, section.data(),
+                                           records));
+      assert(std::is_sorted(records.begin(), records.end()));
+      map_building_block::PackedBlock packed;
+      assert(packed.indexSection(section.data(), section.size(), nullptr));
+      assert(packed.size() == page.entry.records && packed.size() == records.size());
+      int16_t bounds[4] = {INT16_MAX, INT16_MAX, INT16_MIN, INT16_MIN};
+      for (size_t item = 0; item < records.size(); ++item) {
+        ++seen[records[item]];
+        const auto stored = packed[item];
+        const auto original = inlineBuildings[records[item]];
+        const uint8_t *end = original.rings.bytes;
+        for (auto ring = original.rings.begin(); ring != original.rings.end(); ++ring)
+          end = ring.bytes + 4U + 4U * le16(ring.bytes) + (le16(ring.bytes) + 7U) / 8U;
+        assert(std::equal(original.rings.bytes - 18, end, stored.rings.bytes - 18));
+        bounds[0] = std::min(bounds[0], stored.minX);
+        bounds[1] = std::min(bounds[1], stored.minY);
+        bounds[2] = std::max(bounds[2], stored.maxX);
+        bounds[3] = std::max(bounds[3], stored.maxY);
+      }
+      assert(bounds[0] == page.entry.minX && bounds[1] == page.entry.minY &&
+             bounds[2] == page.entry.maxX && bounds[3] == page.entry.maxY);
+
+      // A file that changed since the block was validated is refused.
+      std::vector<uint8_t> changed(run, run + page.entry.length);
+      changed.back() ^= 1;
+      assert(!map_block_stream::extractPage(changed.data(), changed.size(), page,
+                                            section.data(), records));
+      assert(!map_block_stream::extractPage(run, page.entry.length - 1U, page,
+                                            section.data(), records));
+    }
+    assert(std::all_of(seen.begin(), seen.end(), [](unsigned count) { return count == 1; }));
+  }
+
+  // Every cut-off, altered or extended file is refused.
+  for (size_t size = 0; size < bytes.size(); size += std::max<size_t>(1, bytes.size() / 400)) {
+    map_block_stream::BlockStream stream(bytes.size());
+    assert(feedAll(stream, {bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(size)},
+                   1024));
+    assert(!stream.finish());
+    map_block_stream::BlockStream cut(size);
+    assert(!feedAll(cut, {bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(size)},
+                    1024) || !cut.finish());
+  }
+  auto changed = bytes;
+  changed.push_back(0);
+  map_block_stream::BlockStream longer(changed.size());
+  assert(!feedAll(longer, changed, 1024) || !longer.finish());
+  if (whole->section(SectionType::Buildings).length != 0) {
+    changed = bytes;
+    changed[whole->section(SectionType::Buildings).offset + 8U + 4U] ^= 1;
+    map_block_stream::BlockStream corrupt(changed.size());
+    assert(!feedAll(corrupt, changed, 1024));
+  }
+}
+
+// Many buildings sorted by their west edge, as producers write them, plus one
+// with more points than a run holds.
+static std::vector<uint8_t> manyBuildings(const std::vector<uint8_t> &validV4,
+                                          uint16_t count) {
+  const auto append16 = [](std::vector<uint8_t> &out, int value) {
+    out.push_back(static_cast<uint8_t>(value));
+    out.push_back(static_cast<uint8_t>(static_cast<unsigned>(value) >> 8U));
+  };
+  const size_t entry = sectionEntryOffset(validV4, 4, 4);
+  const size_t section = read32(validV4, entry + 4U);
+  std::vector<uint8_t> result(validV4.begin(),
+                              validV4.begin() + static_cast<std::ptrdiff_t>(section));
+  append16(result, count);
+  append16(result, 0);
+  result.resize(result.size() + 4U);
+  uint32_t points = 0;
+  for (int index = 0; index < count; ++index) {
+    const int corners = index == count / 2 ? 9000 : 4 + index % 3;
+    const int x = index * 4000 / count;
+    const int y = (index * 1237) % 4090 - 20;
+    result.insert(result.end(), {100, 0, static_cast<uint8_t>(index % 5), 0, 90, 0, 0, 0});
+    for (const int value : {x, y, x + 9, y + 9, 1, corners})
+      append16(result, value);
+    append16(result, 0);
+    for (int corner = 0; corner < corners; ++corner) {
+      append16(result, x + (corner == 1 || corner == 2 ? 9 : 0));
+      append16(result, y + (corner == 2 || corner == 3 ? 9 : 0));
+    }
+    result.resize(result.size() + static_cast<size_t>(corners + 7) / 8U);
+    points += static_cast<uint32_t>(corners);
+  }
+  write32(result, section + 4U, points);
+  write32(result, entry + 8U, static_cast<uint32_t>(result.size() - section));
+  refreshSectionCrc(result, entry);
+  return result;
+}
+
+static void checkStreamedBlocks(const std::vector<uint8_t> &validV1,
+                                const std::vector<uint8_t> &validV4) {
+  const auto block = manyBuildings(validV4, 4000);
+  checkStream(block);
+  map_block_stream::BlockStream stream(block.size());
+  assert(feedAll(stream, block, 1024) && stream.finish());
+  size_t resident = 0;
+  for (const auto &page : stream.buildings.pages) {
+    resident += page.residentBytes;
+    // A read is one run: the target plus at most the record that crossed it.
+    assert(page.entry.length < map_block_stream::kRunBytes + 40000U);
+    assert(page.entry.maxX - page.entry.minX < 4096 / 4);
+  }
+  assert(stream.buildings.pages.size() > 4U * 3U);
+  // A view needs a fraction of the buildings, whichever way it cuts the block.
+  assert(resident > 100000U);
+
+  // Areas and lines fill several segments; one record is larger than one.
+  std::vector<uint8_t> geometry(validV1.begin(), validV1.begin() + 4);
+  for (const size_t extra : {size_t{0}, size_t{1}}) {
+    geometry.insert(geometry.end(), {44, 1});
+    for (int index = 0; index < 300; ++index) {
+      const uint16_t points = index == 150 ? 12000 : static_cast<uint16_t>(3 + index);
+      geometry.resize(geometry.size() + 11U + extra, static_cast<uint8_t>(index % 7));
+      std::fill(geometry.end() - 8, geometry.end(), static_cast<uint8_t>(0));
+      geometry.push_back(static_cast<uint8_t>(points));
+      geometry.push_back(static_cast<uint8_t>(points >> 8U));
+      for (size_t byte = 0; byte < 4U * points; ++byte)
+        geometry.push_back(static_cast<uint8_t>(byte * 31U + static_cast<size_t>(index)));
+    }
+  }
+  checkStream(geometry);
+}
+
 int main() {
   static_assert(map_block_format::kMaximumBuildings == 12288);
   static_assert(map_block_format::kMaximumDenseFmb4Buildings == 20480);
@@ -254,6 +443,9 @@ int main() {
       golden.at("fmb_v6_flat_empty");
 
   checkSharedBlock(validV6Combined, valid);
+  for (const auto &block : golden)
+    checkStream(block.second);
+  checkStreamedBlocks(validV1, validV4);
 
   assert(map_block_format::validate(validV1.data(), validV1.size()));
   for (size_t size = 0; size < validV1.size(); ++size)

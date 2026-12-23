@@ -1267,31 +1267,40 @@ BBox Maps::parseBbox(String str) {
  * @param fileName
  * @return MapBlock*
  */
-const map_building_block::PackedBlock *
-Maps::MapBlock::buildingSource(uint32_t source) const {
-  if (source == 0)
-    return &buildingData;
+uint32_t Maps::MapBlock::BuildingPage::keyAt(size_t index) const {
+  return records.empty()
+             ? map_building_pages::sourceKey(page + 1U, static_cast<uint32_t>(index))
+             : map_building_pages::sourceKey(0U, records[index]);
+}
+
+bool Maps::MapBlock::hasResidentPage(uint16_t page) const {
+  return std::any_of(residentBuildingPages.begin(), residentBuildingPages.end(),
+                     [page](const auto &resident) { return resident->page == page; });
+}
+
+std::optional<map_building_block::PackedBuilding>
+Maps::MapBlock::building(uint32_t key) const {
+  const uint32_t source = map_building_pages::sourceOf(key);
+  const uint32_t record = map_building_pages::recordOf(key);
   for (const auto &page : residentBuildingPages) {
-    if (page && page->page + 1U == source)
-      return &page->data;
+    if (source != 0) {
+      if (page->page + 1U == source && record < page->data.size())
+        return page->data[record];
+      continue;
+    }
+    const auto found =
+        std::lower_bound(page->records.begin(), page->records.end(), record);
+    if (found != page->records.end() && *found == record)
+      return page->data[static_cast<size_t>(found - page->records.begin())];
   }
-  return nullptr;
-}
-
-const map_building_block::PackedBlock &
-Maps::MapBlock::buildingSourceAt(size_t slot) const {
-  return slot == 0 ? buildingData : residentBuildingPages[slot - 1]->data;
-}
-
-uint32_t Maps::MapBlock::buildingSourceIdAt(size_t slot) const {
-  return slot == 0 ? 0U : residentBuildingPages[slot - 1]->page + 1U;
+  return std::nullopt;
 }
 
 void Maps::readBuildingPageDirectory(MapBlock *block,
                                      const std::string &basePath) {
 #if MAP_BUILDING_PAGES_RUNTIME_ENABLED
   if (block == nullptr || block->formatVersion < 4 ||
-      block->buildingData.size() != 0)
+      !block->buildingPageDirectory.empty())
     return;
   const std::string path = basePath + ".fmd";
   const int fd = ::open(path.c_str(), O_RDONLY);
@@ -1336,13 +1345,16 @@ void Maps::readBuildingPageDirectory(MapBlock *block,
       ESP_LOGE(TAG, "Building pages directory is invalid: %s", path.c_str());
       return;
     }
-    block->buildingPageDirectory = std::move(parsed);
+    block->buildingPageDirectory.reserve(parsed.pages.size());
+    for (const auto &entry : parsed.pages)
+      block->buildingPageDirectory.push_back(
+          {entry, entry.length, 0, map_building_pages::kNoBand});
     block->buildingPagesPath = path;
     MAPIO_LOG("MAPIO: building-pages file=%s pages=%u records=%u bytes=%u\n",
-              path.c_str(), (unsigned)block->buildingPageDirectory.pages.size(),
-              (unsigned)block->buildingPageDirectory.records, (unsigned)fileBytes);
+              path.c_str(), (unsigned)block->buildingPageDirectory.size(),
+              (unsigned)parsed.records, (unsigned)fileBytes);
   } catch (const std::bad_alloc &) {
-    block->buildingPageDirectory = {};
+    block->buildingPageDirectory.clear();
     block->buildingPagesPath.clear();
   }
 #else
@@ -1351,8 +1363,39 @@ void Maps::readBuildingPageDirectory(MapBlock *block,
 #endif
 }
 
+// Staging for map file reads. ESP32-S3 SDMMC cannot DMA into PSRAM: an
+// internal buffer lets FatFs read contiguous sectors in one transfer. Falls
+// back to PSRAM when internal memory is short.
+struct Maps::MapReadBuffer {
+  explicit MapReadBuffer([[maybe_unused]] size_t expectedBytes) {
+#if defined(ARDUINO) && defined(BOARD_HAS_PSRAM)
+    constexpr size_t kDmaBytes = 8U * 1024U;
+    if (expectedBytes >= kDmaBytes &&
+        storage.storageBackend() == StorageBackend::NativeSdmmc) {
+      bytes.reset(static_cast<char *>(heap_caps_aligned_alloc(
+          32, kDmaBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)));
+      if (bytes) {
+        size = kDmaBytes;
+        dma = true;
+        return;
+      }
+    }
+#endif
+    size = 16U * 1024U;
+#ifdef BOARD_HAS_PSRAM
+    bytes.reset(static_cast<char *>(heap_caps_malloc(size, MALLOC_CAP_SPIRAM)));
+#else
+    bytes.reset(static_cast<char *>(malloc(size)));
+#endif
+    if (!bytes)
+      throw std::bad_alloc();
+  }
+  MapFile bytes{nullptr, &free};
+  size_t size = 0;
+  bool dma = false;
+};
+
 bool Maps::refreshBuildingPages(const BBox &bbox, MemCache &memCache) {
-#if MAP_BUILDING_PAGES_RUNTIME_ENABLED
   // Pages whose bounds reach the view, widened by a quarter of its larger
   // side for extruded walls and the perspective shift, are candidates. The
   // nearest prefix that fits the budget stays resident; everything else is
@@ -1371,9 +1414,9 @@ bool Maps::refreshBuildingPages(const BBox &bbox, MemCache &memCache) {
   for (MapBlock *block : memCache.blocks) {
     if (block == nullptr || !block->inView || block->buildingPageDirectory.empty())
       continue;
-    const auto &pages = block->buildingPageDirectory.pages;
+    const auto &pages = block->buildingPageDirectory;
     for (size_t page = 0; page < pages.size(); ++page) {
-      const auto &entry = pages[page];
+      const auto &entry = pages[page].entry;
       const double pageMinX = static_cast<double>(block->offset.x) + entry.minX;
       const double pageMinY = static_cast<double>(block->offset.y) + entry.minY;
       const double pageMaxX = static_cast<double>(block->offset.x) + entry.maxX;
@@ -1383,7 +1426,7 @@ bool Maps::refreshBuildingPages(const BBox &bbox, MemCache &memCache) {
       candidates.push_back({map_building_pages::distanceSquaredToBounds(
                                 focusX, focusY, pageMinX, pageMinY, pageMaxX, pageMaxY),
                             block->offset.x, block->offset.y,
-                            static_cast<uint16_t>(page), entry.length});
+                            static_cast<uint16_t>(page), pages[page].residentBytes});
       owners.push_back(block);
     }
   }
@@ -1409,69 +1452,154 @@ bool Maps::refreshBuildingPages(const BBox &bbox, MemCache &memCache) {
                    resident.end());
     released += before - resident.size();
   }
+  const auto freeBytes = [] { return heap_caps_get_free_size(MALLOC_CAP_SPIRAM); };
+  const auto fits = [&](size_t length) {
+    return map_building_pages::pageFitsMemory(
+        freeBytes(), heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM), length);
+  };
+  // Cached blocks outside the view only save a later read; buildings in the
+  // view come first.
+  const auto makeRoom = [&](size_t length) {
+    for (auto it = memCache.blocks.begin(); !fits(length) && it != memCache.blocks.end();) {
+      if (*it == nullptr || (*it)->inView) {
+        ++it;
+        continue;
+      }
+      delete *it;
+      it = memCache.blocks.erase(it);
+    }
+    cachedBlockCount.store(memCache.blocks.size(), std::memory_order_release);
+    return fits(length);
+  };
+  // Blocks loaded for this view may have used the drawing headroom: give up
+  // the farthest pages first.
+  if (!chosen.empty() && !makeRoom(0)) {
+    for (size_t slot = chosen.size(); slot-- > 0 && !fits(0);) {
+      auto &resident = owners[chosen[slot]]->residentBuildingPages;
+      const auto page = std::find_if(resident.begin(), resident.end(), [&](const auto &entry) {
+        return entry->page == candidates[chosen[slot]].page;
+      });
+      if (page != resident.end()) {
+        resident.erase(page);
+        ++released;
+      }
+    }
+  }
   size_t loaded = 0;
   size_t rejected = 0;
-  for (size_t index : chosen) {
-    if (shouldCancelMapRenderWork())
-      return false;
-    MapBlock *block = owners[index];
-    const uint16_t page = candidates[index].page;
-    if (block->buildingSource(page + 1U) != nullptr)
-      continue;
-    const auto &entry = block->buildingPageDirectory.pages[page];
-    const int fd = ::open(block->buildingPagesPath.c_str(), O_RDONLY);
-    if (fd < 0) {
-      ++rejected;
-      continue;
+  std::unique_ptr<MapReadBuffer> staging;
+  MapBuildingVector<uint8_t> run;
+  struct OpenFile {
+    const MapBlock *block = nullptr;
+    int fd = -1;
+    ~OpenFile() { close(); }
+    void close() {
+      if (fd >= 0)
+        ::close(fd);
+      fd = -1;
+      block = nullptr;
     }
-    struct FileGuard {
-      int fd;
-      ~FileGuard() { ::close(fd); }
-    } guard{fd};
-    try {
-#ifdef BOARD_HAS_PSRAM
-      char *bytes = static_cast<char *>(heap_caps_malloc(entry.length, MALLOC_CAP_SPIRAM));
-#else
-      char *bytes = static_cast<char *>(malloc(entry.length));
-#endif
-      if (bytes == nullptr) {
+  } file;
+  const auto readRange = [&](uint32_t offset, char *destination, size_t length) {
+    if (!staging)
+      staging = std::make_unique<MapReadBuffer>(length);
+    if (::lseek(file.fd, static_cast<off_t>(offset), SEEK_SET) != static_cast<off_t>(offset))
+      return false;
+    for (size_t received = 0; received < length;) {
+      if (shouldCancelMapRenderWork())
+        return false;
+      const ssize_t chunk = ::read(file.fd, staging->bytes.get(),
+                                   std::min(length - received, staging->size));
+      if (chunk <= 0)
+        return false;
+      std::memcpy(destination + received, staging->bytes.get(), static_cast<size_t>(chunk));
+      received += static_cast<size_t>(chunk);
+    }
+    return true;
+  };
+  try {
+    for (size_t index : chosen) {
+      if (shouldCancelMapRenderWork())
+        return false;
+      MapBlock *block = owners[index];
+      if (block->hasResidentPage(candidates[index].page))
+        continue;
+      if (!mapFilesAvailable()) {
+        ++rejected; // As for a missing block, without opening any file.
+        break;
+      }
+      const auto &wantedPage = block->buildingPageDirectory[candidates[index].page];
+      const bool banded = wantedPage.band != map_building_pages::kNoBand;
+      if (!makeRoom(wantedPage.residentBytes + (banded ? wantedPage.entry.length : 0U))) {
         ++rejected;
         break;
       }
-      auto resident = std::make_unique<MapBlock::BuildingPage>();
-      resident->page = page;
-      resident->bytes.reset(bytes);
-      size_t received = 0;
-      if (::lseek(fd, static_cast<off_t>(entry.offset), SEEK_SET) ==
-          static_cast<off_t>(entry.offset)) {
-        while (received < entry.length) {
+      if (file.block != block) {
+        file.close();
+        file.fd = ::open(block->buildingPagesPath.c_str(), O_RDONLY);
+        if (file.fd < 0) {
+          ++rejected;
+          continue;
+        }
+        file.block = block;
+      }
+      if (banded) {
+        run.resize(wantedPage.entry.length);
+        if (!readRange(wantedPage.entry.offset, reinterpret_cast<char *>(run.data()),
+                       run.size())) {
           if (shouldCancelMapRenderWork())
             return false;
-          const ssize_t chunk = ::read(fd, bytes + received,
-                                       std::min<size_t>(entry.length - received, 16U * 1024U));
-          if (chunk <= 0)
-            break;
-          received += static_cast<size_t>(chunk);
+          ++rejected;
+          continue;
         }
       }
-      const auto *section = reinterpret_cast<const uint8_t *>(bytes);
-      if (received != entry.length ||
-          !map_building_pages::validatePage(section, entry.length, entry) ||
-          !resident->data.indexSection(section, entry.length,
-                                       shouldCancelMapRenderWork)) {
-        if (shouldCancelMapRenderWork())
-          return false;
-        ESP_LOGE(TAG, "Building page %u is unreadable or invalid: %s",
-                 (unsigned)page, block->buildingPagesPath.c_str());
-        ++rejected;
-        continue;
+      // One read of a run serves every band of it that this view wants.
+      for (size_t sibling : chosen) {
+        const uint16_t page = candidates[sibling].page;
+        if (sibling != index &&
+            (!banded || owners[sibling] != block ||
+             block->buildingPageDirectory[page].entry.offset != wantedPage.entry.offset ||
+             block->hasResidentPage(page)))
+          continue;
+        const auto &stored = block->buildingPageDirectory[page];
+        if (!makeRoom(stored.residentBytes)) {
+          ++rejected;
+          continue;
+        }
+#ifdef BOARD_HAS_PSRAM
+        MapFile bytes(static_cast<char *>(heap_caps_malloc(stored.residentBytes,
+                                                           MALLOC_CAP_SPIRAM)), &free);
+#else
+        MapFile bytes(static_cast<char *>(malloc(stored.residentBytes)), &free);
+#endif
+        if (!bytes)
+          throw std::bad_alloc();
+        auto resident = std::make_unique<MapBlock::BuildingPage>();
+        resident->page = page;
+        auto *section = reinterpret_cast<uint8_t *>(bytes.get());
+        const bool valid =
+            banded ? map_block_stream::extractPage(run.data(), run.size(), stored, section,
+                                                   resident->records)
+                   : readRange(stored.entry.offset, bytes.get(), stored.residentBytes) &&
+                         map_building_pages::validatePage(section, stored.residentBytes,
+                                                          stored.entry);
+        if (!valid || !resident->data.indexSection(section, stored.residentBytes,
+                                                   shouldCancelMapRenderWork)) {
+          if (shouldCancelMapRenderWork())
+            return false;
+          ESP_LOGE(TAG, "Building page %u is unreadable or invalid: %s",
+                   (unsigned)page, block->buildingPagesPath.c_str());
+          ++rejected;
+          continue;
+        }
+        resident->bytes = std::move(bytes);
+        block->residentBuildingPages.push_back(std::move(resident));
+        ++loaded;
       }
-      block->residentBuildingPages.push_back(std::move(resident));
-      ++loaded;
-    } catch (const std::bad_alloc &) {
-      ++rejected;
-      break;
     }
+  } catch (const std::bad_alloc &) {
+    // The map is complete without the remaining buildings.
+    ++rejected;
   }
   if (loaded != 0 || released != 0 || rejected != 0) {
     MAPIO_LOG("MAPIO: building-pages candidates=%u resident=%u loaded=%u "
@@ -1480,11 +1608,6 @@ bool Maps::refreshBuildingPages(const BBox &bbox, MemCache &memCache) {
               (unsigned)loaded, (unsigned)released, (unsigned)rejected);
   }
   return true;
-#else
-  (void)bbox;
-  (void)memCache;
-  return true;
-#endif
 }
 
 Maps::MapBlock *Maps::readMapBlock(String fileName) {
@@ -1552,91 +1675,15 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
       return blockOwner.release();
     }
 
-#ifdef BOARD_HAS_PSRAM
-    char *file = (char *)heap_caps_malloc(fileSize + 1, MALLOC_CAP_SPIRAM);
-#else
-    char *file = (char *)malloc(fileSize + 1);
-#endif
-    std::unique_ptr<char, decltype(&free)> fileOwner(file, &free);
-
-    if (!file) {
-      ::close(fd);
-      ESP_LOGE(TAG, "Map file requires %u contiguous bytes",
-               (unsigned)(fileSize + 1));
-      throw std::bad_alloc();
-    }
-
-    constexpr size_t kDirectReadChunkBytes = 16 * 1024;
-    constexpr size_t kDmaReadChunkBytes = 8 * 1024;
-    std::unique_ptr<char, decltype(&free)> dmaBuffer(nullptr, &free);
-#if defined(ARDUINO) && defined(BOARD_HAS_PSRAM)
-    if (fileSize >= kDmaReadChunkBytes &&
-        storage.storageBackend() == StorageBackend::NativeSdmmc) {
-      // ESP32-S3 SDMMC cannot DMA into PSRAM. Supplying an internal buffer
-      // lets FatFs read contiguous sectors in one transfer. Keep the buffer
-      // local to I/O and fall back to the original read under heap pressure.
-      dmaBuffer.reset(static_cast<char *>(heap_caps_aligned_alloc(
-          32, kDmaReadChunkBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)));
-    }
-#endif
-    const size_t chunkBytes = dmaBuffer ? kDmaReadChunkBytes : kDirectReadChunkBytes;
-    [[maybe_unused]] const size_t stagingBytes = dmaBuffer ? kDmaReadChunkBytes : 0;
-    const uint32_t readStartMs = MAPIO_TIME_MS();
-    size_t bytesRead = 0;
-    bool readInterrupted = false;
-    while (bytesRead < fileSize) {
-      if (shouldCancelMapRenderWork()) {
-        readInterrupted = true;
-        break;
-      }
-      const size_t requested = std::min(fileSize - bytesRead, chunkBytes);
-      char *const destination = file + bytesRead;
-      const ssize_t chunkRead = ::read(fd, dmaBuffer ? dmaBuffer.get() : destination,
-                                      requested);
-      if (chunkRead <= 0) {
-        break;
-      }
-      if (dmaBuffer)
-        std::memcpy(destination, dmaBuffer.get(), static_cast<size_t>(chunkRead));
-      bytesRead += static_cast<size_t>(chunkRead);
-    }
-    ::close(fd);
-    dmaBuffer.reset();
-    const uint32_t readMs = MAPIO_TIME_MS() - readStartMs;
-
-    if (readInterrupted) {
-      mblock->readCode = map_probe_diagnostics::Code::Cancelled;
-      fileOwner.reset();
-      return blockOwner.release();
-    }
-
-    if (bytesRead != fileSize) {
-      ESP_LOGE(TAG, "Failed to read file completely: got %d of %u bytes",
-               bytesRead, fileSize);
-      MAPIO_LOG("MAPIO: block-read ok=0 file=%s size=%u got=%d "
-                "openMs=%lu statMs=%lu readMs=%lu\n",
-                filePath.c_str(), (unsigned)fileSize, (int)bytesRead,
-                (unsigned long)openMs, (unsigned long)statMs,
-                (unsigned long)readMs);
-      fileOwner.reset();
-      return blockOwner.release();
-    }
-
-    if (shouldCancelMapRenderWork()) {
-      fileOwner.reset();
-      return blockOwner.release();
-    }
-
-    if (onMapRenderWorkerTask()) {
-      runtime_watchdog_diagnostics::notePhase(
-          runtime_watchdog_diagnostics::Role::MapRender,
-          runtime_watchdog_diagnostics::Phase::MapBlockParse,
-          gMapRenderActiveSequence.load(std::memory_order_relaxed));
-    }
+    struct FileGuard {
+      int fd;
+      ~FileGuard() { ::close(fd); }
+    } fileGuard{fd};
 
     if (isBinary) {
-      const uint32_t parseStartMs = MAPIO_TIME_MS();
-      blockOwner.reset(readMapBlockBinary(std::move(fileOwner), fileSize));
+      const uint32_t binaryStartMs = MAPIO_TIME_MS();
+      uint32_t readMs = 0;
+      blockOwner.reset(readMapBlockBinary(fd, fileSize, filePath, readMs));
       mblock = blockOwner.get();
       if (mblock->readCode != map_probe_diagnostics::Code::Ok)
         return blockOwner.release();
@@ -1686,16 +1733,15 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
         mblock->readCode = map_probe_diagnostics::Code::Cancelled;
         return blockOwner.release();
       }
-      const uint32_t parseGridMs = MAPIO_TIME_MS() - parseStartMs;
+      const uint32_t parseGridMs = MAPIO_TIME_MS() - binaryStartMs - readMs;
 #if DEVICE_REMOTE_DEBUG
       if (onMapRenderWorkerTask()) {
         Serial.printf("COLDBLOCK frame=%lu bytes=%u readMs=%lu "
-                      "parseGridMs=%lu totalMs=%lu dmaBytes=%u ok=%u\n",
+                      "parseGridMs=%lu totalMs=%lu ok=%u\n",
                       (unsigned long)gMapRenderActiveSequence.load(std::memory_order_relaxed),
                       (unsigned)fileSize, (unsigned long)readMs,
                       (unsigned long)parseGridMs,
                       (unsigned long)(MAPIO_TIME_MS() - blockStartMs),
-                      (unsigned)stagingBytes,
                       mblock->readCode == map_probe_diagnostics::Code::Ok ? 1U : 0U);
       }
 #endif
@@ -1708,8 +1754,53 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
                 (unsigned long)(MAPIO_TIME_MS() - blockStartMs),
                 (unsigned)mblock->polygonCount(),
                 (unsigned)mblock->polylineCount());
-      fileOwner.reset();
       return blockOwner.release();
+    }
+
+    MapReadBuffer staging(fileSize);
+#ifdef BOARD_HAS_PSRAM
+    char *file = (char *)heap_caps_malloc(fileSize + 1, MALLOC_CAP_SPIRAM);
+#else
+    char *file = (char *)malloc(fileSize + 1);
+#endif
+    std::unique_ptr<char, decltype(&free)> fileOwner(file, &free);
+    if (!file) {
+      ESP_LOGE(TAG, "Map file requires %u contiguous bytes",
+               (unsigned)(fileSize + 1));
+      throw std::bad_alloc();
+    }
+    const uint32_t readStartMs = MAPIO_TIME_MS();
+    size_t bytesRead = 0;
+    while (bytesRead < fileSize) {
+      if (shouldCancelMapRenderWork()) {
+        mblock->readCode = map_probe_diagnostics::Code::Cancelled;
+        return blockOwner.release();
+      }
+      const ssize_t chunkRead = ::read(fd, staging.bytes.get(),
+                                       std::min(fileSize - bytesRead, staging.size));
+      if (chunkRead <= 0)
+        break;
+      std::memcpy(file + bytesRead, staging.bytes.get(), static_cast<size_t>(chunkRead));
+      bytesRead += static_cast<size_t>(chunkRead);
+    }
+    const uint32_t readMs = MAPIO_TIME_MS() - readStartMs;
+    if (bytesRead != fileSize) {
+      ESP_LOGE(TAG, "Failed to read file completely: got %u of %u bytes",
+               (unsigned)bytesRead, (unsigned)fileSize);
+      MAPIO_LOG("MAPIO: block-read ok=0 file=%s size=%u got=%u "
+                "openMs=%lu statMs=%lu readMs=%lu\n",
+                filePath.c_str(), (unsigned)fileSize, (unsigned)bytesRead,
+                (unsigned long)openMs, (unsigned long)statMs,
+                (unsigned long)readMs);
+      return blockOwner.release();
+    }
+    if (shouldCancelMapRenderWork())
+      return blockOwner.release();
+    if (onMapRenderWorkerTask()) {
+      runtime_watchdog_diagnostics::notePhase(
+          runtime_watchdog_diagnostics::Role::MapRender,
+          runtime_watchdog_diagnostics::Phase::MapBlockParse,
+          gMapRenderActiveSequence.load(std::memory_order_relaxed));
     }
 
     size_t normalizedSize = 0;
@@ -1915,16 +2006,15 @@ Point16 Maps::MapPoints::operator[](size_t index) const {
 }
 
 size_t Maps::MapBlock::polygonCount() const {
-  return binaryFile ? polygonOffsets.size() : polygons.size();
+  return binary ? geometry.polygons().size() : polygons.size();
 }
 
 size_t Maps::MapBlock::polylineCount() const {
-  return binaryFile ? polylineOffsets.size() : polylines.size();
+  return binary ? geometry.polylines().size() : polylines.size();
 }
 
-Maps::GeometryView Maps::MapBlock::binaryGeometryAt(uint32_t offset,
+Maps::GeometryView Maps::MapBlock::binaryGeometryAt(const uint8_t *record,
                                                     bool line) const {
-  const uint8_t *record = reinterpret_cast<const uint8_t *>(binaryFile.get()) + offset;
   const uint8_t *style = record + 2U + line;
   const bool hasTypeId = formatVersion >= 2;
   const uint8_t *bounds = style + 1U + hasTypeId;
@@ -1939,16 +2029,16 @@ Maps::GeometryView Maps::MapBlock::binaryGeometryAt(uint32_t offset,
 }
 
 Maps::GeometryView Maps::MapBlock::polygonAt(size_t index) const {
-  if (binaryFile)
-    return binaryGeometryAt(polygonOffsets[index], false);
+  if (binary)
+    return binaryGeometryAt(geometry.polygons()[index], false);
   const auto &polygon = polygons[index];
   return {polygon.bbox, {polygon.points.data(), nullptr, polygon.points.size()},
           polygon.color, 0, polygon.maxZoom, polygon.typeId, &polygon};
 }
 
 Maps::GeometryView Maps::MapBlock::polylineAt(size_t index) const {
-  if (binaryFile)
-    return binaryGeometryAt(polylineOffsets[index], true);
+  if (binary)
+    return binaryGeometryAt(geometry.polylines()[index], true);
   const auto &line = polylines[index];
   return {line.bbox, {line.points.data(), nullptr, line.points.size()},
           line.color, line.width, line.maxZoom, line.typeId, &line};
@@ -1957,59 +2047,79 @@ Maps::GeometryView Maps::MapBlock::polylineAt(size_t index) const {
 // Lower bound for pressure diagnostics. Excludes optional layer indexes,
 // terrain and allocator overhead.
 size_t Maps::MapBlock::geometryBytes() const {
-  size_t bytes = retainedFileBytes +
-      (polygonOffsets.capacity() + polylineOffsets.capacity()) * sizeof(uint32_t) +
+  size_t bytes = geometry.retainedBytes() +
       polygons.capacity() * sizeof(Polygon) + polylines.capacity() * sizeof(Polyline) +
       polygonGrid.capacity() * sizeof(PolygonGridCell);
   for (const auto &polygon : polygons) bytes += polygon.points.capacity() * sizeof(Point16);
   for (const auto &line : polylines) bytes += line.points.capacity() * sizeof(Point16);
   for (const auto &cell : polygonGrid) bytes += cell.capacity() * sizeof(uint16_t);
+  for (const auto &page : residentBuildingPages)
+    bytes += buildingPageDirectory[page->page].residentBytes;
   return bytes;
 }
 
-Maps::MapBlock *Maps::readMapBlockBinary(MapFile file, size_t fileSize) {
-  const uint32_t parseStartMs = MAPIO_TIME_MS();
-  const auto *bytes = reinterpret_cast<const uint8_t *>(file.get());
-  bool validationInterrupted = false;
-  const auto block = map_block_format::ValidatedBlock::parse(
-      bytes, fileSize, shouldCancelMapRenderWork, &validationInterrupted);
-  [[maybe_unused]] const uint32_t validatedAtMs = MAPIO_TIME_MS();
-  if (!block) {
-    if (!validationInterrupted)
-      ESP_LOGE(TAG, "Invalid or unsupported binary map block");
-    return new MapBlock();
-  }
-
+Maps::MapBlock *Maps::readMapBlockBinary(int fd, size_t fileSize,
+                                         const std::string &path, uint32_t &readMs) {
+  const uint32_t startMs = MAPIO_TIME_MS();
   std::unique_ptr<MapBlock> blockOwner;
   try {
     blockOwner.reset(new MapBlock());
     MapBlock *mblock = blockOwner.get();
-    mblock->binaryFile = std::move(file);
-    mblock->retainedFileBytes = fileSize + 1;
-    const uint8_t version = block->version();
-    mblock->formatVersion = version;
-    size_t offset = 4;
-    // Keep the validated geometry in its file buffer. Record offsets give
-    // labels and the spatial grid random access without copying coordinates.
-    const auto indexGeometry = [&](auto &offsets, size_t fixedBytes) {
-      const uint16_t count = map_byte_order::readLe16(bytes + offset);
-      offset += 2;
-      offsets.reserve(count);
-      for (uint16_t index = 0; index < count; ++index) {
-        if ((index & 31U) == 0 && shouldCancelMapRenderWork())
-          return false;
-        offsets.push_back(static_cast<uint32_t>(offset));
-        offset += fixedBytes;
-        const uint16_t pointCount = map_byte_order::readLe16(bytes + offset);
-        offset += 2U + 4U * pointCount;
-      }
-      return true;
+    const auto cancelled = [&] {
+      blockOwner.reset();
+      blockOwner.reset(new MapBlock());
+      blockOwner->readCode = map_probe_diagnostics::Code::Cancelled;
+      return blockOwner.release();
     };
-    const size_t polygonHeaderBytes = version >= 2 ? 12U : 11U;
-    if (!indexGeometry(mblock->polygonOffsets, polygonHeaderBytes) ||
-        !indexGeometry(mblock->polylineOffsets, polygonHeaderBytes + 1U)) {
+    map_block_stream::BlockStream stream(fileSize);
+    {
+      MapReadBuffer staging(fileSize);
+      // Validation runs in small steps so a newer request is noticed soon.
+      constexpr size_t kStepBytes = 1024;
+      size_t bytesRead = 0;
+      bool valid = true;
+      while (valid && bytesRead < fileSize) {
+        if (shouldCancelMapRenderWork())
+          return cancelled();
+        const uint32_t chunkStartMs = MAPIO_TIME_MS();
+        const ssize_t chunk = ::read(fd, staging.bytes.get(),
+                                     std::min(fileSize - bytesRead, staging.size));
+        readMs += MAPIO_TIME_MS() - chunkStartMs;
+        if (chunk <= 0) {
+          ESP_LOGE(TAG, "Failed to read file completely: got %u of %u bytes",
+                   (unsigned)bytesRead, (unsigned)fileSize);
+          return new MapBlock();
+        }
+        const size_t count = static_cast<size_t>(chunk);
+        for (size_t offset = 0; valid && offset < count; offset += kStepBytes) {
+          if (shouldCancelMapRenderWork())
+            return cancelled();
+          valid = stream.feed(
+              reinterpret_cast<const uint8_t *>(staging.bytes.get()) + offset,
+              std::min(count - offset, kStepBytes));
+        }
+        bytesRead += count;
+      }
+    }
+    const auto block = stream.finish();
+    if (!block) {
+      ESP_LOGE(TAG, "Invalid or unsupported binary map block");
       return new MapBlock();
     }
+    if (onMapRenderWorkerTask()) {
+      runtime_watchdog_diagnostics::notePhase(
+          runtime_watchdog_diagnostics::Role::MapRender,
+          runtime_watchdog_diagnostics::Phase::MapBlockParse,
+          gMapRenderActiveSequence.load(std::memory_order_relaxed));
+    }
+    [[maybe_unused]] const uint32_t validatedAtMs = MAPIO_TIME_MS();
+    const uint8_t version = block->version();
+    mblock->formatVersion = version;
+    mblock->binary = true;
+    mblock->geometry = std::move(stream.geometry);
+    mblock->buildingPageDirectory = std::move(stream.buildings.pages);
+    if (!mblock->buildingPageDirectory.empty())
+      mblock->buildingPagesPath = path;
     const uint16_t lineCount = block->polylineCount();
 
     if (version >= 3) {
@@ -2021,10 +2131,6 @@ Maps::MapBlock *Maps::readMapBlockBinary(MapFile file, size_t fileSize) {
     }
     if (version >= 5 && !map_contour_block::decode(*block, mblock->contourData,
                                                    shouldCancelMapRenderWork)) {
-      return new MapBlock();
-    }
-    if (version >= 4 &&
-        !mblock->buildingData.index(*block, shouldCancelMapRenderWork)) {
       return new MapBlock();
     }
     if (version >= 6) {
@@ -2051,7 +2157,7 @@ Maps::MapBlock *Maps::readMapBlockBinary(MapFile file, size_t fileSize) {
       Serial.printf("COLDDECODE frame=%lu bytes=%u validationMs=%lu "
                     "indexMs=%lu gridMs=%lu\n",
                     (unsigned long)gMapRenderActiveSequence.load(std::memory_order_relaxed),
-                    (unsigned)fileSize, (unsigned long)(validatedAtMs - parseStartMs),
+                    (unsigned)fileSize, (unsigned long)(validatedAtMs - startMs - readMs),
                     (unsigned long)(gridStartMs - validatedAtMs), (unsigned long)gridMs);
     }
 #endif
@@ -2062,18 +2168,18 @@ Maps::MapBlock *Maps::readMapBlockBinary(MapFile file, size_t fileSize) {
               "parseMs=%lu gridMs=%lu totalMs=%lu\n",
               (unsigned)fileSize, version, (unsigned)mblock->polygonCount(),
               (unsigned)mblock->polylineCount(),
-              (unsigned)mblock->buildingData.stats.records,
-              (unsigned)mblock->buildingData.stats.rings,
-              (unsigned)mblock->buildingData.stats.points,
+              (unsigned)stream.buildings.stats.records,
+              (unsigned)stream.buildings.stats.rings,
+              (unsigned)stream.buildings.stats.points,
               (unsigned)mblock->poiData.stats.records,
-              (unsigned)mblock->buildingData.stats.provenance[0],
-              (unsigned)mblock->buildingData.stats.provenance[1],
-              (unsigned)mblock->buildingData.stats.provenance[2],
-              (unsigned)mblock->buildingData.stats.provenance[3],
-              (unsigned)mblock->buildingData.stats.provenance[4],
-              (unsigned long)(gridStartMs - parseStartMs),
+              (unsigned)stream.buildings.stats.provenance[0],
+              (unsigned)stream.buildings.stats.provenance[1],
+              (unsigned)stream.buildings.stats.provenance[2],
+              (unsigned)stream.buildings.stats.provenance[3],
+              (unsigned)stream.buildings.stats.provenance[4],
+              (unsigned long)(gridStartMs - startMs - readMs),
               (unsigned long)gridMs,
-              (unsigned long)(MAPIO_TIME_MS() - parseStartMs));
+              (unsigned long)(MAPIO_TIME_MS() - startMs));
     return blockOwner.release();
   } catch (const std::bad_alloc &) {
     ESP_LOGE(TAG, "PSRAM exhausted while decoding binary map block");
@@ -2461,6 +2567,10 @@ bool Maps::getMapBlocks(BBox &bbox, Maps::MemCache &memCache) try {
     [[maybe_unused]] size_t releasedBytes = 0;
     for (auto it = memCache.blocks.begin(); it != memCache.blocks.end();) {
       if ((*it)->inView) {
+        // The block itself matters more than building pages, which reload
+        // after every visible block is resident.
+        if (all)
+          (*it)->releaseBuildingPages();
         ++it;
         continue;
       }
@@ -4206,7 +4316,7 @@ bool Maps::readVectorMap(
 
   struct BuildingItem {
     MapBlock *block = nullptr;
-    const map_building_block::PackedBlock *source = nullptr;
+    map_building_block::PackedBuilding building{};
     // map_building_pages::sourceKey of the record, the painter tie-break.
     uint32_t recordIndex = 0;
     double painterDepth = 0.0;
@@ -4324,12 +4434,8 @@ bool Maps::readVectorMap(
         if (block == nullptr || !block->inView || block->formatVersion < 4)
           continue;
         const BBox localViewport = viewPort.bbox - block->offset;
-        // Source 0 is the block's own building section; resident FMD1
-        // pages follow. Unpaged blocks therefore keep their record keys.
-        for (size_t sourceSlot = 0; sourceSlot < block->buildingSourceCount();
-             ++sourceSlot) {
-        const auto &buildingSource = block->buildingSourceAt(sourceSlot);
-        const uint32_t sourceId = block->buildingSourceIdAt(sourceSlot);
+        for (const auto &page : block->residentBuildingPages) {
+        const auto &buildingSource = page->data;
         for (size_t recordIndex = 0;
              recordIndex < buildingSource.size();
              ++recordIndex) {
@@ -4390,8 +4496,7 @@ bool Maps::readVectorMap(
           map_building_admission::Candidate candidate;
           candidate.key = {dx * dx + dy * dy, block->offset.x,
                            block->offset.y,
-                           map_building_pages::sourceKey(
-                               sourceId, static_cast<uint32_t>(recordIndex))};
+                           page->keyAt(recordIndex)};
           candidate.pointCount = pointCount;
           candidate.projectedPixels = projectedPixels;
           retainFallbackCandidate(candidate);
@@ -4436,17 +4541,12 @@ bool Maps::readVectorMap(
             break;
           }
         }
-        const auto *candidateSource =
-            block == nullptr ? nullptr
-                             : block->buildingSource(map_building_pages::sourceOf(
-                                   candidate.key.recordIndex));
-        const uint32_t candidateRecord =
-            map_building_pages::recordOf(candidate.key.recordIndex);
-        if (candidateSource == nullptr ||
-            candidateRecord >= candidateSource->size()) {
+        const auto resident = block == nullptr
+                                  ? std::nullopt
+                                  : block->building(candidate.key.recordIndex);
+        if (!resident)
           continue;
-        }
-        const auto &building = (*candidateSource)[candidateRecord];
+        const auto &building = *resident;
         bool rendered = false;
         bool drewFootprint = false;
         try {
@@ -4536,12 +4636,8 @@ bool Maps::readVectorMap(
         if (block == nullptr || !block->inView || block->formatVersion < 4)
           continue;
         const BBox localViewport = viewPort.bbox - block->offset;
-        // Source 0 is the block's own building section; resident FMD1
-        // pages follow. Unpaged blocks therefore keep their record keys.
-        for (size_t sourceSlot = 0; sourceSlot < block->buildingSourceCount();
-             ++sourceSlot) {
-        const auto &buildingSource = block->buildingSourceAt(sourceSlot);
-        const uint32_t sourceId = block->buildingSourceIdAt(sourceSlot);
+        for (const auto &page : block->residentBuildingPages) {
+        const auto &buildingSource = page->data;
         for (size_t recordIndex = 0;
              recordIndex < buildingSource.size();
              ++recordIndex) {
@@ -4618,8 +4714,7 @@ bool Maps::readVectorMap(
           map_building_admission::Candidate candidate;
           candidate.key = {dx * dx + dy * dy, block->offset.x,
                            block->offset.y,
-                           map_building_pages::sourceKey(
-                               sourceId, static_cast<uint32_t>(recordIndex))};
+                           page->keyAt(recordIndex)};
           candidate.pointCount = pointCount;
           candidate.projectedPixels = static_cast<uint64_t>(
               std::max(1.0, std::ceil(projectedArea)));
@@ -4664,17 +4759,12 @@ bool Maps::readVectorMap(
             break;
           }
         }
-        const auto *candidateSource =
-            candidateBlock == nullptr ? nullptr
-                             : candidateBlock->buildingSource(map_building_pages::sourceOf(
-                                   candidate.key.recordIndex));
-        const uint32_t candidateRecord =
-            map_building_pages::recordOf(candidate.key.recordIndex);
-        if (candidateSource == nullptr ||
-            candidateRecord >= candidateSource->size()) {
+        const auto resident = candidateBlock == nullptr
+                                  ? std::nullopt
+                                  : candidateBlock->building(candidate.key.recordIndex);
+        if (!resident)
           continue;
-        }
-        const auto &building = (*candidateSource)[candidateRecord];
+        const auto &building = *resident;
         const double projectedArea =
             map_building_renderer::projectedFootprintAreaPixels(
                 building, candidateBlock->offset.x, candidateBlock->offset.y,
@@ -4767,23 +4857,18 @@ bool Maps::readVectorMap(
             break;
           }
         }
-        const auto *candidateSource =
-            selectedBlock == nullptr ? nullptr
-                             : selectedBlock->buildingSource(map_building_pages::sourceOf(
-                                   candidate.key.recordIndex));
-        const uint32_t candidateRecord =
-            map_building_pages::recordOf(candidate.key.recordIndex);
-        if (candidateSource == nullptr ||
-            candidateRecord >= candidateSource->size()) {
+        const auto resident = selectedBlock == nullptr
+                                  ? std::nullopt
+                                  : selectedBlock->building(candidate.key.recordIndex);
+        if (!resident)
           continue;
-        }
-        const auto &building = (*candidateSource)[candidateRecord];
+        const auto &building = *resident;
         const map_transform::WorldPoint center{
             static_cast<double>(selectedBlock->offset.x) +
                 (building.minX + building.maxX) * 0.5,
             static_cast<double>(selectedBlock->offset.y) +
                 (building.minY + building.maxY) * 0.5};
-        items.push_back({selectedBlock, candidateSource,
+        items.push_back({selectedBlock, building,
                          candidate.key.recordIndex,
                          projection.groundForWorld(center).forward,
                          admission[candidateIndex] == 2U});
@@ -4835,7 +4920,7 @@ bool Maps::readVectorMap(
           return false;
 
         const auto building =
-            (*item.source)[map_building_pages::recordOf(item.recordIndex)];
+            item.building;
         size_t projectedCourtyardPixels = 0;
         size_t courtyardCount = 0;
         const double roofHeight = item.extruded
@@ -6502,7 +6587,9 @@ bool Maps::prepareMapScene(const RenderRequest &request, RenderResult &result) {
                            bounds.max.x, bounds.max.y)) {
     result.sceneReused = true;
     result.sceneGeneration = preparedScene.generation;
-    return true;
+    // The scene covers whole blocks, their resident buildings only the last
+    // view.
+    return refreshBuildingPages(bounds, memCache);
   }
   if (!getMapBlocks(result.viewport.bbox, memCache))
     return false;

@@ -26,6 +26,7 @@
 #include "lvgl.h"
 #include "../../gui/src/mapAvailabilityMessage.hpp"
 #include "mapBuildingBlock.hpp"
+#include "mapBlockStream.hpp"
 #include "mapBuildingPages.hpp"
 #include "mapBuildingCoverage.hpp"
 #include "mapPoiBlock.hpp"
@@ -147,6 +148,7 @@ private:
     const void *identity;
   };
   using MapFile = std::unique_ptr<char, decltype(&free)>;
+  struct MapReadBuffer;
   // Spatial grid constants for polygon culling optimization
   static const int GRID_BITS = 4;              // 16x16 grid
   static const int GRID_SIZE = 1 << GRID_BITS; // 16 cells per axis
@@ -157,40 +159,44 @@ private:
                   // one single map file.
   {
     map_probe_diagnostics::Code readCode = map_probe_diagnostics::Code::BlockInvalid;
-    size_t retainedFileBytes = 0;
     size_t geometryBytes() const;
     Point32 offset;
     double mercatorScale = 1.0;
     bool inView = false;
     uint8_t formatVersion = 1;
-    MapFile binaryFile{nullptr, &free};
-    std::vector<uint32_t, PsramAllocator<uint32_t>> polygonOffsets;
-    std::vector<uint32_t, PsramAllocator<uint32_t>> polylineOffsets;
+    // Streets and areas of a binary block; decoded vectors serve ASCII ones.
+    bool binary = false;
+    map_block_stream::Geometry geometry;
     std::vector<Polyline, PsramAllocator<Polyline>> polylines;
     std::vector<Polygon, PsramAllocator<Polygon>> polygons;
     size_t polygonCount() const;
     size_t polylineCount() const;
     GeometryView polygonAt(size_t index) const;
     GeometryView polylineAt(size_t index) const;
-    GeometryView binaryGeometryAt(uint32_t offset, bool line) const;
+    GeometryView binaryGeometryAt(const uint8_t *record, bool line) const;
     map_label_block::Block labelData;
-    map_building_block::PackedBlock buildingData;
-    // FMD1 building pages of a crowded block (docs/fmd-building-pages.md).
-    // The directory is read with the block; pages near the view are loaded
-    // and dropped by refreshBuildingPages within a fixed byte budget.
+    // Buildings stay on storage in pages: bands of the block's own building
+    // section, or the FMD1 sidecar of a crowded block
+    // (docs/fmd-building-pages.md). The directory is made with the block;
+    // pages near the view are loaded and dropped by refreshBuildingPages
+    // within a fixed byte budget.
     struct BuildingPage {
       uint16_t page = 0;
       MapFile bytes{nullptr, &free};
       map_building_block::PackedBlock data;
+      // Record numbers in the block's own section; empty for an FMD1 page.
+      MapBuildingVector<uint16_t> records;
+      // map_building_pages::sourceKey of a record. Records of the block's own
+      // section keep their number in it, whichever page holds them.
+      uint32_t keyAt(size_t index) const;
     };
     std::string buildingPagesPath;
-    map_building_pages::Directory buildingPageDirectory;
+    MapBuildingVector<map_building_pages::StoredPage> buildingPageDirectory;
     std::vector<std::unique_ptr<BuildingPage>> residentBuildingPages;
-    // Building source 0 is buildingData; page p is source p + 1.
-    const map_building_block::PackedBlock *buildingSource(uint32_t source) const;
-    size_t buildingSourceCount() const { return 1U + residentBuildingPages.size(); }
-    const map_building_block::PackedBlock &buildingSourceAt(size_t slot) const;
-    uint32_t buildingSourceIdAt(size_t slot) const;
+    bool hasResidentPage(uint16_t page) const;
+    // The resident record with this key, if any.
+    std::optional<map_building_block::PackedBuilding> building(uint32_t key) const;
+    void releaseBuildingPages() { residentBuildingPages.clear(); }
     map_poi_block::Block poiData;
     map_contour_block::Block contourData;
 #if FIRMWARE_DIAGNOSTICS
@@ -476,7 +482,8 @@ private:
                    std::vector<Point16, PsramAllocator<Point16>> &points);
   BBox parseBbox(String str);
   MapBlock *readMapBlock(String fileName);
-  MapBlock *readMapBlockBinary(MapFile file, size_t fileSize);
+  MapBlock *readMapBlockBinary(int fd, size_t fileSize, const std::string &path,
+                               uint32_t &readMs);
   bool buildPolygonGrid(
       MapBlock *mblock); // Build spatial grid for polygon culling
   bool fillPolygon(const Polygon &p,
