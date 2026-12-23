@@ -16,8 +16,11 @@ using namespace ble_link_snapshot;
 using device_ownership::AuthenticatedChannel;
 using device_ownership::WriteKind;
 
-// Lab inputs only. Replace together with the signed-off Stage 0 measurements,
-// before enabling a release profile. BLE advertising units are 0.625 ms.
+// Provisional values, not derived from completed Stage 0 measurements. On
+// 2026-12-23 the maintainer accepted them for the standard 1.75-inch and
+// 2.06-inch AMOLED production profiles. Each board's Stage 6 checks still
+// gate its release (docs/plans/two-link-ble-plan.md, "Open decisions").
+// BLE advertising units are 0.625 ms.
 constexpr uint32_t kWatchReservationMs = 120000;
 constexpr uint32_t kFastRecoveryMs = 30000;
 constexpr uint32_t kUnprovenLinkMs = 12000;

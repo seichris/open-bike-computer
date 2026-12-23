@@ -9,6 +9,12 @@ Decision (maintainer, 2026-12-11): Music stays out of production until three
 things land: two links, the sleep rule and the bond lifecycle. Music then
 ships on top of them, per board.
 
+Decision (maintainer, 2026-12-23): the production candidate may merge on
+green CI with Music and two links enabled in both standard AMOLED production
+profiles, 1.75-inch and 2.06-inch. The maintainer accepts the remaining
+hardware risk for that merge and defers the physical tests. Each board's
+Stage 6 checks stay open and still gate its release.
+
 Two evidence gates are separate, and neither stands in for the other:
 
 - **Probe gate (Stage 0).** A throwaway development build shows how iOS and
@@ -657,11 +663,12 @@ Behind a compile-time switch, as Music was.
 
 ### Stage 6: production, per board
 
-Music and two links are enabled for production on a board after three
-things pass on that board: the budgets and the behaviour checks under
-"Checks before production", and the production handoff gate below. 1.75 and
-2.06 are separate targets. E-paper and the 1.75 GNSS variant need their own
-build and gate decision.
+Music and two links are released on a board after three things pass on that
+board: the budgets and the behaviour checks under "Checks before
+production", and the production handoff gate below. The 2026-12-23 decision
+above lets both standard AMOLED production profiles enable them on `main`
+first. It does not pass these checks. 1.75 and 2.06 are separate targets.
+E-paper and the 1.75 GNSS variant need their own build and gate decision.
 
 **Production handoff gate**
 
@@ -892,6 +899,24 @@ traces per state and the connection intervals iOS picks recorded.
    fast window after an unexpected loss, the second-slot deadline and the
    reservation length. The plan says how each is derived; the findings
    document records the values.
+
+   Interim decision (maintainer, 2026-12-23): both standard AMOLED
+   production profiles, 1.75-inch and 2.06-inch, keep the provisional values
+   in `ble_session_policy.hpp`:
+
+   | Value | Setting |
+   | --- | --- |
+   | Advertising interval with one link up | 900 to 1100 ms |
+   | Fast window | 30 s |
+   | Second-slot deadline | 12 s |
+   | Watch reservation | 120 s |
+
+   The firmware enforces the deadline through `unauthenticatedLimitMs` in
+   `ble_connection_policy.hpp`, which holds the same 12 s.
+
+   These are accepted settings, not measured results. The derivation stays
+   open, and each board's Stage 6 checks decide whether a value must change
+   before that board's release.
 2. **Whether Stage 0 changes the promise.** If S1 to S3 fail, Music works
    only while the app is alive.
 
