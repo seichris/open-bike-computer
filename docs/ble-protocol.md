@@ -415,11 +415,11 @@ Watch must then send protected `LEASE_CLAIM`. `LEASE_RENEW` and
 `LEASE_RELEASE` gives it up. The holder identity includes the full controller
 ID, a fresh non-zero authentication-session ID, and role. Every accepted ride
 write refreshes the lease. Disconnect, revocation, or timeout releases it.
-In released firmware, owner sessions claim during authentication and may reclaim an expired lease on
-their first ride write for compatibility with iPhone versions predating the
-lease commands. A scoped Watch never receives that compatibility bypass.
+On profiles without explicit leases, owner sessions claim during authentication
+and may reclaim an expired lease on their first ride write for compatibility
+with iPhone versions predating the lease commands. A scoped Watch never receives that compatibility bypass.
 
-#### Experimental explicit leases and Music
+#### Explicit leases and Music
 
 These extensions are gated by the build and the client version. Keep the
 [physical acceptance gates](plans/two-link-ble-plan.md) open until measured.
@@ -1518,10 +1518,12 @@ since boot. They show `--:--` before any position or UTC offset is known and
 during polar day and night. The position is not stored across a restart.
 
 Music (`11`) is an opt-in configurable instance with a version-only payload,
-advertised only by development profiles with a stable identity; production and
-random-identity development firmware exclude it, and legacy settings 13 and 14
-cannot select it. A board without a touch panel says the screen needs one and
-never asks the phone. It is the one feature that uses the Bluetooth
+offered to authenticated owners using client version 42 or later outside
+maintenance mode. The standard 1.75-inch and 2.06-inch AMOLED development
+and production profiles enable two links and Music. The 1.75-inch GNSS
+variant enables Music only in development. E-paper and random-identity
+profiles exclude it. Legacy settings 13 and 14 cannot select it.
+It is the one feature that uses the Bluetooth
 Security Manager. The screen shows the player, track title and artist, a
 position bar with elapsed and total time, and previous, play/pause and next
 buttons. None of this passes through the Bicino app or the services in this
@@ -1552,8 +1554,8 @@ document: the device is a GATT client of the iPhone's own Apple Media Service
 - Bond lifetime. iOS encrypts every later connection to a bonded accessory
   and refuses to connect ("Peer removed pairing information") once the
   accessory's half is missing. Older one-link Music firmware kept bonds
-  across restarts. Two-link diagnostic firmware migrates them as described
-  above. Profiles without Music, including production one-link firmware,
+  across restarts. Two-link firmware migrates them as described above.
+  Profiles without Music, including older one-link production firmware,
   clear bonds at boot. After switching to such a profile, forget the
   corresponding accessory in iOS Settings > Bluetooth to reconnect. Erasing
   settings also removes the advertised identity, so iOS sees a new accessory.
@@ -1597,11 +1599,10 @@ document: the device is a GATT client of the iPhone's own Apple Media Service
   service, and otherwise waits until the oldest of the two is 31 seconds old
   and reconnects then. It asks iOS for background time for that wait and
   reconnects early if iOS ends the background time first. Each
-  table change therefore costs a bonded phone one extra reconnect. The
-  profiles that have the Music screen use the single-slot developer layout,
-  which cannot take a firmware update, so there the table changes only when
-  a different build is flashed; a firmware update's maintenance boot (and the
-  return from it) would cost one reconnect each way on a dual-slot profile.
+  table change therefore costs a bonded phone one extra reconnect. On
+  dual-slot production firmware, budget for one reconnect on entry to the
+  single-link maintenance boot and another on return to normal operation.
+  Single-slot developer firmware changes its table only when flashed.
   For a bonded phone the stack also restores stored subscriptions when the
   link is encrypted, before the app writes them again.
 - Checked on a 1.75-inch board with an iPhone 13 Pro (2026-12-10): the Pair
@@ -1996,7 +1997,7 @@ Map + Navigation Show Street Name setting, and version `40` extended bit `11`,
 its Turn Panel Size; firmware with screen configuration advertises both.
 Version `41` requests extended bit `12`, explicit owner leases, and version
 `42` extended bit `13`, the Music pairing lifecycle (see
-[Experimental explicit leases and Music](#experimental-explicit-leases-and-music)).
+[Explicit leases and Music](#explicit-leases-and-music)).
 Version `43` requires extended bit `14`, the device language (see
 [Device language](#device-language)).
 The current iPhone client negotiates version `43`; older direct Watch clients
