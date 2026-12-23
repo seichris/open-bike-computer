@@ -38,6 +38,8 @@ from building_pipeline import (
     projected_selection_geometry,
 )
 from relation_outers import lost_relation_outers, relation_outer_ways
+from build_building_closure import output_bounds_e7
+from building_source_index import BuildingSourceIndex, BuildingSourceIndexError
 from building_calibration_cache import CalibrationCache, CalibrationCacheError, canonical_json
 from building_block_cache import (
     BuildingBlockCache,
@@ -77,6 +79,7 @@ parser.add_argument(
 )
 parser.add_argument("--scope-plan")
 parser.add_argument("--suppress-scope-marker", action="store_true")
+parser.add_argument("--source-index-manifest")
 parser.add_argument("--calibration-manifest")
 parser.add_argument("--calibration-source-sha256")
 parser.add_argument("--building-block-cache-root")
@@ -347,6 +350,19 @@ if args.scope_plan:
             "BUILDING_SCOPE:" + canonical_json(scope_marker).decode("utf-8"),
             flush=True,
         )
+
+incomplete_building_relations = None
+if args.source_index_manifest:
+    # The index, not this run's conversion, is what knows them: a chunk assembled
+    # from cached blocks never sees the relations again.
+    if scope_plan is None:
+        fail_building_preprocess("building_scope_policy_invalid", "source index requires a scope plan")
+    try:
+        incomplete_building_relations = BuildingSourceIndex.from_manifest(
+            args.source_index_manifest, validate_database=False
+        ).incomplete_relation_report(output_bounds_e7(scope_plan))
+    except BuildingSourceIndexError as exc:
+        fail_building_preprocess(exc.code, str(exc))
 
 x_positions = range(area_min_x, area_max_x, 4096)
 y_positions = range(area_min_y, area_max_y, 4096)
@@ -1322,6 +1338,8 @@ if includes_buildings:
     for key, value in building_report.items():
         if key not in building_totals:
             building_totals[key] = value
+    if incomplete_building_relations is not None:
+        building_totals["incompleteRelations"] = incomplete_building_relations
     building_totals["complexity"] = building_complexity
     building_totals["rulesSha256"] = building_rules_sha256
     if building_cache_report is not None:

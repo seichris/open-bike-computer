@@ -3,6 +3,7 @@ import hashlib
 import math
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -182,7 +183,65 @@ class Target3CLITests(unittest.TestCase):
             self.assertEqual(stats["sourceCount"], 3)
             self.assertEqual(stats["outlineCount"], 2)
 
-    def _run_strict_target_three(self, root, fixture_name):
+    def test_relations_the_source_holds_only_in_part_do_not_fail_the_map(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            relation_index, stats = self._run_strict_target_three(
+                root, "incomplete_building_relations.osm"
+            )
+            polygons = {
+                str(item["properties"].get("osm_id") or item["properties"]["osm_way_id"]):
+                    item["geometry"]["coordinates"]
+                for item in json.loads(
+                    (root / "features_polygons.geojson").read_text()
+                )["features"]
+            }
+            # The school keeps its outline and the one hole the source still has.
+            self.assertEqual([len(polygon) for polygon in polygons["100"]], [2])
+            # Neither half an outline nor its hole becomes a building.
+            self.assertNotIn("101", polygons)
+            self.assertNotIn("21", polygons)
+            self.assertFalse((root / "features_repaired.osm.pbf").exists())
+            self.assertEqual(relation_index["partParents"], {"w31": "w30"})
+            self.assertEqual(
+                stats["incompleteRelations"],
+                {
+                    "relationCount": 5,
+                    "leftOutCount": 3,
+                    "relationKeys": ["r100", "r101", "r102", "r103", "r104"],
+                },
+            )
+            # School, outline with one part, the two parts without a usable
+            # relation, and the ordinary building.
+            self.assertEqual(stats["sourceCount"], 6)
+            self.assertEqual(stats["partCount"], 3)
+            self.assertEqual(stats["holeCount"], 2)
+
+    def test_member_lost_by_our_own_clip_still_fails_the_map(self):
+        fixture = ROOT / "tests" / "fixtures" / "incomplete_building_relations.osm"
+        for way in ("10", "11", "31"):
+            with self.subTest(way=way), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                clipped = root / "clipped.osm"
+                text, removed = re.subn(
+                    rf'  <way id="{way}".*?</way>\n',
+                    "",
+                    fixture.read_text(encoding="utf-8"),
+                    flags=re.DOTALL,
+                )
+                self.assertEqual(removed, 1)
+                clipped.write_text(text, encoding="utf-8")
+                converted = self._run_strict_target_three(
+                    root, fixture.name, clipped=clipped
+                )
+                self.assertEqual(converted.returncode, 2, converted.stderr)
+                self.assertIn(
+                    '"code":"building_relation_incomplete",'
+                    f'"message":"source way w{way} is incomplete"',
+                    converted.stdout,
+                )
+
+    def _run_strict_target_three(self, root, fixture_name, *, clipped=None):
         host_font = next(
             (path for path in HOST_FONT_CANDIDATES if path.is_file()),
             None,
@@ -268,7 +327,7 @@ class Target3CLITests(unittest.TestCase):
                 "0",
                 "0.02",
                 "0.02",
-                str(source),
+                str(clipped or source),
                 str(prefix),
                 source_index_manifest,
                 str(scope_path),
@@ -279,6 +338,8 @@ class Target3CLITests(unittest.TestCase):
             text=True,
             capture_output=True,
         )
+        if clipped is not None:
+            return converted
         self.assertEqual(
             converted.returncode,
             0,
@@ -323,6 +384,8 @@ class Target3CLITests(unittest.TestCase):
                 "en",
                 "--scope-plan",
                 str(scope_path),
+                "--source-index-manifest",
+                source_index_manifest,
                 "--calibration-manifest",
                 str(calibration_cache.key_root / "manifest.json"),
                 "--calibration-source-sha256",

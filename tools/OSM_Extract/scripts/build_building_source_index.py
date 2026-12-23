@@ -18,6 +18,7 @@ from building_source_index import (
     canonical_json,
     file_sha256,
     initialize_source_index_database,
+    set_aside_incomplete_relations,
 )
 
 
@@ -30,6 +31,29 @@ class SourceIndexTermination(BaseException):
 
 def _terminate_source_index(_signum, _frame):
     raise SourceIndexTermination()
+
+
+def source_objects(path: Path, keys: set[str]) -> set[str]:
+    """Which of the given objects the source holds, whatever their tags."""
+
+    import osmium
+
+    entities = {
+        "n": osmium.osm.NODE,
+        "w": osmium.osm.WAY,
+        "r": osmium.osm.RELATION,
+    }
+    found = set()
+    for prefix, entity in entities.items():
+        ids = [int(key[1:]) for key in keys if key.startswith(prefix)]
+        if ids:
+            found.update(
+                f"{prefix}{item.id}"
+                for item in osmium.FileProcessor(str(path), entity).with_filter(
+                    osmium.filter.IdFilter(ids)
+                )
+            )
+    return found
 
 
 def scan_source(path: Path, spool_path: Path) -> None:
@@ -269,6 +293,9 @@ def scan_source(path: Path, spool_path: Path) -> None:
             )
         finally:
             location_index.unlink(missing_ok=True)
+        set_aside_incomplete_relations(
+            connection, lambda keys: source_objects(path, keys)
+        )
         connection.executescript(
             """
             DROP TABLE raw_relation_members;

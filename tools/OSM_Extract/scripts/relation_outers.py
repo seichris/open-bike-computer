@@ -17,10 +17,9 @@ from collections.abc import Iterable, Mapping
 from typing import Any, NamedTuple
 
 from funcs import parse_tags
+from incomplete_relations import AREA_RELATION_TYPES
 
 RELATION_OUTER_WAYS_KEY = "relationOuterWays"
-# Relation types GDAL assembles into the multipolygons layer.
-AREA_RELATION_TYPES = frozenset({"multipolygon", "boundary"})
 BUILDING_KEYS = frozenset({"building", "building:part"})
 # Tags that say what an area is: GDAL's closed_ways_are_polygons keys, building
 # parts, and every key the map or POI configuration selects areas by. A test

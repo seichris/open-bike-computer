@@ -2276,6 +2276,50 @@ class MapBuildingContractTests(unittest.TestCase):
             self.assertEqual(len(runner.calls), 2)
             self.assertFalse((root / "clipped-with-building-closure.osm.pbf").exists())
 
+    @unittest.skipUnless(shutil.which("osmium"), "osmium is required")
+    def test_closure_rehydration_accepts_only_members_the_source_lacks(self):
+        repo_root = Path(__file__).resolve().parents[3]
+        fixture = (
+            repo_root
+            / "tools/OSM_Extract/tests/fixtures/incomplete_building_relations.osm"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source_pbf = root / "source.osm.pbf"
+            clipped_pbf = root / "clipped.osm.pbf"
+            for args in (
+                ["cat", str(fixture), "-o", str(source_pbf)],
+                ["getid", "-r", str(source_pbf), "w50", "-o", str(clipped_pbf)],
+            ):
+                subprocess.run(["osmium", *args], check=True, capture_output=True)
+            source_sha = hashlib.sha256(source_pbf.read_bytes()).hexdigest()
+            pipeline = MapBuildPipeline(
+                PipelinePaths(repo_root, root / "work", root / "packs")
+            )
+            ids = root / "ids.txt"
+            # r100 refers to w91 and w92, which the source does not have.
+            closure = [
+                "r100", "w10", "w11",
+                *(f"n{node}" for node in range(1, 9)),
+            ]
+            ids.write_text("".join(f"{key}\n" for key in closure))
+            pipeline._rehydrate_building_closure(
+                source_pbf, clipped_pbf, ids, source_sha, root
+            )
+            merged = subprocess.run(
+                ["osmium", "cat", str(clipped_pbf), "-f", "opl"],
+                check=True, capture_output=True, text=True,
+            ).stdout
+            self.assertTrue(
+                {*closure, "w50"} <= {line.split(" ")[0] for line in merged.splitlines()}
+            )
+
+            ids.write_text("r100\nw10\nw91\n")
+            with self.assertRaises(subprocess.CalledProcessError):
+                pipeline._rehydrate_building_closure(
+                    source_pbf, clipped_pbf, ids, source_sha, root
+                )
+
     def test_prepared_closure_uses_verified_index_instead_of_country_getid(self):
         class MaterializingRunner(RecordingRunner):
             def run(self, args, *, cwd=None):
@@ -2897,6 +2941,27 @@ class MapBuildingContractTests(unittest.TestCase):
             self.assertIn("3", runner.args)
             self.assertEqual(metrics["buildingBuild"]["recordCount"], 1)
             self.assertEqual(metrics["labelBuild"]["blocks"], 1)
+
+    def test_scoped_extraction_reads_incomplete_relations_from_the_source_index(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            job = self._service(JobStore(root / "jobs")).create_job(self._request())
+            runner = CapturingRunner()
+            pipeline = MapBuildPipeline(
+                PipelinePaths(root, root / "work", root / "packs"), runner=runner
+            )
+            pipeline._extract_features(
+                job,
+                root / "features",
+                root / "raw",
+                scope_plan_path=root / "scope.json",
+                source_index_manifest=root / "index.json",
+                planned_scope_marker={"scopePlanSha256": "0" * 64},
+            )
+            self.assertEqual(
+                runner.args[runner.args.index("--source-index-manifest") + 1],
+                str(root / "index.json"),
+            )
 
     def test_target_three_preserves_polygon_selection_and_completes_building_relations(self):
         request = self._request()

@@ -2723,6 +2723,7 @@ class MapBuildPipeline:
             feature_kwargs.update(
                 {
                     "scope_plan_path": scope_plan_path,
+                    "source_index_manifest": source_index_manifest,
                     "calibration_manifest": calibration_manifest,
                     "calibration_source_sha256": source_snapshot_sha256,
                     "building_block_cache_identity_path": (
@@ -3389,6 +3390,7 @@ class MapBuildPipeline:
                     source_pbf=source_pbf,
                     source_snapshot_sha256=source_snapshot_sha256,
                     source_index=source_index,
+                    source_index_manifest=source_index_manifest,
                     calibration_manifest=calibration_manifest,
                     calibration_generation=calibration_generation,
                     parent_job_id=job.job_id,
@@ -4286,6 +4288,7 @@ class MapBuildPipeline:
         source_pbf: Path,
         source_snapshot_sha256: str,
         source_index: Mapping[str, Any] | None = None,
+        source_index_manifest: Path | None = None,
         calibration_manifest: Path,
         calibration_generation: Mapping[str, Any],
         parent_job_id: str | None = None,
@@ -4485,6 +4488,7 @@ class MapBuildPipeline:
             bounds=scope_plan.source_bounds,
             on_progress=on_progress,
             scope_plan_path=scope_plan_path,
+            source_index_manifest=source_index_manifest,
             calibration_manifest=calibration_manifest,
             calibration_source_sha256=source_snapshot_sha256,
             building_block_cache_identity_path=cache_identity_path,
@@ -5047,6 +5051,7 @@ class MapBuildPipeline:
                 bounds=scope_plan.source_bounds,
                 on_progress=on_progress,
                 scope_plan_path=scope_plan_path,
+                source_index_manifest=source_index_manifest,
                 calibration_manifest=calibration_manifest,
                 calibration_source_sha256=source_snapshot_sha256,
                 building_block_cache_identity_path=block_cache_identity_path,
@@ -7869,9 +7874,12 @@ class MapBuildPipeline:
                 cancellation_check=cancellation_check,
             )
         else:
+            # The ID list already names every relation, way and node of the
+            # closure. --add-referenced would also ask for members the source
+            # itself lacks, and getid fails on any object it cannot find.
             self._run_command(
                 [
-                    "osmium", "getid", "--add-referenced", str(source_pbf),
+                    "osmium", "getid", str(source_pbf),
                     "--id-file", str(closure_ids), "-o", str(closure_pbf), "--overwrite",
                 ],
                 policy=GENERIC_EXTRACTION_COMMAND_POLICY,
@@ -7992,6 +8000,7 @@ class MapBuildPipeline:
         bounds=None,
         on_progress=None,
         scope_plan_path: Path | None = None,
+        source_index_manifest: Path | None = None,
         calibration_manifest: Path | None = None,
         calibration_source_sha256: str | None = None,
         building_block_cache_identity_path: Path | None = None,
@@ -8031,6 +8040,8 @@ class MapBuildPipeline:
             args.extend(["--scope-plan", str(scope_plan_path)])
             if planned_scope_marker is not None:
                 args.append("--suppress-scope-marker")
+            if source_index_manifest is not None:
+                args.extend(["--source-index-manifest", str(source_index_manifest)])
         if calibration_manifest is not None:
             args.extend(["--calibration-manifest", str(calibration_manifest)])
             args.extend(

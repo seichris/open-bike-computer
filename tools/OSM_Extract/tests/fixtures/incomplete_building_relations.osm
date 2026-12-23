@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Ways 91 to 95 are missing on purpose: the source itself does not have them. -->
+<osm version="0.6">
+  <node id="1" version="1" lat="0.0020" lon="0.0020"/>
+  <node id="2" version="1" lat="0.0020" lon="0.0040"/>
+  <node id="3" version="1" lat="0.0040" lon="0.0040"/>
+  <node id="4" version="1" lat="0.0040" lon="0.0020"/>
+  <node id="5" version="1" lat="0.0022" lon="0.0022"/>
+  <node id="6" version="1" lat="0.0022" lon="0.0026"/>
+  <node id="7" version="1" lat="0.0026" lon="0.0026"/>
+  <node id="8" version="1" lat="0.0026" lon="0.0022"/>
+  <node id="9" version="1" lat="0.0030" lon="0.0030"/>
+  <node id="10" version="1" lat="0.0030" lon="0.0034"/>
+  <node id="13" version="1" lat="0.0034" lon="0.0034"/>
+  <node id="21" version="1" lat="0.0020" lon="0.0060"/>
+  <node id="22" version="1" lat="0.0020" lon="0.0070"/>
+  <node id="23" version="1" lat="0.0030" lon="0.0070"/>
+  <node id="24" version="1" lat="0.0030" lon="0.0060"/>
+  <node id="25" version="1" lat="0.0022" lon="0.0062"/>
+  <node id="26" version="1" lat="0.0022" lon="0.0065"/>
+  <node id="27" version="1" lat="0.0025" lon="0.0065"/>
+  <node id="28" version="1" lat="0.0025" lon="0.0062"/>
+  <node id="31" version="1" lat="0.0020" lon="0.0080"/>
+  <node id="32" version="1" lat="0.0020" lon="0.0090"/>
+  <node id="33" version="1" lat="0.0030" lon="0.0090"/>
+  <node id="34" version="1" lat="0.0030" lon="0.0080"/>
+  <node id="35" version="1" lat="0.0022" lon="0.0082"/>
+  <node id="36" version="1" lat="0.0022" lon="0.0086"/>
+  <node id="37" version="1" lat="0.0026" lon="0.0086"/>
+  <node id="38" version="1" lat="0.0026" lon="0.0082"/>
+  <node id="41" version="1" lat="0.0020" lon="0.0100"/>
+  <node id="42" version="1" lat="0.0020" lon="0.0110"/>
+  <node id="43" version="1" lat="0.0030" lon="0.0110"/>
+  <node id="44" version="1" lat="0.0030" lon="0.0100"/>
+  <node id="45" version="1" lat="0.0040" lon="0.0064"/>
+  <node id="46" version="1" lat="0.0040" lon="0.0068"/>
+  <node id="47" version="1" lat="0.0044" lon="0.0068"/>
+  <node id="48" version="1" lat="0.0044" lon="0.0064"/>
+  <node id="51" version="1" lat="0.0020" lon="0.0120"/>
+  <node id="52" version="1" lat="0.0020" lon="0.0130"/>
+  <node id="53" version="1" lat="0.0030" lon="0.0130"/>
+  <node id="54" version="1" lat="0.0030" lon="0.0120"/>
+  <way id="10" version="1">
+    <nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="1"/>
+  </way>
+  <way id="11" version="1">
+    <nd ref="5"/><nd ref="6"/><nd ref="7"/><nd ref="8"/><nd ref="5"/>
+  </way>
+  <way id="12" version="1">
+    <nd ref="9"/><nd ref="10"/><nd ref="13"/>
+  </way>
+  <way id="20" version="1">
+    <nd ref="21"/><nd ref="22"/><nd ref="23"/>
+  </way>
+  <way id="21" version="1">
+    <nd ref="25"/><nd ref="26"/><nd ref="27"/><nd ref="28"/><nd ref="25"/>
+  </way>
+  <way id="30" version="1">
+    <nd ref="31"/><nd ref="32"/><nd ref="33"/><nd ref="34"/><nd ref="31"/>
+  </way>
+  <way id="31" version="1">
+    <nd ref="35"/><nd ref="36"/><nd ref="37"/><nd ref="38"/><nd ref="35"/>
+    <tag k="building:part" v="yes"/>
+    <tag k="height" v="20"/>
+  </way>
+  <way id="40" version="1">
+    <nd ref="41"/><nd ref="42"/><nd ref="43"/><nd ref="44"/><nd ref="41"/>
+    <tag k="building:part" v="yes"/>
+    <tag k="height" v="12"/>
+  </way>
+  <way id="41" version="1">
+    <nd ref="45"/><nd ref="46"/><nd ref="47"/><nd ref="48"/><nd ref="45"/>
+    <tag k="building:part" v="yes"/>
+    <tag k="height" v="8"/>
+  </way>
+  <way id="50" version="1">
+    <nd ref="51"/><nd ref="52"/><nd ref="53"/><nd ref="54"/><nd ref="51"/>
+    <tag k="building" v="yes"/>
+  </way>
+  <!-- A school that lost two holes: drawn with the hole that is left. -->
+  <relation id="100" version="1">
+    <member type="way" ref="10" role="outer"/>
+    <member type="way" ref="11" role="inner"/>
+    <member type="way" ref="12" role="inner"/>
+    <member type="way" ref="91" role="inner"/>
+    <member type="way" ref="92" role="inner"/>
+    <tag k="type" v="multipolygon"/>
+    <tag k="building" v="school"/>
+  </relation>
+  <!-- Half an outline: left out, and its hole must not become a building. -->
+  <relation id="101" version="1">
+    <member type="way" ref="20" role="outer"/>
+    <member type="way" ref="93" role="outer"/>
+    <member type="way" ref="21" role="inner"/>
+    <tag k="type" v="multipolygon"/>
+    <tag k="building" v="yes"/>
+  </relation>
+  <!-- A lost part: the outline and the other part stay. -->
+  <relation id="102" version="1">
+    <member type="way" ref="30" role="outline"/>
+    <member type="way" ref="31" role="part"/>
+    <member type="way" ref="94" role="part"/>
+    <tag k="type" v="building"/>
+    <tag k="building" v="yes"/>
+    <tag k="height" v="10"/>
+  </relation>
+  <!-- A lost outline: left out, the part keeps its own tags. -->
+  <relation id="103" version="1">
+    <member type="way" ref="95" role="outline"/>
+    <member type="way" ref="40" role="part"/>
+    <tag k="type" v="building"/>
+    <tag k="building" v="yes"/>
+  </relation>
+  <!-- Its outline is relation 101, which is left out. -->
+  <relation id="104" version="1">
+    <member type="relation" ref="101" role="outline"/>
+    <member type="way" ref="41" role="part"/>
+    <tag k="type" v="building"/>
+    <tag k="building" v="yes"/>
+  </relation>
+</osm>
