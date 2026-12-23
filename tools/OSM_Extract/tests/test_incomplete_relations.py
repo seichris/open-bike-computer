@@ -129,6 +129,32 @@ class IncompleteSourceIndexTests(unittest.TestCase):
         self.assertEqual(self.index.validate()["relationCount"], 2)
         self.assertEqual(list(self.index.repaired_relations()), ["r100", "r102"])
 
+    def test_left_out_relation_with_a_left_out_member_keeps_the_source_usable(self):
+        # Both lose their outline, in either order of the missing ways.
+        for parent_way, child_way in ((96, 97), (97, 96)):
+            with self.subTest(parent_way=parent_way), tempfile.TemporaryDirectory() as temp:
+                source = Path(temp) / "source.osm"
+                source.write_text(FIXTURE.read_text().replace("</osm>", f"""
+  <relation id="105" version="1">
+    <member type="way" ref="{parent_way}" role="outline"/>
+    <member type="relation" ref="106" role="outline"/>
+    <member type="way" ref="40" role="part"/>
+    <tag k="type" v="building"/>
+    <tag k="building" v="yes"/>
+  </relation>
+  <relation id="106" version="1">
+    <member type="way" ref="{child_way}" role="outer"/>
+    <member type="way" ref="20" role="outer"/>
+    <tag k="type" v="multipolygon"/>
+    <tag k="building" v="yes"/>
+  </relation>
+</osm>"""))
+                index = BuildingSourceIndex(temp, "1" * 64)
+                index.build_with_scanner(lambda path: scan_source(source, path))
+                report = index.incomplete_relation_report(EVERYWHERE)
+                self.assertEqual(report["leftOutCount"], 5)
+                self.assertLessEqual({"r105", "r106"}, set(report["relationKeys"]))
+
     def test_report_is_limited_to_the_requested_area(self):
         self.build()
         self.assertEqual(

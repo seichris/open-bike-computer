@@ -1252,13 +1252,6 @@ def set_aside_incomplete_relations(
                 (relation_key,),
             ).fetchone()
         )
-        connection.execute(
-            "UPDATE incomplete_relations SET missing_json = ? WHERE relation_key = ?",
-            (
-                _text(sorted({member["key"] for member in members} & unavailable)),
-                relation_key,
-            ),
-        )
         kept = drawable_members(
             tags, members, unavailable, _member_way_ends(connection, members)
         )
@@ -1285,6 +1278,15 @@ def set_aside_incomplete_relations(
                 (relation_key, index, member["type"], member["key"], member["role"])
                 for index, member in enumerate(kept)
             ),
+        )
+    # Only now is every relation that is left out known.
+    for relation_key, members_json in connection.execute(
+        "SELECT relation_key, members_json FROM incomplete_relations"
+    ).fetchall():
+        listed = {member["key"] for member in json.loads(members_json)}
+        connection.execute(
+            "UPDATE incomplete_relations SET missing_json = ? WHERE relation_key = ?",
+            (_text(sorted(listed & unavailable)), relation_key),
         )
 
 
