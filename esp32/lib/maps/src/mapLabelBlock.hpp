@@ -56,16 +56,39 @@ struct RoadLabel {
   MapLabelVector<Candidate> candidates;
 };
 
+// Whether a road stretch the name can sit on reaches into the box, in block
+// coordinates. A name is centered on its stretch, so a false result means it
+// cannot appear in a view the box encloses.
+inline bool reaches(const RoadLabel &label, int32_t minX, int32_t minY,
+                    int32_t maxX, int32_t maxY) {
+  for (const Candidate &road : label.candidates) {
+    if ((road.startX >= minX || road.endX >= minX) &&
+        (road.startX <= maxX || road.endX <= maxX) &&
+        (road.startY >= minY || road.endY >= minY) &&
+        (road.startY <= maxY || road.endY <= maxY))
+      return true;
+  }
+  return false;
+}
+
 struct Block {
   uint32_t profileFingerprint = 0;
   uint16_t stringCount = 0;
+  // Highest font references in the decoded tables.
+  uint16_t highestGlyphId = 0;
+  uint8_t highestLanguageId = 0;
   MapLabelVector<ShapedRun> runs;
   MapLabelVector<RoadLabel> labels;
 
   void clear();
   size_t decodedBytes() const;
+  // Decoding proved the references inside the block, so only the two highest
+  // font references are left to compare. Cheap enough for every frame.
   bool referencesResolve(uint16_t fontGlyphCount,
-                         uint8_t fontLanguageCount) const;
+                         uint8_t fontLanguageCount) const {
+    return highestGlyphId <= fontGlyphCount &&
+           highestLanguageId <= fontLanguageCount;
+  }
 };
 
 // Older valid FMB versions have no label section and produce an empty result.

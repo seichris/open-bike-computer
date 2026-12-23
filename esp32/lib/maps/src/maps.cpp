@@ -2619,7 +2619,7 @@ bool Maps::drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
   const uint32_t cacheHitsBefore = labelFontAsset.cacheHits();
   const uint32_t cacheMissesBefore = labelFontAsset.cacheMisses();
   const uint32_t cacheEvictionsBefore = labelFontAsset.cacheEvictions();
-  size_t peakDecodedLabelBytes = 0;
+  [[maybe_unused]] size_t peakDecodedLabelBytes = 0;
   if (!surface.valid())
     return true;
   const bool transparentSurface = surface.transparent();
@@ -2773,129 +2773,154 @@ bool Maps::drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
       advance += glyph.xAdvance26_6;
     return std::fabs(static_cast<float>(advance) / 64.0F);
   };
-  // Rank buckets bound gathering before the layout sort, ensuring dense local
-  // roads cannot crowd out high-priority road names merely due to block order.
-  for (uint8_t rankBucket = 0;
-       rankBucket <= 6 && options.size() < MAX_GATHERED_CANDIDATES;
-       ++rankBucket) {
-    for (size_t blockIndex = 0;
-         blockIndex < memCache.blocks.size() &&
-         options.size() < MAX_GATHERED_CANDIDATES;
-         ++blockIndex) {
-      MapBlock *block = memCache.blocks[blockIndex];
-      if (block->inView)
-        peakDecodedLabelBytes =
-            std::max(peakDecodedLabelBytes, block->labelData.decodedBytes());
-      if (!block->inView || block->formatVersion < 3 ||
-          block->labelData.profileFingerprint !=
-              labelFontAsset.profileFingerprint() ||
-          !block->labelData.referencesResolve(labelFontAsset.glyphCount(),
-                                              labelFontAsset.languageCount()))
+  // One pass over the names keeps those that can appear in this view, by rank.
+  // Most names in a dense block are streets away, and everything after this
+  // reads the road, measures the text and projects each stretch.
+  constexpr uint8_t LOWEST_RANK = 6;
+  // Without a projection, the name grid rounds the center and rotation.
+  constexpr int32_t VIEW_MARGIN = 16;
+  struct NameRef {
+    uint16_t blockIndex;
+    uint16_t labelIndex;
+  };
+  std::array<std::vector<NameRef, PsramAllocator<NameRef>>, LOWEST_RANK + 1U>
+      namesByRank;
+  for (size_t blockIndex = 0; blockIndex < memCache.blocks.size();
+       ++blockIndex) {
+    const MapBlock *block = memCache.blocks[blockIndex];
+    if (!block->inView)
+      continue;
+#if defined(WAVESHARE_MAPIO_TIMING_LOG) || defined(WAVESHARE_TOUCH_DIAGNOSTICS)
+    peakDecodedLabelBytes =
+        std::max(peakDecodedLabelBytes, block->labelData.decodedBytes());
+#endif
+    if (block->formatVersion < 3 ||
+        block->labelData.profileFingerprint !=
+            labelFontAsset.profileFingerprint() ||
+        !block->labelData.referencesResolve(labelFontAsset.glyphCount(),
+                                            labelFontAsset.languageCount()))
+      continue;
+    const BBox view = viewPort.bbox - block->offset;
+    for (size_t labelIndex = 0; labelIndex < block->labelData.labels.size();
+         ++labelIndex) {
+      if ((labelIndex & 0x3fU) == 0 && shouldCancelMapRenderWork())
+        return false;
+      const auto &label = block->labelData.labels[labelIndex];
+      // Relief can lift a street from below the view into it.
+      if (label.rank > LOWEST_RANK || zoom < label.minZoom ||
+          zoom > label.maxZoom ||
+          label.polylineIndex >= block->polylineCount() ||
+          (!terrain &&
+           !map_label_block::reaches(
+               label, view.min.x - VIEW_MARGIN, view.min.y - VIEW_MARGIN,
+               view.max.x + VIEW_MARGIN, view.max.y + VIEW_MARGIN)))
         continue;
+      namesByRank[label.rank].push_back({static_cast<uint16_t>(blockIndex),
+                                         static_cast<uint16_t>(labelIndex)});
+    }
+  }
+  // Gathering by rank before the layout sort ensures that dense local roads
+  // cannot crowd out high-priority road names merely due to block order.
+  for (const auto &names : namesByRank) {
+    for (size_t nameIndex = 0; nameIndex < names.size() &&
+                               options.size() < MAX_GATHERED_CANDIDATES;
+         ++nameIndex) {
+      if ((nameIndex & 0x3fU) == 0 && shouldCancelMapRenderWork())
+        return false;
+      const auto [blockIndex, labelIndex] = names[nameIndex];
+      MapBlock *block = memCache.blocks[blockIndex];
       const Point16 blockCenter =
           labelCenter.toPoint16() - block->offset.toPoint16();
-      for (size_t labelIndex = 0;
-           labelIndex < block->labelData.labels.size() &&
-           options.size() < MAX_GATHERED_CANDIDATES;
-           ++labelIndex) {
-        if ((labelIndex & 0x3fU) == 0 &&
-            shouldCancelMapRenderWork())
-          return false;
-        const auto &label = block->labelData.labels[labelIndex];
-        if (label.rank != rankBucket || zoom < label.minZoom ||
-            zoom > label.maxZoom ||
-            label.polylineIndex >= block->polylineCount())
-          continue;
-        const auto road = block->polylineAt(label.polylineIndex);
-        if (!isLineVisible(road.typeId, road.color, road.width, style))
-          continue;
+      const auto &label = block->labelData.labels[labelIndex];
+      const auto road = block->polylineAt(label.polylineIndex);
+      if (!isLineVisible(road.typeId, road.color, road.width, style))
+        continue;
 
-        const auto selection =
-            map_label_selection::select(label, style.labelLanguageMode);
-        if (selection.count == 0)
-          continue;
+      const auto selection =
+          map_label_selection::select(label, style.labelLanguageMode);
+      if (selection.count == 0)
+        continue;
 
-        RenderItem item;
-        item.key = (static_cast<uint32_t>(blockIndex + 1U) << 16U) |
-                   static_cast<uint32_t>(labelIndex + 1U);
-        bool validRuns = true;
-        float measuredWidth = 0;
-        for (uint8_t line = 0; line < selection.count; ++line) {
-          const uint16_t runId = selection.lines[line]->runIds[sizeId];
-          if (runId == 0 || runId > block->labelData.runs.size()) {
-            validRuns = false;
-            break;
-          }
-          item.runs[line] = &block->labelData.runs[runId - 1U];
-          item.widths[line] = runWidth(*item.runs[line]);
-          measuredWidth = std::max(measuredWidth, item.widths[line]);
+      RenderItem item;
+      item.key = (static_cast<uint32_t>(blockIndex + 1U) << 16U) |
+                 static_cast<uint32_t>(labelIndex + 1U);
+      bool validRuns = true;
+      float measuredWidth = 0;
+      for (uint8_t line = 0; line < selection.count; ++line) {
+        const uint16_t runId = selection.lines[line]->runIds[sizeId];
+        if (runId == 0 || runId > block->labelData.runs.size()) {
+          validRuns = false;
+          break;
         }
-        if (!validRuns || measuredWidth <= 0)
-          continue;
-        item.runCount = selection.count;
-        const size_t itemIndex = items.size();
-        items.push_back(item);
-        itemByKey[item.key] = itemIndex;
-        const float measuredHeight =
-            fontPixels[sizeId] * selection.count +
-            (selection.count == 2 ? 4.0F : 0.0F) + 6.0F;
+        item.runs[line] = &block->labelData.runs[runId - 1U];
+        item.widths[line] = runWidth(*item.runs[line]);
+        measuredWidth = std::max(measuredWidth, item.widths[line]);
+      }
+      if (!validRuns || measuredWidth <= 0)
+        continue;
+      item.runCount = selection.count;
+      const size_t itemIndex = items.size();
+      items.push_back(item);
+      itemByKey[item.key] = itemIndex;
+      const float measuredHeight =
+          fontPixels[sizeId] * selection.count +
+          (selection.count == 2 ? 4.0F : 0.0F) + 6.0F;
 
-        for (const auto &candidate : label.candidates) {
-          if (options.size() >= MAX_GATHERED_CANDIDATES)
-            break;
-          const Point16 start = transformed(
-              Point16(candidate.startX, candidate.startY), blockCenter);
-          const Point16 end =
-              transformed(Point16(candidate.endX, candidate.endY), blockCenter);
-          const float dx = static_cast<float>(end.x - start.x);
-          const float dy = static_cast<float>(end.y - start.y);
-          float centerX = (start.x + end.x) * 0.5F;
-          float centerY = (start.y + end.y) * 0.5F;
-          float length = std::hypot(dx, dy);
-          float angle = style.labelOrientation == 0 ? std::atan2(dy, dx) : 0;
-          if (angle > LABEL_PI * 0.5F)
-            angle -= LABEL_PI;
-          else if (angle < -LABEL_PI * 0.5F)
-            angle += LABEL_PI;
-          if (projection != nullptr) {
-            const map_transform::WorldPoint a{double(block->offset.x) + candidate.startX,
-                                              double(block->offset.y) + candidate.startY};
-            const map_transform::WorldPoint b{double(block->offset.x) + candidate.endX,
-                                              double(block->offset.y) + candidate.endY};
-            map_camera::LabelSegment segment;
+      for (const auto &candidate : label.candidates) {
+        if (options.size() >= MAX_GATHERED_CANDIDATES)
+          break;
+        const Point16 start = transformed(
+            Point16(candidate.startX, candidate.startY), blockCenter);
+        const Point16 end =
+            transformed(Point16(candidate.endX, candidate.endY), blockCenter);
+        const float dx = static_cast<float>(end.x - start.x);
+        const float dy = static_cast<float>(end.y - start.y);
+        float centerX = (start.x + end.x) * 0.5F;
+        float centerY = (start.y + end.y) * 0.5F;
+        float length = std::hypot(dx, dy);
+        float angle = style.labelOrientation == 0 ? std::atan2(dy, dx) : 0;
+        if (angle > LABEL_PI * 0.5F)
+          angle -= LABEL_PI;
+        else if (angle < -LABEL_PI * 0.5F)
+          angle += LABEL_PI;
+        if (projection != nullptr) {
+          const map_transform::WorldPoint a{double(block->offset.x) + candidate.startX,
+                                            double(block->offset.y) + candidate.startY};
+          const map_transform::WorldPoint b{double(block->offset.x) + candidate.endX,
+                                            double(block->offset.y) + candidate.endY};
+          map_camera::LabelSegment segment;
 #if FIRMWARE_DIAGNOSTICS
-            if (terrain) {
-              if (shouldCancelMapRenderWork())
-                return false;
-              if (block->terrain.empty())
-                continue;
-              segment = terrain->label(block->terrain.front(), road.identity, a, b,
-                                       measuredWidth, style.labelOrientation == 0);
-            } else
-#endif
-              segment = map_camera::projectLabel(*projection, a, b, style.labelOrientation == 0);
-            if (!segment.valid)
+          if (terrain) {
+            if (shouldCancelMapRenderWork())
+              return false;
+            if (block->terrain.empty())
               continue;
-            centerX = static_cast<float>(segment.x - context.labelGutter);
-            centerY = static_cast<float>(segment.y - context.labelGutter);
-            angle = static_cast<float>(segment.angle);
-            length = static_cast<float>(segment.length);
-          }
-          if (length < measuredWidth + 12.0F)
+            segment = terrain->label(block->terrain.front(), road.identity, a, b,
+                                     measuredWidth, style.labelOrientation == 0);
+          } else
+#endif
+            segment = map_camera::projectLabel(*projection, a, b, style.labelOrientation == 0);
+          if (!segment.valid)
             continue;
-          options.push_back(
-              {item.key,
-               label.repeatGroup,
-               static_cast<uint16_t>(blockIndex),
-               static_cast<uint16_t>(labelIndex),
-               label.rank,
-               candidate.quality,
-               centerX,
-               centerY,
-               angle,
-               measuredWidth + 6.0F,
-               measuredHeight});
+          centerX = static_cast<float>(segment.x - context.labelGutter);
+          centerY = static_cast<float>(segment.y - context.labelGutter);
+          angle = static_cast<float>(segment.angle);
+          length = static_cast<float>(segment.length);
         }
+        if (length < measuredWidth + 12.0F)
+          continue;
+        options.push_back(
+            {item.key,
+             label.repeatGroup,
+             static_cast<uint16_t>(blockIndex),
+             static_cast<uint16_t>(labelIndex),
+             label.rank,
+             candidate.quality,
+             centerX,
+             centerY,
+             angle,
+             measuredWidth + 6.0F,
+             measuredHeight});
       }
     }
   }
@@ -4304,11 +4329,15 @@ bool Maps::readVectorMap(
       // in PSRAM. Selection still visits every visible FMB v4 record and
       // retains the globally nearest set, so cache/block iteration order cannot
       // change which buildings survive.
-      constexpr size_t kMaximumCandidateMetadata = 384;
+      // A few more than the building limit, so that a building too large to
+      // draw does not leave a gap in the count.
+      const size_t maximumCandidates =
+          context.tuning.buildings.maximumRecords +
+          context.tuning.buildings.maximumRecords / 4U;
       std::vector<map_building_admission::Candidate,
                   PsramAllocator<map_building_admission::Candidate>>
           candidates;
-      candidates.reserve(kMaximumCandidateMetadata);
+      candidates.reserve(maximumCandidates);
       uint32_t visibleRecords = 0;
 
       for (MapBlock *block : memCache.blocks) {
@@ -4403,7 +4432,7 @@ bool Maps::readVectorMap(
               projectedArea >=
                   context.tuning.minimumExtrusionAreaPixels;
           map_building_admission::retainNearest(
-              candidates, candidate, kMaximumCandidateMetadata);
+              candidates, candidate, maximumCandidates);
         }
       }
       buildingProjectionMs = millis() - projectionStartMs;
@@ -4490,8 +4519,8 @@ bool Maps::readVectorMap(
       std::vector<uint8_t, PsramAllocator<uint8_t>> admission(
           candidates.size(), 0);
 #if FIRMWARE_DIAGNOSTICS
-      std::array<uint32_t, 96> extrudedDistancesPx{};
-      size_t extrudedDistanceCount = 0;
+      std::vector<uint32_t, PsramAllocator<uint32_t>> extrudedDistancesPx;
+      extrudedDistancesPx.reserve(admissionDiagnostics.extruded);
 #endif
       for (const auto &decision : decisions) {
         if (decision.sourceIndex >= admission.size())
@@ -4499,25 +4528,21 @@ bool Maps::readVectorMap(
         admission[decision.sourceIndex] =
             decision.admitted ? (decision.extruded ? 2U : 1U) : 0U;
 #if FIRMWARE_DIAGNOSTICS
-        if (decision.extruded &&
-            extrudedDistanceCount < extrudedDistancesPx.size()) {
+        if (decision.extruded) {
           const double distancePx =
               std::sqrt(candidates[decision.sourceIndex].key.distanceSquared) *
               map_transform::worldToScreenScale(zoom);
-          extrudedDistancesPx[extrudedDistanceCount++] =
-              static_cast<uint32_t>(std::max(0.0, std::round(distancePx)));
+          extrudedDistancesPx.push_back(
+              static_cast<uint32_t>(std::max(0.0, std::round(distancePx))));
         }
 #endif
       }
 #if FIRMWARE_DIAGNOSTICS
-      if (extrudedDistanceCount != 0) {
-        std::sort(extrudedDistancesPx.begin(),
-                  extrudedDistancesPx.begin() + extrudedDistanceCount);
-        const size_t p90Index =
-            (extrudedDistanceCount * 90U + 99U) / 100U - 1U;
-        extrudedP90DistancePx = extrudedDistancesPx[p90Index];
-        extrudedFarthestDistancePx =
-            extrudedDistancesPx[extrudedDistanceCount - 1U];
+      if (!extrudedDistancesPx.empty()) {
+        std::sort(extrudedDistancesPx.begin(), extrudedDistancesPx.end());
+        extrudedP90DistancePx =
+            extrudedDistancesPx[(extrudedDistancesPx.size() * 90U + 99U) / 100U - 1U];
+        extrudedFarthestDistancePx = extrudedDistancesPx.back();
       }
 #endif
 

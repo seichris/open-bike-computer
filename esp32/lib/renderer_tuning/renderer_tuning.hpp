@@ -43,12 +43,12 @@ constexpr bool hasCameraLead(Profile profile, bool movingGuidance) {
 }
 
 struct BuildingQuotas {
-  size_t maximumRecords = 96;
-  size_t maximumPoints = 8192;
-  uint64_t maximumProjectedPixels = 220000;
-  size_t maximumExtrudedRecords = 32;
-  size_t maximumExtrudedPoints = 3072;
-  uint64_t maximumExtrudedPixels = 90000;
+  size_t maximumRecords = 384;
+  size_t maximumPoints = 20000;
+  uint64_t maximumProjectedPixels = 650000;
+  size_t maximumExtrudedRecords = 192;
+  size_t maximumExtrudedPoints = 12000;
+  uint64_t maximumExtrudedPixels = 360000;
 };
 
 struct Definition {
@@ -61,33 +61,33 @@ struct Definition {
 constexpr Definition kFlat{
     Profile::Flat,
     "flat",
-    {96, 8192, 220000, 0, 0, 0},
+    {384, 20000, 650000, 0, 0, 0},
     6,
 };
 
 constexpr Definition kCurrent{
     Profile::Current,
     "current",
-    {96, 8192, 220000, 32, 3072, 90000},
+    {384, 20000, 650000, 192, 12000, 360000},
     6,
 };
 
 constexpr Definition kMedium{
     Profile::Medium,
     "medium",
-    {96, 8192, 220000, 40, 3840, 112500},
+    {384, 20000, 650000, 240, 15000, 450000},
     6,
 };
 
 constexpr Definition kHigh{
     Profile::High,
     "high",
-    {96, 8192, 220000, 48, 4608, 135000},
+    {384, 20000, 650000, 288, 18000, 540000},
     6,
 };
 
 constexpr Definition kDesignNight{
-    Profile::DesignNight, "design-night", {384, 20000, 650000, 192, 12000, 360000}, 6,
+    Profile::DesignNight, "design-night", kCurrent.buildings, 6,
 };
 
 constexpr Definition kDesignDay{

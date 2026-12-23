@@ -100,14 +100,14 @@ def snapshot(
             ),
             "minimumExtrusionAreaPx2": 6,
             "total": {
-                "records": 96,
-                "points": 8192,
-                "projectedPixels": 220000,
+                "records": 384,
+                "points": 20000,
+                "projectedPixels": 650000,
             },
             "extrusion": {
-                "records": 40,
-                "points": 3840,
-                "projectedPixels": 112500,
+                "records": 240,
+                "points": 15000,
+                "projectedPixels": 450000,
             },
         },
         "memory": {

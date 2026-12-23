@@ -2,6 +2,7 @@
 
 #include "mapBlockFormat.hpp"
 
+#include <algorithm>
 #include <limits>
 
 namespace map_label_block {
@@ -34,6 +35,8 @@ bool fail(std::string *error, const char *message) {
 void Block::clear() {
   profileFingerprint = 0;
   stringCount = 0;
+  highestGlyphId = 0;
+  highestLanguageId = 0;
   runs.clear();
   labels.clear();
 }
@@ -50,27 +53,33 @@ size_t Block::decodedBytes() const {
   return bytes;
 }
 
-bool Block::referencesResolve(uint16_t fontGlyphCount,
-                              uint8_t fontLanguageCount) const {
-  for (const ShapedRun &run : runs) {
-    if (run.stringId == 0 || run.stringId > stringCount || run.sizeId > 2 ||
-        run.glyphs.empty())
+namespace {
+
+// Checks every reference between the decoded tables and notes the highest
+// glyph and language the block needs from its font.
+bool resolveReferences(Block &block) {
+  for (const ShapedRun &run : block.runs) {
+    if (run.stringId == 0 || run.stringId > block.stringCount ||
+        run.sizeId > 2 || run.glyphs.empty())
       return false;
-    for (const GlyphPlacement &glyph : run.glyphs)
-      if (glyph.glyphId == 0 || glyph.glyphId > fontGlyphCount)
+    for (const GlyphPlacement &glyph : run.glyphs) {
+      if (glyph.glyphId == 0)
         return false;
+      block.highestGlyphId = std::max(block.highestGlyphId, glyph.glyphId);
+    }
   }
-  for (const RoadLabel &label : labels) {
+  for (const RoadLabel &label : block.labels) {
     for (const Variant &variant : label.variants) {
-      if (variant.stringId == 0 || variant.stringId > stringCount ||
-          (variant.languageId != 0 && variant.languageId != 255 &&
-           variant.languageId > fontLanguageCount))
+      if (variant.stringId == 0 || variant.stringId > block.stringCount)
         return false;
+      if (variant.languageId != 255)
+        block.highestLanguageId =
+            std::max(block.highestLanguageId, variant.languageId);
       for (uint8_t sizeId = 0; sizeId < 3; ++sizeId) {
         const uint16_t runId = variant.runIds[sizeId];
-        if (runId == 0 || runId > runs.size())
+        if (runId == 0 || runId > block.runs.size())
           return false;
-        const ShapedRun &run = runs[runId - 1U];
+        const ShapedRun &run = block.runs[runId - 1U];
         if (run.stringId != variant.stringId || run.sizeId != sizeId)
           return false;
       }
@@ -78,6 +87,8 @@ bool Block::referencesResolve(uint16_t fontGlyphCount,
   }
   return true;
 }
+
+} // namespace
 
 bool decode(const uint8_t *data, size_t size, uint16_t polylineCount,
             Block &output, std::string *error) {
@@ -169,8 +180,7 @@ bool decode(const map_block_format::ValidatedBlock &block, uint16_t polylineCoun
     }
     output.labels.push_back(std::move(label));
   }
-  if (cursor != labelEnd ||
-      !output.referencesResolve(std::numeric_limits<uint16_t>::max(), 254)) {
+  if (cursor != labelEnd || !resolveReferences(output)) {
     output.clear();
     return fail(error, "FMB label references are inconsistent");
   }
