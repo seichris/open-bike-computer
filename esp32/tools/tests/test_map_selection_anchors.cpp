@@ -575,24 +575,18 @@ void testRemovingKeptMapsPromotesTheNextFallback() {
   assert(anchorNames(root, 0) == "three<two" && anchorNames(root, 1) == "two<one");
   assert(library.remove(installer, "four").code == "library_in_use");
 
-  const auto recoversShownMap = [&](const std::string &names) {
-    const auto saved = readFile(pointer);
-    assert(selectionNames(saved) == names);
-    assert(::unlink(pointer.c_str()) == 0);
-    assert(installer.recoverInterruptedActivation().code == "recovered_anchor");
-    assert(readFile(pointer) == saved);
-  };
   assert(library.remove(installer, "three").ok);
   assert(!exists(root + "/VECTMAP/.maps/three") && !exists(root + "/VECTMAP/.maps/.removing-three"));
-  assert(anchorNames(root, 1) == "four<two" && anchorNames(root, 0) == "two<one");
-  recoversShownMap("four<two");
+  // One map per record: the shown one is the newest.
+  assert(anchorNames(root, 1) == "four<" && anchorNames(root, 0) == "two<");
+  assert(selectionNames(readFile(pointer)) == "four<two");
   assert(library.remove(installer, "two").ok);
-  recoversShownMap("four<one");
-  assert(anchorNames(root, 0) == "four<one" && anchorNames(root, 1) == "one<");
-  // The last fallback goes only because the rider asked for exactly that.
+  assert(selectionNames(readFile(pointer)) == "four<");
+  // "one" was older than both records, so nothing kept it any more. It stays
+  // installed until the rider removes it as well.
+  assert(exists(root + "/VECTMAP/.maps/one"));
   assert(library.remove(installer, "one").ok);
   assert(anchorNames(root, 0) == "four<" && anchorNames(root, 1) == "four<");
-  recoversShownMap("four<");
   // A read error then has no other map to return to, but loses nothing.
   assert(installer.rollbackActiveMap("four").code == "active_cleared" && !exists(pointer));
   assert(installer.recoverInterruptedActivation().code == "recovered_anchor");
@@ -695,6 +689,89 @@ void testDamageAfterTheLastFallbackWentStaysRepairable() {
   writeFile(library.root + library.map("two").root + "/+0000+0000/0.fmb", "damaged");
   assert(::unlink((library.root + "/VECTMAP/active-map.json").c_str()) == 0);
   assert(installer.removeInstalledMap("one", library.map("one").manifestReceipt).code == "library_in_use");
+}
+
+// After any order of removals, each record works on its own: a lost pointer
+// brings the shown map back whatever happened to the others, and a damaged
+// shown map leaves the next kept one recoverable.
+void testRecordsWorkAloneAfterAnyRemovals() {
+  std::vector<std::string> order = {"one", "three", "two"};
+  do {
+    const RetainedLibrary library{"one", "two", "three", "four"};
+    const auto &root = library.root;
+    const auto pointer = root + "/VECTMAP/active-map.json";
+    const auto payload = [&](const std::string &session) {
+      return root + library.map(session).root + "/+0000+0000/0.fmb";
+    };
+    MapTransferInstaller installer(root);
+    for (const auto &session : order) {
+      assert(library.remove(installer, session).ok);
+      ActiveMapSelection before, after;
+      assert(installer.readActiveMap(before).ok && before.sessionId == "four");
+      const auto saved = readFile(pointer);
+      const auto recovered = [&]() {
+        assert(::unlink(pointer.c_str()) == 0);
+        assert(installer.recoverInterruptedActivation().ok);
+        return installer.readActiveMap(after).ok ? after.sessionId : std::string();
+      };
+      // Damage that a size check cannot see, in every other map at once.
+      for (const auto &map : library.maps)
+        if (map.sessionId != "four" && exists(payload(map.sessionId)))
+          writeFile(payload(map.sessionId), std::string(kPayload0.size(), 'x'));
+      assert(recovered() == "four");
+      for (const auto &map : library.maps)
+        if (exists(payload(map.sessionId))) writeFile(payload(map.sessionId), kPayload0);
+      writeFile(payload("four"), "damaged");
+      writeFile(pointer, saved);
+      const auto fallback = recovered();
+      if (!before.previousSessionId.empty()) assert(fallback == before.previousSessionId);
+      writeFile(payload("four"), kPayload0);
+      writeFile(pointer, saved);
+    }
+  } while (std::next_permutation(order.begin(), order.end()));
+}
+
+// A reinstalled map that the renderer rejects is cleaned up like any other,
+// although records named its folder while the damaged copy was there.
+void testDamagedMapLeavesNoRecordBehind() {
+  const std::string own(32, 'a'), other(32, 'b');
+  for (const auto *foreign : {"", "older", "newer"}) {
+    const RetainedLibrary library({"one", "two"}, own);
+    const auto &root = library.root;
+    MapTransferInstaller installer(root); installer.setOperationDeviceID(own);
+    assert(library.remove(installer, "one").ok);
+    const auto slot0 = root + "/VECTMAP/.selection-anchor-0", slot1 = root + "/VECTMAP/.selection-anchor-1";
+    anchor::Record record; assert(anchor::decode(readFile(slot0), record) == anchor::Decode::Valid);
+    const std::string kind = foreign;
+    if (!kind.empty()) {
+      record.device = other; record.sequence = kind == "older" ? 1 : 99;
+      writeFile(slot0, anchor::encode(record));
+    }
+    writeFile(root + library.map("two").root + "/+0000+0000/0.fmb", "damaged");
+    assert(installer.rollbackActiveMap("two").code == "active_cleared");
+    assert(installer.removeInstalledMap("two", library.map("two").manifestReceipt).ok);
+    assert(!exists(slot1) && exists(slot0) == (kind == "newer"));
+    const auto status = installer.recoverInterruptedActivation();
+    // Another board's newest record was refused before, and still is.
+    if (kind == "newer") { assert(status.code == "selection_anchor_device"); continue; }
+    assert(status.ok);
+    prepareReadyRoot(root, "two"); assert(installer.activateReadyStreamMap("two").ok);
+    assert(installer.rollbackActiveMap("two").code == "active_cleared");
+    prepareReadyRoot(root, "fresh"); assert(installer.activateReadyStreamMap("fresh").ok);
+  }
+  // A good map that only a mixed record named is recoverable again.
+  const RetainedLibrary library{"one", "two", "three"};
+  MapTransferInstaller installer(library.root);
+  writeFile(library.root + library.map("two").root + "/+0000+0000/0.fmb", "damaged");
+  writeFile(library.root + library.map("three").root + "/+0000+0000/0.fmb", "damaged");
+  assert(::unlink((library.root + "/VECTMAP/active-map.json").c_str()) == 0);
+  ::unlink((library.root + "/VECTMAP/.selection-anchor-0").c_str());
+  assert(anchorNames(library.root, 1) == "two<one");
+  assert(installer.recoverInterruptedActivation().code == "selection_anchor_unusable");
+  assert(installer.removeInstalledMap("two", library.map("two").manifestReceipt).ok);
+  assert(installer.recoverInterruptedActivation().code == "recovered_anchor");
+  ActiveMapSelection active;
+  assert(installer.readActiveMap(active).ok && active.sessionId == "one");
 }
 
 // The selected map fails after a removal, and power goes while the pointer
@@ -819,6 +896,8 @@ int main() {
   testRemovalKeepsTheFallbackWhileItIsNeeded();
   testRemovalSkipsDamagedFallbacks();
   testDamageAfterTheLastFallbackWentStaysRepairable();
+  testRecordsWorkAloneAfterAnyRemovals();
+  testDamagedMapLeavesNoRecordBehind();
   testRollbackPowerCutsAfterARemoval();
   testRemovalOnMovedCard();
   testRemovalPowerCuts();

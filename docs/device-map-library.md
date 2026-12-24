@@ -175,18 +175,21 @@ If one of these fails, removal returns `library_in_use` (`library_busy` for an
 interrupted activation) and changes nothing. Otherwise it rewrites the recovery
 records, one at a time and each with a readback, and only then removes the files:
 
-1. The older anchor slot becomes the newest anchor. It names the selected map
-   itself, with the newest remaining kept map as its fallback.
-2. The other slot is rewritten if it names the removed map. It then holds only
-   the remaining kept maps, so it still works if the selected map is damaged, or
-   the selected map if no other is kept.
-3. The pointer is rewritten if the removed map was its previous selection.
+1. The older anchor slot becomes the newest anchor. It names only the selected
+   map.
+2. The other slot names only the newest map that is still kept, or the selected
+   map again if there is none. A record counts only while every map it names is
+   intact, so with one map per record, damage to one map cannot take the way
+   back to the other.
+3. The pointer is rewritten if the removed map was its previous selection. The
+   map from step 2 becomes the previous selection.
 4. The map directory is renamed to its tombstone and deleted.
 
 A power cut before step 4 leaves every map installed, and after any step the
 same map stays selected: if the pointer is lost, the anchor of step 1 restores
-exactly that selection. The other kept maps stay protected. A kept map with
-missing files is skipped as a fallback, because recovery could not use it.
+the same map. Maps that no record names any more stay installed; the rider can
+select or remove them. A kept map with missing files is skipped as a fallback,
+because recovery could not use it.
 What the rider gives up is the way back to the removed map. After the last kept
 map is removed, a selected map that is damaged later has no replacement until
 another map is installed or selected.
@@ -198,6 +201,8 @@ and recovery proves them again before it restores one.
 If every map that the anchors name is damaged, the card has no selection
 (`selection_anchor_unusable`). That does not block installing or selecting
 another map. The damaged map can be removed, even while nothing is selected.
+That rewrites the records in the same way for any recorded map that is left, or
+deletes them, so that the same map can be installed again.
 
 The selected map itself is never removable. Completed
 versions persist until explicitly removed; an update does not destroy its older

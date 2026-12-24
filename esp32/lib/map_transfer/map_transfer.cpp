@@ -4268,12 +4268,11 @@ InstallStatus MapTransferInstaller::removeInstalledMap(
       own->signedManifestReceipt = map.signedManifestReceipt;
       if (anchorSelectionVerified(*own))
         return fail("library_in_use", "map is retained until a map is selected");
-    } else {
-      if (selected.root != shownRoot)
-        return fail("library_in_use", "map is retained until the selected map is shown");
-      status = releaseRetainedMap(map.root);
-      if (!status.ok) return status;
+    } else if (selected.root != shownRoot) {
+      return fail("library_in_use", "map is retained until the selected map is shown");
     }
+    status = releaseRetainedMap(map.root);
+    if (!status.ok) return status;
   }
   const auto source = joinPath(storageRoot_, map.root);
   const auto tombstone = joinPath(storageRoot_, "/VECTMAP/.maps/.removing-" + sessionId);
@@ -5334,24 +5333,25 @@ bool MapTransferInstaller::persistPredecessorAnchor(const ActiveMapSelection &in
 
 InstallStatus MapTransferInstaller::releaseRetainedMap(const std::string &root) const {
   struct Workspace {
-    ActiveMapSelection active, record, candidate, older;
+    ActiveMapSelection active, record, candidate;
     const ActiveMapSelection none;
-    std::vector<ActiveMapSelection> kept;
+    // The selected map and then the kept ones, newest first, each on its own.
+    std::vector<ActiveMapSelection> maps;
     AnchorSlots slots;
-    std::string first, second;
   };
   const auto workspace = makeActivationWorkspace<Workspace>();
   auto &active = workspace->active;
-  auto &kept = workspace->kept;
+  auto &candidate = workspace->candidate;
+  auto &maps = workspace->maps;
   auto &slots = workspace->slots;
-  // The predecessor that a selection names, as a selection of its own.
   const auto &none = workspace->none;
-  const auto predecessor = [&none](const ActiveMapSelection &selection, ActiveMapSelection &result) {
-    result = none;
-    result.mapId = selection.previousMapId; result.sessionId = selection.previousSessionId;
-    result.root = selection.previousRoot; result.target = selection.previousTarget;
-    result.manifestReceipt = selection.previousManifestReceipt;
-    result.signedManifestReceipt = selection.previousSignedManifestReceipt;
+  // The predecessor that a selection names, as a selection of its own.
+  const auto predecessor = [&](const ActiveMapSelection &selection) {
+    candidate = none;
+    candidate.mapId = selection.previousMapId; candidate.sessionId = selection.previousSessionId;
+    candidate.root = selection.previousRoot; candidate.target = selection.previousTarget;
+    candidate.manifestReceipt = selection.previousManifestReceipt;
+    candidate.signedManifestReceipt = selection.previousSignedManifestReceipt;
   };
   const auto setPredecessor = [](ActiveMapSelection &selection, const ActiveMapSelection &value) {
     selection.previousMapId = value.mapId; selection.previousSessionId = value.sessionId;
@@ -5359,60 +5359,59 @@ InstallStatus MapTransferInstaller::releaseRetainedMap(const std::string &root) 
     selection.previousManifestReceipt = value.manifestReceipt;
     selection.previousSignedManifestReceipt = value.signedManifestReceipt;
   };
-  const auto status = readActiveMap(active);
-  if (!status.ok) return status;
-  if (!readAnchorSlots(slots)) return fail("library_in_use", "recovery records are not readable");
-  const bool pointerNamesRoot = active.previousRoot == root;
-  auto &candidate = workspace->candidate;
-  predecessor(active, candidate);
-  setPredecessor(active, none);
-  // Without the removed map, recovery depends on the selected one. The contents
-  // of every map here were proven when it was selected, and recovery proves them
-  // again, so the rider does not wait for that now.
-  if (!anchorSelectionVerified(active, AnchorPayload::Sizes))
-    return fail("library_in_use", "selected map may still need its fallback");
-  // Newest first: the maps that stay kept. One that recovery could not use
-  // backs nothing up.
+  // The contents of every map here were proven when it was selected, and
+  // recovery proves them again, so the rider does not wait for that now.
   const auto keep = [&]() {
-    if (candidate.root.empty() || candidate.root == root || candidate.root == active.root) return;
-    for (const auto &map : kept) if (map.root == candidate.root) return;
-    if (anchorSelectionVerified(candidate, AnchorPayload::Sizes)) kept.push_back(candidate);
+    if (candidate.root.empty() || candidate.root == root) return;
+    for (const auto &map : maps) if (map.root == candidate.root) return;
+    if (anchorSelectionVerified(candidate, AnchorPayload::Sizes)) maps.push_back(candidate);
   };
-  auto &record = workspace->record;
-  keep();
-  bool namesRoot[2] = {};
-  for (const unsigned slot : {slots.newest, slots.newest ^ 1U}) {
-    if (slots.selection[slot].empty() || !parseActiveMapText(slots.selection[slot], record).ok) continue;
-    namesRoot[slot] = record.root == root || record.previousRoot == root;
-    predecessor(record, workspace->older);
-    candidate = record; setPredecessor(candidate, none);
+  const auto status = readActiveMap(active);
+  if (!status.ok && status.code != "active_missing") return status;
+  if (!readAnchorSlots(slots)) return fail("library_in_use", "recovery records are not readable");
+  const bool pointerNamesRoot = status.ok && active.previousRoot == root;
+  if (status.ok) {
+    candidate = active; setPredecessor(candidate, none);
     keep();
-    candidate = workspace->older;
+    // Without the removed map, recovery depends on the selected one.
+    if (maps.empty()) return fail("library_in_use", "selected map may still need its fallback");
+    predecessor(active);
     keep();
   }
-  auto &first = workspace->first;
-  auto &second = workspace->second;
-  if (!kept.empty()) setPredecessor(active, kept[0]);
-  first = activeMapText(active);
-  // The other record works without the selected map wherever another map is
-  // left, because a record counts only while every map it names is intact.
-  record = kept.empty() ? active : kept[0];
-  if (kept.size() > 1) setPredecessor(record, kept[1]);
-  second = activeMapText(record);
+  auto &record = workspace->record;
+  for (const unsigned slot : {slots.newest, slots.newest ^ 1U}) {
+    if (slots.selection[slot].empty() || !parseActiveMapText(slots.selection[slot], record).ok) continue;
+    candidate = record; setPredecessor(candidate, none);
+    keep();
+    predecessor(record);
+    keep();
+  }
+  const auto older = slots.newest ^ 1U;
+  if (maps.empty()) {
+    // No recorded map is left at all, so the card goes back to having no
+    // records. Another board's older one goes first: left alone it would count
+    // as the newest evidence and refuse recovery.
+    const bool superseded = slots.highest > slots.foreign;
+    for (const unsigned slot : {older, slots.newest})
+      if ((superseded || !slots.selection[slot].empty()) &&
+          !removeTree(joinPath(storageRoot_, "/VECTMAP/.selection-anchor-" + std::to_string(slot))))
+        return fail("library_remove", "could not release the map from recovery");
+    return {true, "ok", ""};
+  }
   const auto sequence = std::max(slots.highest, slots.foreign);
-  if (first.size() > selection_anchor::kMaximumSelectionBytes ||
-      second.size() > selection_anchor::kMaximumSelectionBytes ||
-      sequence > std::numeric_limits<uint64_t>::max() - 2)
+  if (sequence > std::numeric_limits<uint64_t>::max() - 2)
     return fail("library_in_use", "recovery records cannot be rewritten");
-  // The newest record names the selected map itself, so that a pointer lost in
-  // any later step comes back unchanged. Until it is complete, the other slot
-  // and the pointer still name files that are all present.
-  const unsigned older = slots.newest ^ 1U;
-  if (!writeSelectionAnchor(older, sequence + 2, active.sessionId, first) ||
-      (namesRoot[slots.newest] &&
-       !writeSelectionAnchor(slots.newest, sequence + 1, record.sessionId, second)))
+  // A record counts only while every map it names is intact. Each one therefore
+  // names a single map, and damage to one map cannot take the other's record.
+  // The newest names the selected map, so that a pointer lost in any later step
+  // brings the same map back. Until it is complete, the other slot and the
+  // pointer still name files that are all present.
+  const auto &fallback = maps.size() > 1 ? maps[1] : maps[0];
+  if (!writeSelectionAnchor(older, sequence + 2, maps[0].sessionId, activeMapText(maps[0])) ||
+      !writeSelectionAnchor(slots.newest, sequence + 1, fallback.sessionId, activeMapText(fallback)))
     return fail("library_remove", "could not release the map from recovery");
   if (!pointerNamesRoot) return {true, "ok", ""};
+  setPredecessor(active, maps.size() > 1 ? maps[1] : none);
   if (writeActiveMap(active)) return {true, "ok", ""};
   // A failed readback is ambiguous. The selection is the same either way, and
   // the map's files stay until a retry has written every record.
