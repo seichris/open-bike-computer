@@ -146,6 +146,7 @@ private:
   uint8_t libraryRetryStreak_ = 0;
   void scheduleLibraryRetry(uint32_t baseMs);
   void discardIdleLibraryRefreshLocked(const char *code);
+  void queueLibraryRefreshLocked();
   bool libraryShuttingDown_ = false;
   bool libraryRetryPending();
   uint64_t libraryAutomaticBlock_ = 0;
@@ -271,7 +272,7 @@ private:
   std::unique_ptr<MapTransferInstaller::LibraryFileCheck> libraryFileCheck_;
   bool libraryFileCheckSubmitted_ = false;
   bool libraryFileCheckStale_ = false; // Its slice must drop what it has read.
-  bool libraryRefreshInterrupted_ = false;
+  bool libraryRefreshOwed_ = false;
   bool libraryIndexSaved_ = false; // Storage worker only.
   std::string libraryScanPolicyError_;
   firmware_update::DeviceOperationOwner *operationOwner_ = nullptr;
