@@ -29,7 +29,7 @@ distance, speed, heart rate, energy and pause events. The upload reads that
 workout back from Health when it is time to send it.
 
 **What do we have to store?** On the phone, a small upload record per Health
-workout and a short log of when a Bicino was connected. On Bicino's server,
+workout. On Bicino's server,
 one row per uploaded ride: its workout ID, start and end time, and for
 seven days Strava's upload and activity IDs. Never the ride file, and none
 of Strava's wording.
@@ -120,9 +120,8 @@ Lessons WorkoutPort paid for, which this plan adopts:
 1. **The file goes straight from the phone to Strava.** The server hands the
    app a short-lived access token. Ride files never touch Bicino's server.
 2. **File format: TCX**, GPX as the fallback.
-3. **Both boards count as Bicino One**, the 1.75 and the 2.06. The e-paper
-   board does not.
-4. **Rides without a Bicino connected** are uploaded with no device label.
+3. **All Bicino rides use Bicino One** as the Strava device name (updated 2026-12-24).
+4. **Watch-only and iPhone-only recordings** use the same name without a paired computer.
 5. **Strava's side is tested, not assumed.**
 
 2026-12-11:
@@ -382,8 +381,8 @@ ended in a long pause.
 
 ### 4. The file
 
-- TCX with `<Creator><Name>Bicino One</Name></Creator>` (or `Bicino`, see
-  section 9), one lap for the ride, one track per stretch between pauses,
+- TCX with `<Creator><Name>Bicino One</Name></Creator>` (section 9),
+  one lap for the ride, one track per stretch between pauses,
   position, elevation, time, distance and heart rate per point. The lap
   carries Health's distance and calories and the time spent moving.
 - Compressed with gzip (`tcx.gz`).
@@ -752,8 +751,7 @@ leaves the ride's state as it is, unless the connection turns out revoked.
 workout UUID: state (pending, waiting for a piece, waiting for the
 permission, held for the rider's answer, sending, confirming, done, deleted
 on Strava, another activity on Strava, couldn't confirm, failed, skipped),
-the creator label used, the
-authorization ID the ride is bound to, the `external_id` the server named,
+the creator label used, the authorization ID the ride is bound to, the `external_id` the server named,
 the next allowed attempt (never more than a day ahead), the reason as one
 of Bicino's own outcomes, and for seven days Strava's activity ID with the
 moment this phone received Strava's last confirmation of it. The upload
@@ -1083,15 +1081,10 @@ set it.
 
 ### 9. The device label
 
-The creator is `Bicino One` only when a Bicino was connected during the ride.
-Both AMOLED boards count. Otherwise the creator is `Bicino`, and Strava shows
-no device. Rides without a Bicino are still uploaded.
-
-- The iPhone keeps a log of when a Bicino was connected and authenticated,
-  for 35 days. A ride gets the label when its time overlaps the log. A ride
-  sent again keeps the label of its first send.
-- Known gap: a Watch connected directly to the Bicino with no iPhone nearby
-  gets no label.
+Every workout recorded by Bicino uses `Bicino One` in the TCX or GPX file,
+including iPhone-only and Watch-only rides. Manual, automatic and repeat
+uploads use the same label. The phone no longer logs hardware connections
+for Strava. Earlier uploads keep their original label until sent again.
 
 ### 10. Privacy
 
@@ -1573,8 +1566,6 @@ What is not done, and why:
   the ID of an activity it uploaded.
 - One Strava activity for a ride continued from Watch to iPhone.
 - More filters, a ride title template.
-- The device label written into the Health workout itself, so the Watch-only
-  case is covered.
 - FIT, once Bicino has a Garmin-assigned manufacturer number mapped on Strava.
 
 ## Reuse and licence

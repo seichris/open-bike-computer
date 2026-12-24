@@ -274,9 +274,8 @@ nonisolated enum StravaRideUploadRunner {
             change { $0.move(to: .failed, reason: .waitedLongerThan90Days, now: now) }
             return nil
         }
-        let creator = record.creator ?? state.connections.creator(from: ride.startDate, to: ride.endDate)
         guard let document = StravaRideFileWriter.document(
-            for: ride, format: environment.format, creator: creator
+            for: ride, format: environment.format
         ), let file = StravaRideFileWriter.gzip(document) else {
             change { $0.move(to: .failed, reason: .nothingToSend, now: now) }
             return nil
@@ -334,7 +333,7 @@ nonisolated enum StravaRideUploadRunner {
         // found as "sending" and reported, never sent a second time unasked.
         state.ledger.startSend(
             workoutID, sendID: grant.sendID, attempt: grant.attempt, externalID: grant.externalID,
-            creator: creator, withoutHeartRate: withoutHeartRate, now: environment.now()
+            withoutHeartRate: withoutHeartRate, now: environment.now()
         )
         guard environment.save(&state) else {
             // Another writer may already own this replayed grant. Never

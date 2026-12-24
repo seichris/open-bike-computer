@@ -89,13 +89,16 @@ nonisolated enum StravaRideFileFormat: String, Codable, Sendable {
 
 /// Who recorded the ride, as Strava shows it under the activity.
 nonisolated enum StravaRideCreator: String, Codable, Sendable {
-    /// A Bicino One was connected during the ride. Strava shows this name.
     case bicinoOne = "Bicino One"
-    /// No Bicino took part. Strava shows no device for this name.
+    /// Decode the label recorded by older versions for app-only rides.
     case appOnly = "Bicino"
 }
 
 nonisolated enum StravaRideFileWriter {
+    /// All Bicino workouts share one Strava device name, including rides
+    /// recorded by the Watch or iPhone alone and retries of older uploads.
+    static let creator = StravaRideCreator.bicinoOne
+
     struct Point: Equatable, Sendable {
         var time: Date
         var latitude: Double?
@@ -112,18 +115,17 @@ nonisolated enum StravaRideFileWriter {
     /// carry it: GPX needs a position on every point.
     static func document(
         for ride: StravaRideUploadRide,
-        format: StravaRideFileFormat,
-        creator: StravaRideCreator
+        format: StravaRideFileFormat
     ) -> Data? {
         let segments = segments(for: ride)
         switch format {
         case .tcx:
             guard segments.contains(where: { !$0.isEmpty }) else { return nil }
-            return Data(tcx(ride: ride, segments: segments, creator: creator).utf8)
+            return Data(tcx(ride: ride, segments: segments).utf8)
         case .gpx:
             let located = segments.map { $0.filter { $0.latitude != nil } }.filter { !$0.isEmpty }
             guard !located.isEmpty else { return nil }
-            return Data(gpx(ride: ride, segments: located, creator: creator).utf8)
+            return Data(gpx(ride: ride, segments: located).utf8)
         }
     }
 
@@ -208,7 +210,7 @@ nonisolated enum StravaRideFileWriter {
     // MARK: TCX
 
     private static func tcx(
-        ride: StravaRideUploadRide, segments: [[Point]], creator: StravaRideCreator
+        ride: StravaRideUploadRide, segments: [[Point]]
     ) -> String {
         let start = timestamp(ride.startDate)
         var xml = """
@@ -265,7 +267,7 @@ nonisolated enum StravaRideFileWriter {
     // MARK: GPX
 
     private static func gpx(
-        ride: StravaRideUploadRide, segments: [[Point]], creator: StravaRideCreator
+        ride: StravaRideUploadRide, segments: [[Point]]
     ) -> String {
         var xml = """
         <?xml version="1.0" encoding="UTF-8"?>

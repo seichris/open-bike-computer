@@ -188,11 +188,6 @@ final class StravaRideUploadService: ObservableObject {
         mutate { _ = $0.ledger.answerHeldRides(send: send, authorizationID: authorizationID, now: now) }
     }
 
-    func noteBicinoConnected(firmwareTarget: String) {
-        let now = now()
-        mutate { $0.connections.noteConnected(firmwareTarget: firmwareTarget, at: now) }
-    }
-
     /// Asks iOS for the read permissions upload needs, the route among them.
     func requestHealthAccess() async throws {
         try await healthReader.requestReadAccess()

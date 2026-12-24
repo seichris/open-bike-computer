@@ -321,7 +321,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         watchConnectivityCoordinator.bicycleDetourTransport = bicycleDetourClient
         let bleManager = coordinator.bleManager
         social.bindBLE(bleManager)
-        bindStravaRideUpload(to: bleManager)
+        bindStravaRideUpload()
         // Health wakes the app for a finished ride only if its observers
         // are running again by the end of launch.
         stravaRideUpload.launch()
@@ -586,22 +586,8 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         print("App entered background - navigation continues")
     }
 
-    /// Strava shows "Bicino One" for a ride only when a Bicino took part, so
-    /// note when one is connected and has proved it is the rider's own, and
-    /// about once a minute while that lasts.
-    private func bindStravaRideUpload(to bleManager: BLEManager) {
+    private func bindStravaRideUpload() {
         let upload = stravaRideUpload
-        Publishers.CombineLatest(bleManager.$isNavigationReady, bleManager.$firmwareTarget)
-            .map { ready, target in ready ? target : "" }
-            .removeDuplicates()
-            .map { target -> AnyPublisher<String, Never> in
-                guard !target.isEmpty else { return Empty().eraseToAnyPublisher() }
-                return Timer.publish(every: 60, on: .main, in: .common).autoconnect()
-                    .map { _ in target }.prepend(target).eraseToAnyPublisher()
-            }
-            .switchToLatest()
-            .sink { [weak upload] target in upload?.noteBicinoConnected(firmwareTarget: target) }
-            .store(in: &cancellables)
         // Health and the upload record open again when the phone is unlocked.
         NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)
             .sink { [weak upload] _ in upload?.activate() }

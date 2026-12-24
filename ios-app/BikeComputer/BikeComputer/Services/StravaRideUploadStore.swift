@@ -1,7 +1,7 @@
 import Foundation
 
 /// Everything ride upload keeps on the phone: the rider's choices, one line
-/// per ride saying how far its upload got, and when a Bicino was connected.
+/// per ride saying how far its upload got.
 /// The rides themselves stay in Apple Health.
 nonisolated struct StravaRideUploadStoredState: Codable, Equatable, Sendable {
     /// Version 1 was the merged core's record, which kept Strava's wording.
@@ -16,7 +16,14 @@ nonisolated struct StravaRideUploadStoredState: Codable, Equatable, Sendable {
     var recordID = StravaRideUploadStoredState.newRecordID()
     var settings = StravaRideUploadSettings()
     var ledger = StravaRideUploadLedger()
-    var connections = BicinoConnectionLog()
+    // Older v2 readers require this key. Discard past BLE history on
+    // decode and write only an empty list so a downgrade keeps the queue.
+    private struct RetiredConnectionLog: Codable, Equatable, Sendable {
+        var spans: [String] = []
+        init() {}
+        init(from decoder: Decoder) {}
+    }
+    private var connections = RetiredConnectionLog()
     /// The authorization this phone last stood under, to learn from the
     /// server what became of it.
     var lastAuthorizationID: String?
@@ -195,7 +202,6 @@ nonisolated struct StravaRideUploadLegacyState: Decodable {
 
     var settings: Settings?
     var ledger: Ledger
-    var connections: BicinoConnectionLog?
 
     /// The old record knew no authorization, so a ride that was waiting is
     /// held for the rider's answer, and one that may have left is never sent
@@ -204,7 +210,6 @@ nonisolated struct StravaRideUploadLegacyState: Decodable {
         var state = StravaRideUploadStoredState()
         state.settings.minimumDistanceMeters = max(0, settings?.minimumDistanceMeters ?? 0)
         state.settings.minimumDurationSeconds = max(0, settings?.minimumDurationSeconds ?? 0)
-        state.connections = connections ?? BicinoConnectionLog()
         state.ledger.forgottenThrough = ledger.forgottenThrough
         for old in ledger.records.prefix(StravaRideUploadLedger.maximumRecords) where old.endDate >= old.startDate {
             var record = StravaRideUploadRecord(

@@ -417,7 +417,7 @@ struct StravaRideUploadTests {
         testTimestampsAndNumbersIgnoreTheRegion()
         testGzipRoundTrip()
         testPausesFromWorkoutEvents()
-        testConnectionLogDecidesTheDeviceName()
+        await testBicinoOneOnEveryUpload()
         testUploadRequestAndBody()
         if failures > 0 {
             print("\(failures) Strava ride upload check(s) failed")
@@ -839,7 +839,7 @@ struct StravaRideUploadTests {
         let world = UploadWorld()
         var state = stateWithRide()
         state.ledger.startSend(rideID, sendID: sendOne, attempt: 1, externalID: rideExternalID,
-                               creator: .bicinoOne, now: world.now)
+                               now: world.now)
         // The app stopped while the file was on its way.
         let data = try! StravaRideUploadStore.encoder.encode(state)
         var restarted = StravaRideUploadStore.decode(data)
@@ -858,7 +858,7 @@ struct StravaRideUploadTests {
             let world = UploadWorld()
             var state = stateWithRide()
             state.ledger.startSend(rideID, sendID: sendOne, attempt: 1, externalID: rideExternalID,
-                                   creator: .appOnly, now: world.now)
+                                   now: world.now)
             state.ledger.recordOutcome(rideID, StravaRidePendingReport(
                 outcome: outcome, uploadID: outcome == .beingConfirmed ? "5" : nil, madeAt: world.now
             ))
@@ -1066,10 +1066,10 @@ struct StravaRideUploadTests {
         state.ledger.note([.init(workoutID: taken, startDate: at(200), endDate: at(300), activeDuration: 90,
                                  distanceMeters: 500)], settings: state.settings, now: at(400))
         state.ledger.startSend(rideID, sendID: sendOne, attempt: 1, externalID: rideExternalID,
-                               creator: .appOnly, now: at(500))
+                               now: at(500))
         state.ledger.recordOutcome(rideID, StravaRidePendingReport(outcome: .beingConfirmed, uploadID: "5", madeAt: at(500)))
         state.ledger.startSend(taken, sendID: sendTwo, attempt: 1, externalID: rideExternalID,
-                               creator: .appOnly, now: at(500))
+                               now: at(500))
         state.ledger.recordOutcome(taken, StravaRidePendingReport(outcome: .neverStarted, madeAt: at(500)))
         let connectedB = StravaRideUploadConnection(
             connected: true, authorizationID: authB, mayUpload: true, uploadAvailable: true
@@ -1186,7 +1186,7 @@ struct StravaRideUploadTests {
         func ledger(_ outcome: StravaRideSendOutcome, upload: String?, activity: String?) -> StravaRideUploadLedger {
             var ledger = ledgerWithOneRide(rideID)
             ledger.startSend(rideID, sendID: sendOne, attempt: 1, externalID: rideExternalID,
-                             creator: .appOnly, now: at(10_000))
+                             now: at(10_000))
             ledger.recordOutcome(rideID, StravaRidePendingReport(
                 outcome: outcome, uploadID: upload, activityID: activity, madeAt: at(10_000)
             ))
@@ -1501,7 +1501,7 @@ struct StravaRideUploadTests {
             $0.claim = StravaRideClaim(activityID: "9", confirmedAt: now, receivedAt: now)
         }
         state.ledger.startSend(sendingOwn, sendID: sendOne, attempt: 1, externalID: rideExternalID,
-                               creator: .appOnly, now: now)
+                               now: now)
         state.reconcile(with: StravaRideUploadConnection(
             connected: true, authorizationID: authB, mayUpload: true, uploadAvailable: true
         ), now: now)
@@ -1885,9 +1885,48 @@ struct StravaRideUploadTests {
         )
     }
 
+    static func testBicinoOneOnEveryUpload() async {
+        for phone in [false, true] {
+            for manual in [false, true] {
+                let world = UploadWorld()
+                var state = stateWithRide()
+                state.ledger.update(rideID) {
+                    $0.riderAsked = manual
+                    if manual { $0.creator = .appOnly }
+                }
+                // V2 files written before the change include BLE history.
+                let encoded = try! StravaRideUploadStore.encoder.encode(state)
+                var json = try! JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+                json["connections"] = ["spans": [["start": 1000, "lastSeen": 2000, "firmwareTarget": "old"]]]
+                state = StravaRideUploadStore.decode(try! JSONSerialization.data(withJSONObject: json))
+                expectEqual(state.ledger[rideID]?.creator, manual ? .appOnly : nil, "preserve history until sending")
+                let saved = try! StravaRideUploadStore.encoder.encode(state)
+                expect(text(saved).contains(#""spans":[]"#), "no BLE history survives the next save")
+
+                world.health = .success(snapshot(phone: phone))
+                world.onSend(.success(grantAnswer(at: world.now)))
+                world.onPost(201, #"{"id":5,"error":null}"#)
+                world.onReport(.success(serverAnswer(.beingConfirmed, at: world.now)))
+                await StravaRideUploadRunner.run(&state, connection: connectedA, environment: world.environment())
+                expectEqual(world.posts.count, 1, "one upload per workout")
+                expectEqual(world.posts.first?.saved?.ledger[rideID]?.creator, .bicinoOne, "record the actual creator")
+                guard let body = world.posts.first?.body,
+                      let file = body.range(of: Data("Content-Type: application/octet-stream\r\n\r\n".utf8)),
+                      let end = body.range(of: Data("\r\n--".utf8), options: .backwards),
+                      file.upperBound < end.lowerBound else {
+                    expect(false, "missing compressed activity")
+                    continue
+                }
+                let xml = text(gunzip(body.subdata(in: file.upperBound..<end.lowerBound)))
+                expect(xml.contains(#"<Creator xsi:type="Device_t"><Name>Bicino One</Name>"#),
+                       "both iPhone and Watch send Bicino One in the actual TCX")
+            }
+        }
+    }
+
     static func testTCXCarriesTheDeviceNameAndHealthTotals() {
         let ride = sampleRide()
-        let tcx = text(StravaRideFileWriter.document(for: ride, format: .tcx, creator: .bicinoOne))
+        let tcx = text(StravaRideFileWriter.document(for: ride, format: .tcx))
         expect(tcx.hasPrefix("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<TrainingCenterDatabase "), "TCX header")
         expect(tcx.contains("<Activity Sport=\"Biking\">"), "Strava reads the sport from the activity")
         expect(tcx.contains("<Creator xsi:type=\"Device_t\"><Name>Bicino One</Name>"),
@@ -1905,16 +1944,12 @@ struct StravaRideUploadTests {
                 + "<HeartRateBpm><Value>100</Value></HeartRateBpm></Trackpoint>"
         ), "one complete point")
 
-        let appOnly = text(StravaRideFileWriter.document(for: ride, format: .tcx, creator: .appOnly))
-        expect(appOnly.contains("<Name>Bicino</Name>"), "a ride without a Bicino names only the app")
-        expect(!appOnly.contains("Bicino One"), "and never claims the device")
-
         var bare = ride
         bare.distanceMeters = nil
         bare.distances = []
         bare.activeDuration = 0
         bare.activeKilocalories = nil
-        let fallback = text(StravaRideFileWriter.document(for: bare, format: .tcx, creator: .appOnly))
+        let fallback = text(StravaRideFileWriter.document(for: bare, format: .tcx))
         expect(fallback.contains("<TotalTimeSeconds>90.0</TotalTimeSeconds>"), "time from start, end and pauses")
         expect(fallback.contains("<Calories>0</Calories>"), "unknown energy is zero")
         expect(!fallback.contains("<DistanceMeters>0.0</DistanceMeters>"), "distance falls back to the route length")
@@ -1922,7 +1957,7 @@ struct StravaRideUploadTests {
 
     static func testGPXAndRidesWithoutARoute() {
         var ride = sampleRide()
-        let gpx = text(StravaRideFileWriter.document(for: ride, format: .gpx, creator: .bicinoOne))
+        let gpx = text(StravaRideFileWriter.document(for: ride, format: .gpx))
         expect(gpx.contains("<gpx version=\"1.1\" creator=\"Bicino One\" "), "GPX creator")
         expectEqual(count("<trkseg>", in: gpx), 2, "one segment on each side of the pause")
         expect(gpx.contains(
@@ -1932,13 +1967,13 @@ struct StravaRideUploadTests {
         ), "one complete GPX point")
 
         ride.locations = []
-        expect(StravaRideFileWriter.document(for: ride, format: .gpx, creator: .appOnly) == nil,
+        expect(StravaRideFileWriter.document(for: ride, format: .gpx) == nil,
                "GPX cannot carry a ride without positions")
-        let tcx = text(StravaRideFileWriter.document(for: ride, format: .tcx, creator: .appOnly))
+        let tcx = text(StravaRideFileWriter.document(for: ride, format: .tcx))
         expect(!tcx.contains("<Position>"), "no invented positions")
         expectEqual(count("<Trackpoint>", in: tcx), 19, "heart-rate times outside the pause")
         ride.heartRates = []
-        expect(StravaRideFileWriter.document(for: ride, format: .tcx, creator: .appOnly) == nil,
+        expect(StravaRideFileWriter.document(for: ride, format: .tcx) == nil,
                "nothing to send without a single point")
     }
 
@@ -1951,13 +1986,13 @@ struct StravaRideUploadTests {
         expectEqual(Writer.timestamp(Date(timeIntervalSince1970: -0.25)), "1969-12-31T23:59:59.750Z", "before 1970")
         var ride = sampleRide()
         ride.locations = [.init(time: at(1), latitude: -33.8567844, longitude: 151.2152967, altitudeMeters: -3.26)]
-        let tcx = text(StravaRideFileWriter.document(for: ride, format: .tcx, creator: .appOnly))
+        let tcx = text(StravaRideFileWriter.document(for: ride, format: .tcx))
         expect(tcx.contains("<LatitudeDegrees>-33.8567844</LatitudeDegrees>"), "a point as decimal separator")
         expect(tcx.contains("<AltitudeMeters>-3.3</AltitudeMeters>"), "altitude to a tenth")
     }
 
     static func testGzipRoundTrip() {
-        let document = StravaRideFileWriter.document(for: sampleRide(), format: .tcx, creator: .bicinoOne)!
+        let document = StravaRideFileWriter.document(for: sampleRide(), format: .tcx)!
         guard let zipped = StravaRideFileWriter.gzip(document) else {
             expect(false, "gzip produced nothing")
             return
@@ -1993,36 +2028,5 @@ struct StravaRideUploadTests {
         expectEqual(Ride.pauses(from: [(at(30), false), (at(40), true), (at(40), false)], end: at(100)), [],
                     "a resume without a pause and a pause of no length are nothing")
         expectEqual(Ride.pauses(from: [(at(120), true)], end: at(100)), [], "a pause after the end is nothing")
-    }
-
-    static func testConnectionLogDecidesTheDeviceName() {
-        var log = BicinoConnectionLog()
-        expectEqual(log.creator(from: at(0), to: at(3_600)), .appOnly, "no Bicino seen")
-        log.noteConnected(firmwareTarget: "WAVESHARE_AMOLED_175", at: at(100))
-        expectEqual(log.creator(from: at(0), to: at(3_600)), .appOnly, "a single moment is not a ride with a Bicino")
-        for second in stride(from: 160.0, through: 1_000, by: 60) {
-            log.noteConnected(firmwareTarget: "WAVESHARE_AMOLED_175", at: at(second))
-        }
-        expectEqual(log.spans.count, 1, "regular sightings extend one connection")
-        expectEqual(log.creator(from: at(0), to: at(3_600)), .bicinoOne, "connected during the ride")
-        expectEqual(log.creator(from: at(990), to: at(3_600)), .appOnly, "connected only for its first seconds")
-        expectEqual(log.creator(from: at(2_000), to: at(3_600)), .appOnly, "connected before the ride only")
-        expectEqual(log.creator(from: at(-3_600), to: at(50)), .appOnly, "connected after the ride only")
-
-        log.noteConnected(firmwareTarget: "WAVESHARE_AMOLED_175", at: at(5_000))
-        expectEqual(log.spans.count, 2, "a long silence starts a new connection")
-        expectEqual(log.creator(from: at(1_100), to: at(4_900)), .appOnly, "the silence in between does not count")
-
-        var other = BicinoConnectionLog()
-        for second in stride(from: 0.0, through: 600, by: 60) {
-            other.noteConnected(firmwareTarget: "WAVESHARE_EPAPER_397", at: at(second))
-        }
-        expectEqual(other.creator(from: at(0), to: at(600)), .appOnly, "the e-paper board is not a Bicino One")
-        expect(BicinoConnectionLog.isBicinoOne("WAVESHARE_AMOLED_206"), "the 2.06 board is")
-        expect(BicinoConnectionLog.isBicinoOne("WAVESHARE_AMOLED_175_GNSS"), "and the 1.75 with GNSS")
-        expect(!BicinoConnectionLog.isBicinoOne(""), "an unknown board is not")
-
-        other.noteConnected(firmwareTarget: "WAVESHARE_AMOLED_206", at: at(36 * 24 * 3_600))
-        expectEqual(other.spans.count, 1, "old connections are forgotten")
     }
 }

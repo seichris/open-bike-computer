@@ -60,11 +60,6 @@ final class StravaRideUploadCoordinator {
         activate()
     }
 
-    func noteBicinoConnected(firmwareTarget: String) {
-        guard !strava.disconnectPending else { return }
-        service.noteBicinoConnected(firmwareTarget: firmwareTarget)
-    }
-
     func activate(look: Bool = false) {
         service.reloadIfLocked()
         let needed = service.hasWork && !strava.disconnectPending

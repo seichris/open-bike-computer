@@ -141,7 +141,7 @@ nonisolated struct StravaRideUploadRecord: Codable, Equatable, Identifiable, Sen
     /// Cleared with every change of state.
     var reason: StravaRideUploadReason?
     var stateChangedAt: Date
-    /// The label of the first send; a ride sent again keeps it.
+    /// Historical label of the latest send. Never selects a new export’s device.
     var creator: StravaRideCreator?
     /// The Strava authorization (Bicino's own ID) the ride belongs to.
     var authorizationID: String?
@@ -595,7 +595,7 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
     /// ride whose answer never arrived is known afterwards.
     mutating func startSend(
         _ workoutID: UUID, sendID: String, attempt: Int, externalID: String,
-        creator: StravaRideCreator, withoutHeartRate: Bool = false, now: Date
+        withoutHeartRate: Bool = false, now: Date
     ) {
         update(workoutID) { record in
             record.send = StravaRideLocalSend(
@@ -604,7 +604,7 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
                 withoutHeartRate: withoutHeartRate
             )
             record.externalID = externalID
-            record.creator = record.creator ?? creator
+            record.creator = StravaRideFileWriter.creator
             record.earlierSendStarted = true
             record.heartRateWaitStartedAt = nil
             let asked = (record.riderAsked, record.riderChoseAccount, record.sendWithoutMap)
@@ -911,54 +911,5 @@ nonisolated extension StravaRideUploadRecord {
             linkValidUntil: claim.map { $0.confirmedAt.addingTimeInterval(StravaRideClaim.validitySeconds) },
             actions: actions
         )
-    }
-}
-
-/// When a Bicino was connected, so a ride can say whether one took part.
-nonisolated struct BicinoConnectionLog: Codable, Equatable, Sendable {
-    struct Span: Codable, Equatable, Sendable {
-        var start: Date
-        /// The last moment the connection was known to be up.
-        var lastSeen: Date
-        var firmwareTarget: String
-    }
-
-    static let maximumSpans = 400
-    static let retentionSeconds: TimeInterval = 35 * 24 * 60 * 60
-    /// A connection shorter than this during a ride does not earn the label.
-    static let minimumOverlapSeconds: TimeInterval = 30
-    /// Two sightings further apart than this are separate connections.
-    static let gapSeconds: TimeInterval = 5 * 60
-
-    var spans: [Span] = []
-
-    /// Call when a Bicino is connected and authenticated, and regularly while
-    /// it stays so. A connection that ends without notice then simply stops
-    /// being extended.
-    mutating func noteConnected(firmwareTarget: String, at now: Date) {
-        guard !firmwareTarget.isEmpty else { return }
-        if let last = spans.indices.last, spans[last].firmwareTarget == firmwareTarget,
-           now >= spans[last].lastSeen, now.timeIntervalSince(spans[last].lastSeen) <= Self.gapSeconds {
-            spans[last].lastSeen = now
-        } else if spans.last.map({ now >= $0.lastSeen }) ?? true {
-            spans.append(Span(start: now, lastSeen: now, firmwareTarget: firmwareTarget))
-        }
-        let cutoff = now.addingTimeInterval(-Self.retentionSeconds)
-        spans.removeAll { $0.lastSeen < cutoff }
-        if spans.count > Self.maximumSpans { spans.removeFirst(spans.count - Self.maximumSpans) }
-    }
-
-    /// The name Strava is given for a ride between these two instants.
-    func creator(from start: Date, to end: Date) -> StravaRideCreator {
-        var overlap: TimeInterval = 0
-        for span in spans where Self.isBicinoOne(span.firmwareTarget) {
-            overlap += max(0, min(end, span.lastSeen).timeIntervalSince(max(start, span.start)))
-        }
-        return overlap >= Self.minimumOverlapSeconds ? .bicinoOne : .appOnly
-    }
-
-    /// Both AMOLED boards are sold as Bicino One; the e-paper board is not.
-    static func isBicinoOne(_ firmwareTarget: String) -> Bool {
-        firmwareTarget.hasPrefix("WAVESHARE_AMOLED_175") || firmwareTarget.hasPrefix("WAVESHARE_AMOLED_206")
     }
 }
