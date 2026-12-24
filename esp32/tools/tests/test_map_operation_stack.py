@@ -268,6 +268,9 @@ int main() {
                 (('fileSha256Hex',), 256),
                 (('writeActiveMap',), 128),
                 (('persistPredecessorAnchor',), 768),
+                (('readAnchorSlots',), 768),
+                (('writeSelectionAnchor',), 768),
+                (('releaseRetainedMap',), 768),
             ):
                 self.assertLessEqual(frame_size(names), limit, names)
 
