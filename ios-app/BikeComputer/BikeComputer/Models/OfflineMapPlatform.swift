@@ -1907,7 +1907,7 @@ nonisolated struct DeviceMapLibrary: Codable, Equatable, Sendable {
     static func errorDescription(_ code: String) -> String {
         switch code {
         case "library_in_use":
-            return String(localized: "Your Bicino keeps this map as a backup because it was used recently. Use other maps first, then remove it.")
+            return String(localized: "Your Bicino still needs this map as a backup. Switch to another map, then try again.")
         case "library_operation_pending":
             return String(localized: "A map installation on your Bicino is still pending. Resume it, or cancel the map installation, then try again.")
         case "library_policy_write":

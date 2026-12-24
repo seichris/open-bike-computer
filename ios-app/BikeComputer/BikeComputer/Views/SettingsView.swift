@@ -1763,21 +1763,6 @@ private struct OfflineMapProgressRow: View {
     }
 }
 
-/// For work on the Bicino that reports no percentage.
-private struct SavedMapActivityLabel: View {
-    let title: LocalizedStringKey
-    let detail: LocalizedStringKey?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title)
-            if let detail { Text(detail).foregroundStyle(.secondary) }
-        }
-        .font(.caption)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 private struct DevelopmentMapsSettingsView: View {
     @ObservedObject var manager: OfflineMapManager
     @FocusState private var focusedPackFilename: String?
@@ -2115,12 +2100,11 @@ private struct SavedMapRow: View {
             }
 
             if activity?.kind == .switching {
-                SavedMapActivityLabel(
-                    title: "Switching to this map",
-                    detail: "Your Bicino checks the whole map first. This can take a few minutes."
-                )
+                Text("Switching to this map")
+                    .font(.caption)
             } else if activity?.kind == .removing {
-                SavedMapActivityLabel(title: "Removing this map from your Bicino", detail: nil)
+                Text("Removing this map from your Bicino")
+                    .font(.caption)
             } else if let activationProgress {
                 OfflineMapProgressRow(
                     title: manager.lastTransferOutcome == "uploading"

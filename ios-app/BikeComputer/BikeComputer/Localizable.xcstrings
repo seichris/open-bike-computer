@@ -81586,82 +81586,42 @@
         }
       }
     },
-    "Your Bicino checks the whole map first. This can take a few minutes." : {
+    "Your Bicino still needs this map as a backup. Switch to another map, then try again." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dein Bicino prüft zuerst die ganze Karte. Das kann ein paar Minuten dauern."
+            "value" : "Dein Bicino braucht diese Karte noch als Reserve. Wechsle zu einer anderen Karte und versuche es dann erneut."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tu Bicino comprueba primero todo el mapa. Esto puede tardar unos minutos."
+            "value" : "Tu Bicino aún necesita este mapa como copia de reserva. Cambia a otro mapa e inténtalo de nuevo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Votre Bicino vérifie d’abord toute la carte. Cela peut prendre quelques minutes."
+            "value" : "Votre Bicino a encore besoin de cette carte en réserve. Passez à une autre carte, puis réessayez."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Il tuo Bicino controlla prima l’intera mappa. Potrebbero volerci alcuni minuti."
+            "value" : "Il tuo Bicino ha ancora bisogno di questa mappa come riserva. Passa a un’altra mappa, poi riprova."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你的 Bicino 会先检查整张地图。这可能需要几分钟。"
+            "value" : "你的 Bicino 仍需要此地图作为备份。请切换到其他地图，然后重试。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你的 Bicino 會先檢查整張地圖。這可能需要幾分鐘。"
-          }
-        }
-      }
-    },
-    "Your Bicino keeps this map as a backup because it was used recently. Use other maps first, then remove it." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dein Bicino behält diese Karte als Reserve, weil sie vor Kurzem benutzt wurde. Nutze erst andere Karten und entferne sie dann."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tu Bicino conserva este mapa como copia de reserva porque se usó hace poco. Usa antes otros mapas y luego elimínalo."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Votre Bicino garde cette carte en réserve, car elle a servi récemment. Utilisez d’abord d’autres cartes, puis supprimez-la."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Il tuo Bicino conserva questa mappa come riserva perché è stata usata di recente. Usa prima altre mappe, poi rimuovila."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你的 Bicino 会保留最近使用过的地图作为备份。请先使用其他地图，然后再移除此地图。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你的 Bicino 會保留最近使用過的地圖作為備份。請先使用其他地圖，然後再移除此地圖。"
+            "value" : "你的 Bicino 仍需要此地圖作為備份。請切換到其他地圖，然後再試一次。"
           }
         }
       }
