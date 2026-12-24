@@ -3815,8 +3815,11 @@ the contents are damaged, a new `revision` lists the map with `available:false`
 and `error` `library_integrity`. Where possible the device then switches back to
 the previous map by itself: `busy` is true until the renderer acknowledges it,
 and `selectedSessionID` then names that map (see
-[Device map library](device-map-library.md#switching-and-the-full-read)).
-Selection does not issue or
+[Device map library](device-map-library.md#switching-and-the-full-read)). This can
+be over before a client has read a complete list. A client that waits for its
+`library-select` therefore ends the wait as failed when a complete list with its
+`commandID` names another `selectedSessionID` and the requested map is
+`available:false`. Selection does not issue or
 rewrite an upload operation's Installed receipt. Removal cannot delete
 selected, transaction or live-renderer roots. A root that is only kept as the
 rollback or in a selection anchor can be removed while the renderer shows the

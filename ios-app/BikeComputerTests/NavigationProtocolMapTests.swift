@@ -14445,6 +14445,30 @@ extension NavigationProtocolTests {
             assert(false, "busy inventory is not renderer confirmation")
         } catch { assert(error.localizedDescription.contains("not confirmed"), "unconfirmed stays unconfirmed") }
 
+        // The Bicino can find damage right after the switch and be back on the
+        // map before by the time its list arrives. That ends the wait.
+        var damaged = map
+        damaged.available = false
+        let earlier = DeviceInstalledMap(sessionID: "earlier-map", mapID: "singapore",
+            manifestReceipt: String(repeating: "c", count: 64),
+            signedManifestReceipt: String(repeating: "d", count: 64),
+            displayName: "Singapore", payloadBytes: 100, boundsE7: nil)
+        ble.onStatus = { [weak ble] in
+            guard let ble else { return }
+            ble.publish(maps: [earlier, damaged], selected: earlier.sessionID, command: ble.commandID)
+        }
+        do {
+            try await ble.performDeviceMapLibraryCommand("select", map: map, timeoutSeconds: 5)
+            assert(false, "a map that was left again is not selected")
+        } catch { assert(error.localizedDescription.contains("needs repair"), "damage is named: \(error)") }
+        // Without a map to go back to it stays in use, and its row says so.
+        ble.onStatus = { [weak ble] in
+            guard let ble else { return }
+            ble.publish(maps: [damaged], selected: damaged.sessionID, command: ble.commandID)
+        }
+        do { try await ble.performDeviceMapLibraryCommand("select", map: map, timeoutSeconds: 5) }
+        catch { assert(false, "the switch itself succeeded: \(error)") }
+
         ble.onStatus = { [weak ble] in
             guard let ble else { return }
             ble.publish(maps: [], selected: "", command: ble.commandID)

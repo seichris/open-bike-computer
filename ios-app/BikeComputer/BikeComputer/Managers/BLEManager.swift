@@ -7463,6 +7463,12 @@ class BLEManager: NSObject, ObservableObject {
                     !library.maps.contains(where: { $0.sessionID == map.sessionID })) {
                     return
                 }
+                // The Bicino reads a map in full after switching to it. It may
+                // already have found damage and gone back to the map before.
+                if action == "select", library.isComplete,
+                   library.maps.contains(where: { $0.sessionID == map.sessionID && !$0.isAvailable }) {
+                    throw OfflineMapPlatformError.deviceMapLibraryCommandFailed(DeviceMapLibrary.errorDescription("library_integrity"))
+                }
             }
             guard !writeFailed else {
                 throw OfflineMapPlatformError.deviceMapLibraryCommandFailed(String(localized: "The Bluetooth map command failed. Reconnect your Bicino and check its active map before trying again."))
