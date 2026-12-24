@@ -694,6 +694,31 @@ a link that has yet to authenticate keeps the phone's own parameters, and a new 
 "connection ended after N of M bytes (network error -1005)" on the phone
 therefore pairs with an `expired` grace or with a non-transfer mode.
 
+### Where a map upload spends its time
+
+Each map stream request ends with one `transfer map_stream_timing` record per
+`phase`, also when the upload was interrupted. The same values are in the
+`timings` object of the authenticated map status and, on builds with serial
+output, in `MAP_TRANSFER_TIMING` lines.
+
+| `phase` | `durationMs` | Other fields |
+| --- | --- | --- |
+| `total` | The whole body, from the first read to the last | `bytes` payload, `minimumFreeBytes` and `minimumLargestBytes` internal memory sampled during the upload, `queueBytes` the card write buffer (0 = direct writes) |
+| `network_wait` | Waiting for the socket, including the rest of a partly received TLS record | `eventCount` socket reads, `maximumGapMs` longest time without a byte, `bytes` received ciphertext |
+| `decrypt` | TLS decryption | `bytes` as above |
+| `hash` | SHA-256, manifest parsing and copies: what the parser took beyond the phases below. On a resumed upload also reading back the files that were already installed | `bytes` payload |
+| `validate` | Renderer format validation | `bytes` written payload |
+| `sd_write` | Writing payload to the card | `eventCount` writes, `bytes` |
+| `file_commit` | fsync, close, rename and directory sync | `eventCount` files |
+| `checkpoint` | Resume journal | |
+
+The phases run one after another in the transfer task, so their sum is close to
+`total`. The network stack keeps receiving during the other phases, up to one
+TCP receive window, which `network_wait` therefore does not show. The device
+only receives, so lwIP measures no round trip. When `network_wait` dominates,
+the receive window divided by the measured speed is an upper bound for it.
+Finalization and activation follow later and are not part of `total`.
+
 ## I2C retry attribution on remote-debug firmware
 
 The Waveshare remote-debug profiles emit `I2C_RETRY schema=1` on USB serial

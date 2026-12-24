@@ -293,6 +293,14 @@ private:
       const device_transfer::HttpRequest &request) override;
   bool handleInstallStream(const device_transfer::HttpRequest &request,
                            device_transfer::TransferClient &client);
+  // Lowest internal memory seen while one upload was running.
+  struct StreamMemoryLow {
+    size_t freeBytes = SIZE_MAX;
+    size_t largestBytes = SIZE_MAX;
+    void sample();
+  };
+  void recordStreamTiming(const MapStreamInstallSnapshot &snapshot,
+                          const StreamMemoryLow &memory, uint64_t networkBytes);
   void handleStatus(device_transfer::TransferClient &client);
   bool sendJson(device_transfer::TransferClient &client, int status, const std::string &body);
   void sendError(device_transfer::TransferClient &client, int status, const std::string &code,
