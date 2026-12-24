@@ -292,6 +292,40 @@ struct StravaAccountSheet: View {
     }
 }
 
+/// Only the local rider sees this. The name is never part of a social profile.
+struct StravaProfileIdentity: View {
+    @EnvironmentObject private var strava: StravaIntegrationCoordinator
+
+    var body: some View {
+        if let id = strava.profileAuthorizationID {
+            StravaAthleteLabel(authorizationID: id)
+                .id(id)
+        }
+    }
+}
+
+private struct StravaAthleteLabel: View {
+    @EnvironmentObject private var strava: StravaIntegrationCoordinator
+    let authorizationID: String
+    @State private var name: String?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image("StravaImportLogo").resizable().scaledToFit()
+                .frame(width: 14, height: 14).accessibilityHidden(true)
+            if let name { Text(verbatim: name) }
+            else { Text("Strava") }
+            Text(verbatim: "·").accessibilityHidden(true)
+            Text("Connected")
+        }
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text("Strava"))
+        .accessibilityValue(name.map { Text(verbatim: $0) + Text(verbatim: ", ") + Text("Connected") } ?? Text("Connected"))
+        .task { name = await strava.athleteDisplayName(for: authorizationID) }
+    }
+}
+
 struct StravaProfileSection: View {
     @EnvironmentObject private var strava: StravaIntegrationCoordinator
     @State private var showAccount = false
@@ -306,6 +340,9 @@ struct StravaProfileSection: View {
                         Spacer()
                         if strava.isConnected && !strava.canUploadRides {
                             Text("Reconnect to upload").font(.caption).foregroundStyle(.secondary)
+                        } else if strava.profileAuthorizationID != nil {
+                            Label("Connected", systemImage: "checkmark.circle.fill")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }

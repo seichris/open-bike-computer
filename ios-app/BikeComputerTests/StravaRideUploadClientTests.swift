@@ -148,6 +148,20 @@ struct StravaRideUploadClientTests {
                 catch let actual as StravaRideServerError { expectEqual(actual, error, "Report classification \(code)") }
             }
         }
+        for (echo, name, expected) in [(authA, "  River Rider  ", "River Rider"), (authB, "Other", nil),
+                                      (authA, "   ", nil), (authA, "A\\nB", nil)] {
+            await withClient { req in
+                guard req.url?.path == "/v1/integrations/strava/profile",
+                      req.url?.query?.contains("authorizationId=" + authA) == true
+                else { throw URLError(.badURL) }
+                return httpResponse(for: req, status: 200, body: """
+                {"authorizationId":"\(echo)","displayName":"\(name)"}
+                """)
+            } body: { client in
+                let received = try await client.athleteDisplayName(authorizationID: authA)
+                expectEqual(received, expected, "Only display the confirmed account's name")
+            }
+        }
         for confirmed in [false, true] {
             await withClient { req in
                 httpResponse(for: req, status: 200, body: """

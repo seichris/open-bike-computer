@@ -187,6 +187,27 @@ final class StravaIntegrationClient {
         return capability
     }
 
+    /// Optional profile detail, never a prerequisite for imports or uploads.
+    func athleteDisplayName(authorizationID: String) async throws -> String? {
+        struct Profile: Decodable {
+            let authorizationId: String
+            let displayName: String?
+        }
+        guard StravaRideServerAPI.isAuthorizationID(authorizationID) else {
+            throw StravaIntegrationClientError.invalidResponse
+        }
+        let response = try await perform(
+            path: "/v1/integrations/strava/profile", method: "GET",
+            additionalQueryItems: [URLQueryItem(name: "authorizationId", value: authorizationID)]
+        )
+        let profile: Profile = try decodeJSON(response, maximumBytes: 2048)
+        guard profile.authorizationId == authorizationID,
+              let name = profile.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty, name.count <= 100, name.rangeOfCharacter(from: .controlCharacters) == nil
+        else { return nil }
+        return name
+    }
+
     func connectionStatus(
         authorizationID: String? = nil
     ) async throws -> StravaConnectionStatusV1 {

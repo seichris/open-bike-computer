@@ -350,6 +350,17 @@ final class StravaIntegrationCoordinator: ObservableObject {
         connectionStatus.uploadAuthorizationID != nil
     }
 
+    var profileAuthorizationID: String? {
+        guard !disconnectPending, connectionStatus.signInConfirmed else { return nil }
+        return connectionStatus.authorizationID
+    }
+
+    func athleteDisplayName(for id: String) async -> String? {
+        guard id == profileAuthorizationID else { return nil }
+        let name = try? await client.athleteDisplayName(authorizationID: id)
+        return !Task.isCancelled && id == profileAuthorizationID ? name : nil
+    }
+
     func disconnectAndDeleteData(confirmedTarget: String?) {
         guard task == nil, activity == .idle, canDisconnect else { return }
         guard cleanup.pending || confirmedTarget == disconnectTarget else {

@@ -2667,6 +2667,31 @@ class StravaIntegrationService:
         self.store.delete_connection(grant_id)
         return True
 
+    def athlete_profile(
+        self, installation_id: str, authorization_id: str, *, development: bool = False,
+    ) -> dict[str, object]:
+        """Resolve the current rider on demand without storing profile data."""
+        client = self._require_enabled()
+        access = self._installation_access(installation_id, development)
+        if access.connection_id is None or access.owned or not access.sign_in_confirmed:
+            raise StravaIntegrationError("strava_sign_in_unconfirmed", status_code=403)
+        record = self._usable_connection(access.connection_id)
+        if record.authorization_id != authorization_id:
+            raise StravaIntegrationError("strava_not_connected", status_code=409)
+        try:
+            name = client.athlete_display_name(record.bundle.athlete_id, record.bundle.access_token)
+        except StravaClientError as exc:
+            # A failed label lookup must never tear down a shared grant.
+            raise StravaIntegrationError(
+                "strava_temporarily_unavailable", status_code=503,
+                retry_after_seconds=exc.retry_after_seconds,
+            ) from exc
+        current = self._installation_access(installation_id, development)
+        latest = self.store.connection(access.connection_id)
+        if current != access or latest is None or latest.authorization_id != authorization_id:
+            raise StravaIntegrationError("strava_not_connected", status_code=409)
+        return {"authorizationId": authorization_id, "displayName": name}
+
     def athlete_routes(
         self,
         installation_id: str,

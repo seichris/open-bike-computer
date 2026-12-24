@@ -102,6 +102,12 @@ installation credential, and the backend owns OAuth and provider traffic. For
 route import no athlete token reaches the app either; [ride upload](#strava-ride-upload)
 is the one exception.
 
+`GET /v1/integrations/strava/profile?authorizationId=…` looks up the current
+athlete only for a confirmed sign-in on this installation. It returns the
+authorization ID and optional Strava username or display name for the local
+Profile screen. No profile fields are persisted or shared with other riders.
+Older deployments can omit this endpoint without affecting uploads or imports.
+
 `GET /v1/integrations/strava/routes?page=N` uses the encrypted connection's
 athlete ID and access token to request 200 routes at a time from Strava. Its
 private, no-store response exposes only route ID, name, distance, elevation,

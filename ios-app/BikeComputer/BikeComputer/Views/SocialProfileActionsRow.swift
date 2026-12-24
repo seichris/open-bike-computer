@@ -55,6 +55,7 @@ struct SocialLoginEmails: View {
             .accessibilityLabel(entry.provider == .apple ? Text("Apple email") : Text("Google email"))
             .accessibilityValue(Text(entry.address))
         }
+        StravaProfileIdentity()
     }
 }
 
