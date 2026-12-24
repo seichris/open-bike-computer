@@ -1855,6 +1855,10 @@ nonisolated struct DeviceMapLibrary: Codable, Equatable, Sendable {
     var commandID: String? = nil
     var commandError: String? = nil
     var coverage: DeviceMapCoverage? = nil
+    /// False while the Bicino still compares the files of the listed maps with
+    /// their manifests. The list is usable meanwhile: the Bicino verifies every
+    /// file of a map again before it uses that map.
+    var filesChecked: Bool? = nil
     var isComplete: Bool { known && !busy && isValid && (offset ?? 0) == 0 && maps.count == (total ?? maps.count) }
     var isValid: Bool {
         let count = total ?? maps.count, start = offset ?? 0
@@ -1895,6 +1899,8 @@ nonisolated struct DeviceMapLibrary: Codable, Equatable, Sendable {
             return String(localized: "Your Bicino is busy with another map task and updates its saved maps when it finishes. If this does not clear, restart your Bicino.")
         case "stream_settle_previous":
             return String(localized: "Your Bicino is still cleaning up the map it used before. Try again shortly, or choose that earlier map again first.")
+        case "library_file", "library_integrity":
+            return String(localized: "This map's copy on your Bicino needs repair.")
         case "library_storage_unavailable":
             return String(localized: "Your Bicino has no usable microSD card, so it cannot show or store maps. Insert or reseat the card, then restart your Bicino.")
         default:
@@ -1948,10 +1954,14 @@ nonisolated struct DeviceMapLibraryPages {
             return (page, nil)
         }
         let offset = page.offset ?? 0
-        if let complete, same(complete, page) {
+        if var complete, same(complete, page) {
             guard complete.maps[offset..<(offset + page.maps.count)].elementsEqual(page.maps) else {
                 return restart(page)
             }
+            // The file check behind the list ends without a new revision
+            // unless it found a difference.
+            complete.filesChecked = page.filesChecked
+            self.complete = complete
             return (complete, nil)
         }
         if snapshot.map({ same($0, page) }) != true {
@@ -1992,7 +2002,49 @@ nonisolated struct DeviceMapLibraryPages {
         DeviceMapLibrary(schemaVersion: 1, known: listed != nil, automatic: page.automatic,
             busy: true, revision: page.revision, error: page.error,
             selectedSessionID: page.selectedSessionID, maps: listed ?? [],
-            commandID: page.commandID, commandError: page.commandError, coverage: page.coverage)
+            commandID: page.commandID, commandError: page.commandError, coverage: page.coverage,
+            filesChecked: page.filesChecked)
+    }
+}
+
+/// What Saved Maps can say about the list of maps on the Bicino.
+nonisolated enum DeviceMapListState: Equatable {
+    /// No list to wait for: disconnected, or firmware without a map library.
+    case none
+    /// Connected, but this connection has no list yet.
+    case checking
+    /// A known list is changing.
+    case updating
+    /// The Bicino reported why it has no list.
+    case failed
+    case ready
+
+    static func evaluate(library: DeviceMapLibrary?, isConnected: Bool, hasFreshStatus: Bool) -> Self {
+        guard isConnected else { return .none }
+        guard let library else { return hasFreshStatus ? .none : .checking }
+        if library.isComplete { return .ready }
+        if library.known { return .updating }
+        return library.busy || library.error.isEmpty ? .checking : .failed
+    }
+
+    /// Whether an upload can start. It waits for the list: only the list tells
+    /// whether the Bicino already holds the exact map, which then needs no
+    /// upload at all.
+    var allowsUpload: Bool { self == .ready || self == .none }
+}
+
+/// What a map's preview says about its copy on the Bicino.
+nonisolated enum DeviceMapCopyState: Equatable {
+    case needsRepair, saved, missing, checking, disconnected
+
+    static func evaluate(installed: DeviceInstalledMap?, isActive: Bool,
+                         library: DeviceMapLibrary?, isConnected: Bool) -> Self {
+        if installed?.isAvailable == false { return .needsRepair }
+        if isActive { return .saved }
+        guard isConnected else { return .disconnected }
+        // A listed map stays listed while the list changes around it.
+        if installed != nil { return library?.filesChecked == false ? .checking : .saved }
+        return library?.isComplete == true ? .missing : .checking
     }
 }
 

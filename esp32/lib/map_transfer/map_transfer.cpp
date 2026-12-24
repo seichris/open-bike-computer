@@ -66,6 +66,10 @@ constexpr const char *kStreamInstallingFile = root_state::fileName(root_state::M
 constexpr const char *kLibraryRetainedFile = root_state::fileName(root_state::Marker::LibraryRetained);
 constexpr const char *kManualSelectionIntentFile =
     "/VECTMAP/.library-selection-intent.json";
+// Last complete map list, so a restart can list the maps in one card read.
+// A hint only: see resumeMapLibrary().
+constexpr const char *kLibraryIndexFile = "/VECTMAP/.library-index.jsonl";
+constexpr size_t kMaxLibraryIndexBytes = 64 * 1024;
 constexpr const char *kRendererValidationReceiptPrefix = "renderer-v1:";
 // Large city packs can contain several thousand map files; their hash manifest
 // is currently about 1 MB for 5,500 entries. Keep a firm upper bound while
@@ -3915,18 +3919,14 @@ const InstalledMap *coveringLibraryMap(const std::vector<InstalledMap> &maps,
 }
 
 InstallStatus MapTransferInstaller::readInstalledMap(
-    const std::string &sessionId, InstalledMap &map, bool requirePayload,
-    InventoryYield shouldYield) const {
-  if (shouldYield && shouldYield())
-    return fail("library_deferred", "");
+    const std::string &sessionId, InstalledMap &map) const {
   const auto manifest = makeActivationWorkspace<MapManifest>();
   const auto metadata = readInstalledMapMetadata(sessionId, map, *manifest);
   if (!metadata.ok)
     return metadata;
   size_t nextFile = 0;
-  if (!finishInstalledMapAvailability(map, *manifest, nextFile, shouldYield))
-    return fail("library_deferred", "");
-  if (requirePayload && !map.available)
+  finishInstalledMapAvailability(map, *manifest, nextFile, nullptr);
+  if (!map.available)
     return fail("library_file", "installed map file is missing or truncated");
   return metadata;
 }
@@ -3938,7 +3938,8 @@ InstallStatus MapTransferInstaller::readInstalledMapMetadata(
   map.sessionId.clear(); map.mapId.clear(); map.root.clear();
   map.manifestReceipt.clear(); map.signedManifestReceipt.clear();
   map.presentation.displayName.clear(); map.presentation.boundsE7.fill(0);
-  map.presentation.hasBoundsE7 = false; map.payloadBytes = 0; map.available = true;
+  map.presentation.hasBoundsE7 = false; map.payloadBytes = 0;
+  map.available = true; map.filesChecked = false;
   if (!safeId(sessionId)) return fail("library_identity", "invalid map session");
   const auto root = std::string("/VECTMAP/.maps/") + sessionId;
   const auto path = joinPath(storageRoot_, root);
@@ -3994,14 +3995,16 @@ InstallStatus MapTransferInstaller::readInstalledMapMetadata(
   map.presentation.displayName = manifest.displayName;
   map.presentation.boundsE7 = manifest.boundsE7;
   map.presentation.hasBoundsE7 = manifest.hasBoundsE7;
+  for (const auto &file : manifest.files) map.payloadBytes += file.bytes;
   return {true, "library_installed", ""};
 }
 
 bool MapTransferInstaller::finishInstalledMapAvailability(
     InstalledMap &map, const MapManifest &manifest, size_t &nextFile,
-    InventoryYield shouldYield) const {
+    const InventoryYield &shouldYield) const {
   const auto path = joinPath(storageRoot_, map.root);
-  for (; nextFile < manifest.files.size(); ++nextFile) {
+  // One missing or truncated file already settles the answer.
+  for (; map.available && nextFile < manifest.files.size(); ++nextFile) {
     if (shouldYield && shouldYield())
       return false;
     const auto &file = manifest.files[nextFile];
@@ -4010,44 +4013,40 @@ bool MapTransferInstaller::finishInstalledMapAvailability(
         !fileSize(joinPath(path, file.publishPath.substr(std::strlen(kVectMapPrefix))), bytes) ||
         bytes != file.bytes)
       map.available = false;
-    map.payloadBytes += file.bytes;
   }
+  map.filesChecked = true;
   return true;
 }
 
-InstallStatus MapTransferInstaller::readMapLibrary(
-    std::vector<InstalledMap> &maps, InventoryYield shouldYield) const {
-  maps.clear();
-  const auto root = joinPath(storageRoot_, "/VECTMAP/.maps");
-  const std::unique_ptr<DIR, DirectoryCloser> dir(::opendir(root.c_str()));
-  if (!dir) return errno == ENOENT ? InstallStatus{true, "ok", ""}
-                                 : fail("library_read", "could not read map library");
-  while (const auto *entry = ::readdir(dir.get())) {
-    if (!safeId(entry->d_name))
-      continue;
-    InstalledMap map;
-    const auto status = readInstalledMap(entry->d_name, map, false, shouldYield);
-    if (status.code == "library_deferred") {
-      maps.clear();
-      return status;
-    }
-    if (status.ok) {
-      if (maps.size() == kMaximumLibraryMaps) {
-        // Keep a bounded, removable page even after external SD changes.
-        break;
-      }
-      maps.push_back(std::move(map));
-    }
-    if (storageProgressCallback_) storageProgressCallback_(storageProgressContext_);
+InstallStatus MapTransferInstaller::resumeInstalledMapCheck(
+    LibraryFileCheck &check, const InventoryYield &shouldYield) const {
+  if (!check.opened) {
+    if (shouldYield && shouldYield())
+      return fail("library_deferred", "");
+    const auto metadata =
+        readInstalledMapMetadata(check.sessionId, check.map, check.manifest);
+    if (!metadata.ok)
+      return metadata;
+    check.nextFile = 0;
+    check.opened = true;
   }
-  std::sort(maps.begin(), maps.end(), [](const InstalledMap &a, const InstalledMap &b) {
-    return a.sessionId < b.sessionId;
-  });
-  return {true, "ok", ""};
+  if (!finishInstalledMapAvailability(check.map, check.manifest, check.nextFile,
+                                      shouldYield))
+    return fail("library_deferred", "");
+  return {true, "library_checked", ""};
+}
+
+InstallStatus MapTransferInstaller::readMapLibrary(
+    std::vector<InstalledMap> &maps, std::vector<InstalledMap> known) const {
+  const auto scan = makeActivationWorkspace<LibraryScan>();
+  scan->known = std::move(known);
+  auto status = resumeMapLibrary(*scan, nullptr);
+  maps = std::move(scan->maps);
+  return status;
 }
 
 InstallStatus MapTransferInstaller::resumeMapLibrary(
-    LibraryScan &scan, InventoryYield shouldYield) const {
+    LibraryScan &scan, const InventoryYield &shouldYield) const {
   if (!scan.opened) {
     const auto root = joinPath(storageRoot_, "/VECTMAP/.maps");
     scan.directory.reset(::opendir(root.c_str()));
@@ -4056,9 +4055,7 @@ InstallStatus MapTransferInstaller::resumeMapLibrary(
     scan.opened = true;
   }
   while (scan.directory && scan.maps.size() < kMaximumLibraryMaps) {
-    if (shouldYield && shouldYield())
-      return fail("library_deferred", "");
-    if (!scan.candidate) {
+    if (scan.pendingSession.empty()) {
       errno = 0;
       const auto *entry = ::readdir(scan.directory.get());
       if (entry == nullptr) {
@@ -4068,28 +4065,102 @@ InstallStatus MapTransferInstaller::resumeMapLibrary(
       }
       if (!safeId(entry->d_name))
         continue;
-      scan.candidate.emplace();
-      const auto metadata = readInstalledMapMetadata(
-          entry->d_name, *scan.candidate, scan.manifest);
-      if (!metadata.ok) {
-        scan.candidate.reset();
+      const auto known = std::find_if(scan.known.begin(), scan.known.end(),
+          [&](const InstalledMap &map) { return map.sessionId == entry->d_name; });
+      if (known != scan.known.end()) {
+        scan.maps.push_back(*known);
         continue;
       }
+      scan.pendingSession = entry->d_name;
     }
-    if (!finishInstalledMapAvailability(*scan.candidate, scan.manifest,
-                                        scan.nextFile, shouldYield))
+    // Only a map without known metadata costs card reads worth a pause.
+    if (shouldYield && shouldYield())
       return fail("library_deferred", "");
-    scan.maps.push_back(std::move(*scan.candidate));
-    scan.candidate.reset();
-    scan.manifest = {};
-    scan.nextFile = 0;
+    scan.maps.emplace_back();
+    const auto metadata = readInstalledMapMetadata(
+        scan.pendingSession, scan.maps.back(), scan.manifest);
+    if (!metadata.ok) scan.maps.pop_back();
+    scan.pendingSession.clear();
     if (storageProgressCallback_) storageProgressCallback_(storageProgressContext_);
   }
   scan.directory.reset();
+  scan.manifest = {};
   std::sort(scan.maps.begin(), scan.maps.end(), [](const InstalledMap &a, const InstalledMap &b) {
     return a.sessionId < b.sessionId;
   });
   return {true, "ok", ""};
+}
+
+bool InstalledMap::sameInstallation(const InstalledMap &other) const {
+  return sessionId == other.sessionId && mapId == other.mapId && root == other.root &&
+      manifestReceipt == other.manifestReceipt &&
+      signedManifestReceipt == other.signedManifestReceipt &&
+      payloadBytes == other.payloadBytes &&
+      presentation.displayName == other.presentation.displayName &&
+      presentation.hasBoundsE7 == other.presentation.hasBoundsE7 &&
+      presentation.boundsE7 == other.presentation.boundsE7;
+}
+
+// One JSON object per line behind a header that authenticates the rest, so a
+// damaged or foreign file reads as no index at all.
+bool MapTransferInstaller::writeLibraryIndex(const std::vector<InstalledMap> &maps) const {
+  std::string body;
+  for (const auto &map : maps) {
+    body += "{\"sessionId\":\"" + jsonEscape(map.sessionId) + "\",\"mapId\":\"" +
+        jsonEscape(map.mapId) + "\",\"manifestReceipt\":\"" + map.manifestReceipt +
+        "\",\"signedManifestReceipt\":\"" + map.signedManifestReceipt +
+        "\",\"payloadBytes\":" + std::to_string(map.payloadBytes);
+    if (map.presentation.hasBoundsE7) {
+      const auto &b = map.presentation.boundsE7;
+      body += ",\"boundsE7\":[" + std::to_string(b[0]) + "," + std::to_string(b[1]) +
+          "," + std::to_string(b[2]) + "," + std::to_string(b[3]) + "]";
+    }
+    body += ",\"displayName\":\"" + jsonEscape(map.presentation.displayName) + "\"}\n";
+  }
+  const auto digest = sha256Hex(reinterpret_cast<const uint8_t *>(body.data()), body.size());
+  return mkdirs(joinPath(storageRoot_, "/VECTMAP")) &&
+      writeTextFileAtomic(joinPath(storageRoot_, kLibraryIndexFile),
+          "{\"schemaVersion\":1,\"sha256\":\"" + digest + "\"}\n" + body);
+}
+
+bool MapTransferInstaller::readLibraryIndex(std::vector<InstalledMap> &maps) const {
+  maps.clear();
+  const auto path = joinPath(storageRoot_, kLibraryIndexFile);
+  std::string text;
+  if (!readTextFile(path, text, kMaxLibraryIndexBytes)) return false;
+  size_t cursor = text.find('\n');
+  if (cursor == std::string::npos) return false;
+  const auto header = text.substr(0, cursor++);
+  if (jsonUintValue(header, "schemaVersion") != 1 ||
+      jsonStringValue(header, "sha256") !=
+          sha256Hex(reinterpret_cast<const uint8_t *>(text.data()) + cursor, text.size() - cursor))
+    return false;
+  while (cursor < text.size()) {
+    const size_t end = text.find('\n', cursor);
+    if (end == std::string::npos || maps.size() == kMaximumLibraryMaps) {
+      maps.clear();
+      return false;
+    }
+    const auto line = text.substr(cursor, end - cursor);
+    cursor = end + 1;
+    maps.emplace_back();
+    auto &map = maps.back();
+    map.sessionId = jsonStringValue(line, "sessionId");
+    map.mapId = jsonStringValue(line, "mapId");
+    map.root = std::string("/VECTMAP/.maps/") + map.sessionId;
+    map.manifestReceipt = jsonStringValue(line, "manifestReceipt");
+    map.signedManifestReceipt = jsonStringValue(line, "signedManifestReceipt");
+    map.payloadBytes = jsonUintValue(line, "payloadBytes");
+    map.presentation.displayName = jsonPresentationStringValue(line, "displayName");
+    map.presentation.hasBoundsE7 = jsonPresentationBoundsE7(line, map.presentation.boundsE7);
+    if (!map.presentation.hasBoundsE7) map.presentation.boundsE7.fill(0);
+    if (!safeId(map.sessionId) || map.mapId.empty() || !isHexSha256(map.manifestReceipt) ||
+        (!map.signedManifestReceipt.empty() && !isHexSha256(map.signedManifestReceipt))) {
+      maps.clear();
+      return false;
+    }
+  }
+  return true;
 }
 
 bool MapTransferInstaller::installedMapCovers(const InstalledMap &map,
@@ -4177,7 +4248,9 @@ InstallStatus MapTransferInstaller::selectInstalledMap(
 InstallStatus MapTransferInstaller::removeInstalledMap(
     const std::string &sessionId, const std::string &receipt) const {
   if (hasInterruptedActivation()) return fail("library_busy", "map activation needs recovery");
-  InstalledMap map; auto status = readInstalledMap(sessionId, map, false);
+  // Removal needs the exact identity, not the payload: a damaged map goes too.
+  InstalledMap map;
+  auto status = readInstalledMapMetadata(sessionId, map, *makeActivationWorkspace<MapManifest>());
   if (!status.ok) return status;
   if (receipt != map.manifestReceipt) return fail("library_identity", "map version changed");
   ActiveMapSelection selected; status = readActiveMap(selected);
