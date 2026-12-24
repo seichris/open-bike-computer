@@ -120,7 +120,23 @@ struct ContentView: View {
     
     @State private var sourceAddress = ""
     @State private var destinationAddress = ""
-    @State private var savedRouteMapPreview: SavedRouteMapPreview?
+    private enum MapPreview {
+        case route(SavedRouteMapPreview)
+        case ride(RideMapPreview)
+    }
+
+    @State private var mapPreview: MapPreview?
+    private var savedRouteMapPreview: SavedRouteMapPreview? {
+        guard case .route(let route) = mapPreview else { return nil }
+        return route
+    }
+    private var visibleRideMapPreview: RideMapPreview? {
+        guard !savedRoutePreviewIsBlocked, case .ride(let ride) = mapPreview else { return nil }
+        return ride
+    }
+    private var previewLayoutID: String? {
+        visibleRideMapPreview?.id ?? visibleSavedRouteMapPreview?.layoutIdentity
+    }
     @State private var savedRoutePreviewBottomHeight: CGFloat?
     @State private var plannedRouteSaveFeedback: String?
     @State private var presentedSheet: ContentSheetDestination?
@@ -432,9 +448,9 @@ struct ContentView: View {
                         GeometryReader { layout in
                             Color.clear.preference(
                                 key: SavedRoutePreviewLayoutKey.self,
-                                value: visibleSavedRouteMapPreview.map {
+                                value: previewLayoutID.map {
                                     SavedRoutePreviewLayout(
-                                        identity: $0.layoutIdentity,
+                                        identity: $0,
                                         height: layout.size.height
                                     )
                                 }
@@ -573,7 +589,7 @@ struct ContentView: View {
             }
         }
         .onDisappear { onlinePlaces.clear() }
-        .onChange(of: savedRouteMapPreview?.identity) { identity in
+        .onChange(of: previewLayoutID) { identity in
             devicePromptReleasedSavedRoute = nil
             if identity == nil { synchronizeRideMetricsSheet() }
         }
@@ -831,6 +847,16 @@ struct ContentView: View {
         return preview
     }
 
+    private func showRideMap(_ track: RideMapTrack) -> Bool {
+        guard !savedRoutePreviewIsBlocked, !routeCreation.isActive,
+              let preview = RideMapPreview(track) else { return false }
+        savedRoutePreviewBottomHeight = nil
+        mapPreview = .ride(preview)
+        isSearchPanelExpanded = false
+        presentedSheet = nil
+        return true
+    }
+
     private func showSavedRouteMapPreview(_ selection: SavedRouteMapSelection) throws {
         guard !coordinator.isNavigating else { throw SavedRouteMapError.navigationActive }
         guard !savedRoutePreviewIsBlocked else { throw SavedRouteMapError.planningActive }
@@ -839,7 +865,7 @@ struct ContentView: View {
             savedRoutePreviewBottomHeight = nil
         }
         if routeCreation.isActive { routeCreation.end() }
-        savedRouteMapPreview = preview
+        mapPreview = .route(preview)
         isSearchPanelExpanded = false
         // This is deliberately after both the validated read and factory. A
         // failure is shown by the Settings row, without dismissing its sheet.
@@ -855,7 +881,7 @@ struct ContentView: View {
         coordinator.cancelRoutePlan()
         if routeCreation.isActive { routeCreation.end() }
         savedRoutePreviewBottomHeight = nil
-        savedRouteMapPreview = preview
+        mapPreview = .route(preview)
         isSearchPanelExpanded = false
         presentedSheet = nil
     }
@@ -910,13 +936,13 @@ struct ContentView: View {
     }
 
     private func clearSavedRoutePreview() {
-        savedRouteMapPreview = nil
+        mapPreview = nil
         savedRoutePreviewBottomHeight = nil
     }
 
     private func updateSavedRoutePreviewLayout(_ layout: SavedRoutePreviewLayout?) {
         guard let layout,
-              layout.identity == visibleSavedRouteMapPreview?.layoutIdentity,
+              layout.identity == previewLayoutID,
               layout.height > 0,
               savedRoutePreviewBottomHeight != layout.height else { return }
         savedRoutePreviewBottomHeight = layout.height
@@ -1121,6 +1147,7 @@ struct ContentView: View {
                 },
                 onSaveOnlineRoute: openOfflineRouteSearch,
                 onCreateRoute: openRouteCreator,
+                showRideMap: showRideMap,
                 opensSavedMaps: destination == .savedMapsSettings,
                 onStartTestNavigation: { destination in
                     clearSavedRoutePreview()
@@ -1276,7 +1303,7 @@ struct ContentView: View {
         guard (phase ?? scenePhase) == .active else { return }
         if workoutStore.presentation.isWorkoutActive {
             guard presentedSheet == nil,
-                  savedRouteMapPreview == nil,
+                  mapPreview == nil,
                   !routeCreation.isActive else { return }
             rideMetricsDetent = .rideMetricsCompact
             presentedSheet = .rideMetrics
@@ -1317,7 +1344,7 @@ struct ContentView: View {
             "activeSheet": kind(activeSheetDestination),
             "queuedSheet": kind(queuedSheetAfterDismiss),
             "dismissalInFlight": isSheetDismissalInFlight,
-            "savedPreviewReserved": savedRouteMapPreview != nil,
+            "savedPreviewReserved": mapPreview != nil,
             "rideMetricsVisible": visible ?? previousWasVisible,
         ]
         let comparable = previous.filter { $0.key != "capturedAt" } as NSDictionary
@@ -1335,7 +1362,7 @@ struct ContentView: View {
             return
         }
         guard workoutStore.presentation.isWorkoutActive,
-              savedRouteMapPreview == nil,
+              mapPreview == nil,
               !routeCreation.isActive else {
             isSheetDismissalInFlight = false
             presentNearbyBicinoIfEligible()
@@ -1345,7 +1372,7 @@ struct ContentView: View {
             await Task.yield()
             guard scenePhase == .active,
                   presentedSheet == nil,
-                  savedRouteMapPreview == nil,
+                  mapPreview == nil,
                   !routeCreation.isActive,
                   workoutStore.presentation.isWorkoutActive else {
                 isSheetDismissalInFlight = false
@@ -1476,7 +1503,7 @@ struct ContentView: View {
                     activeSheetDestination != nil ||
                     isSheetDismissalInFlight ||
                     queuedSheetAfterDismiss != nil ||
-                    savedRouteMapPreview != nil ||
+                    mapPreview != nil ||
                     visibleOfflineMapOnboardingStep != nil,
                 isMapAreaSelectionActive:
                     offlineMapManager.isMapAreaSelectionActive,
@@ -1511,7 +1538,7 @@ struct ContentView: View {
             hasActiveSheet: activeSheetDestination != nil,
             isSheetDismissalInFlight: isSheetDismissalInFlight,
             hasQueuedSheet: queuedSheetAfterDismiss != nil,
-            hasSavedRouteMapPreview: savedRouteMapPreview != nil,
+            hasSavedRouteMapPreview: mapPreview != nil,
             isMapAreaSelectionActive: offlineMapManager.isMapAreaSelectionActive
         ) else {
             return
@@ -1826,7 +1853,7 @@ struct ContentView: View {
             preview?.identity != devicePromptReleasedSavedRoute
         return OfflineMapOnboardingPolicy.mapIsFreeForDevicePrompt(
             isCreatingRoute: routeCreation.isActive,
-            showsSavedRoute: showsSavedRoute,
+            showsSavedRoute: showsSavedRoute || visibleRideMapPreview != nil,
             isSearching: isSearchPanelExpanded
         )
     }
@@ -2055,6 +2082,8 @@ struct ContentView: View {
             Button(action: { presentedSheet = .settings }) {
                 mapControlIcon(
                     "gearshape.fill",
+                    photo: social.session.state == .signedIn
+                        ? social.profile?.avatarID.flatMap { social.photos[$0] } : nil,
                     showsNotificationDot: hasFirmwareUpdateAvailable
                 )
             }
@@ -2137,12 +2166,20 @@ struct ContentView: View {
 
     private func mapControlIcon(
         _ systemName: String,
+        photo: UIImage? = nil,
         showsNotificationDot: Bool = false
     ) -> some View {
         ZStack(alignment: .topTrailing) {
-            Image(systemName: systemName)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.primary)
+            if let photo {
+                Image(uiImage: photo)
+                    .resizable().scaledToFill()
+                    .frame(width: 32, height: 32)
+                    .clipShape(Circle())
+            } else {
+                Image(systemName: systemName)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.primary)
+            }
 
             if showsNotificationDot {
                 Circle()
@@ -2266,7 +2303,10 @@ struct ContentView: View {
         isCompactHeight: Bool
     ) -> some View {
         VStack(spacing: 12) {
-            if let preview = visibleSavedRouteMapPreview {
+            if let ride = visibleRideMapPreview {
+                RideMapCard(ride: ride.ride, onHide: clearSavedRoutePreview)
+                    .padding(.horizontal, 12)
+            } else if let preview = visibleSavedRouteMapPreview {
                 SavedRouteMapPreviewCard(
                     preview: preview,
                     maximumHeight: min(360, maxHeight * 0.6),
@@ -2737,7 +2777,7 @@ struct ContentView: View {
         RealisticTerrainOverlayPolicy.isPaused(
             showsBikeLanes: bikeLanesOverlay != nil,
             showsContours: offlineMapManager.topographyOverlay != nil,
-            showsSavedRoutePreview: visibleSavedRouteMapPreview != nil,
+            showsSavedRoutePreview: previewLayoutID != nil,
             hasRouteCreationLine: routeCreation.isActive &&
                 routeCreation.mapInput(polylines: routeCreationPolylines)?.polyline != nil,
             isNavigating: coordinator.isNavigating,
@@ -2816,7 +2856,7 @@ struct ContentView: View {
                     coordinator.handleDestinationSelection(destination: destination, mapLocation: mapLocation)
                 }
             ) : nil,
-            savedRoutePreview: visibleSavedRouteMapPreview?.overlay,
+            savedRoutePreview: visibleRideMapPreview?.overlay ?? visibleSavedRouteMapPreview?.overlay,
             savedRoutePreviewBottomPadding: savedRoutePreviewBottomPadding,
             isRouteCalculationActive: coordinator.routeCalculation.isCalculating,
             topographyOverlay: offlineMapManager.topographyOverlay,

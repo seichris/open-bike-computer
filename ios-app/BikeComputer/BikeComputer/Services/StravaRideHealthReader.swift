@@ -33,6 +33,28 @@ nonisolated struct StravaRideHealthReader: Sendable {
         try await healthStore.requestAuthorization(toShare: [], read: Self.readTypes)
     }
 
+    /// Only requested by an explicit tap in the ride map sheet.
+    func requestMapAccess() async throws {
+        try await healthStore.requestAuthorization(toShare: [], read: Self.routeReadTypes)
+    }
+
+    /// Keep Health as the sole store. A preview needs neither a Strava
+    /// connection nor heart-rate, energy or distance samples.
+    func mapSegments(_ workoutID: UUID) async throws -> [[StravaRideFileWriter.Point]] {
+        guard let workout = try await workouts(
+            matching: HKQuery.predicateForObject(with: workoutID)
+        ).first else { return [] }
+        let result = try await route(of: workout)
+        try Task.checkCancellation()
+        guard result.complete else { return [] }
+        let track = StravaRideUploadRide(
+            workoutID: workoutID, startDate: workout.startDate, endDate: workout.endDate,
+            activeDuration: workout.duration, pauses: Self.pauses(in: workout),
+            locations: result.locations
+        )
+        return StravaRideFileWriter.segments(for: track)
+    }
+
     /// Bicino's cycling workouts that ended at or after the given moment.
     func candidates(endingFrom earliest: Date) async throws -> [StravaRideUploadCandidate] {
         try await workouts(matching: HKQuery.predicateForSamples(
@@ -128,6 +150,7 @@ nonisolated struct StravaRideHealthReader: Sendable {
         for route in routes {
             var delivered = 0
             for try await location in HKWorkoutRouteQueryDescriptor(route).results(for: healthStore) {
+                try Task.checkCancellation()
                 delivered += 1
                 guard CLLocationCoordinate2DIsValid(location.coordinate),
                       location.horizontalAccuracy >= 0 else { continue }

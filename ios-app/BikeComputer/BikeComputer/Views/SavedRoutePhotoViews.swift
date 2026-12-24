@@ -42,7 +42,15 @@ nonisolated enum SavedRoutePhotoRenderer {
         _ request: SavedRoutePhotoGeometryRequest,
         kind: SavedRoutePhotoKind
     ) async throws -> SavedRoutePhoto {
-        let coordinates = try request.displayCoordinates()
+        try await render(segments: [request.displayCoordinates()], kind: kind)
+    }
+
+    /// The caller decides where a photo lives. Workout previews bypass
+    /// SavedRoutePhotos.store entirely and only live in view state.
+    @concurrent static func render(
+        segments: [[RouteCoordinateV1]], kind: SavedRoutePhotoKind
+    ) async throws -> SavedRoutePhoto {
+        let coordinates = segments.count == 1 ? segments[0] : segments.flatMap { $0 }
         try Task.checkCancellation()
         let style = style(for: kind)
         let size = kind.size
@@ -73,7 +81,7 @@ nonisolated enum SavedRoutePhotoRenderer {
             throw SavedRoutePhotoError.blankMap
         }
         let scale = snapshot.image.scale
-        let image = try draw(coordinates, on: snapshot, base: base, scale: scale, style: style)
+        let image = try draw(segments, on: snapshot, base: base, scale: scale, style: style)
         return SavedRoutePhoto(image: image, scale: scale)
     }
 
@@ -96,22 +104,32 @@ nonisolated enum SavedRoutePhotoRenderer {
     }
 
     private static func draw(
-        _ coordinates: [RouteCoordinateV1],
+        _ segments: [[RouteCoordinateV1]],
         on snapshot: MKMapSnapshotter.Snapshot,
         base: CGImage,
         scale: CGFloat,
         style: Style
     ) throws -> CGImage {
-        var projected: [CGPoint] = []
-        projected.reserveCapacity(coordinates.count)
-        for (index, coordinate) in coordinates.enumerated() {
-            if index.isMultiple(of: 1024) { try Task.checkCancellation() }
-            projected.append(snapshot.point(for: CLLocationCoordinate2D(
-                latitude: coordinate.latitude, longitude: coordinate.longitude
-            )))
+        let path = CGMutablePath()
+        var first: CGPoint?
+        var last: CGPoint?
+        for coordinates in segments {
+            var projected: [CGPoint] = []
+            projected.reserveCapacity(coordinates.count)
+            for (index, coordinate) in coordinates.enumerated() {
+                if index.isMultiple(of: 1024) { try Task.checkCancellation() }
+                projected.append(snapshot.point(for: CLLocationCoordinate2D(
+                    latitude: coordinate.latitude, longitude: coordinate.longitude
+                )))
+            }
+            let points = SavedRoutePhotoFraming.simplified(projected, minimumDistance: 0.5)
+            guard points.count > 1 else { continue }
+            first = first ?? points.first
+            last = points.last
+            path.move(to: points[0])
+            for point in points.dropFirst() { path.addLine(to: point) }
         }
-        let points = SavedRoutePhotoFraming.simplified(projected, minimumDistance: 0.5)
-        guard let first = points.first, let last = points.last,
+        guard let first, let last,
               let context = CGContext(
                 data: nil, width: base.width, height: base.height,
                 bitsPerComponent: 8, bytesPerRow: 0,
@@ -123,8 +141,6 @@ nonisolated enum SavedRoutePhotoRenderer {
         // MapKit provides top-left points while Core Graphics starts at the bottom.
         context.translateBy(x: 0, y: CGFloat(base.height))
         context.scaleBy(x: scale, y: -scale)
-        let path = CGMutablePath()
-        path.addLines(between: points)
         context.setLineJoin(.round)
         context.setLineCap(.round)
         context.setStrokeColor(CGColor(gray: 1, alpha: 0.9))

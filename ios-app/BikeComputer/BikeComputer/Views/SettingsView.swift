@@ -20,6 +20,7 @@ private enum SettingsSheetDestination: Identifiable, Equatable {
     case komootRouteImport
     case gpxRouteImport(OfflineRouteSaveDraft)
     case savedMapShare(URL)
+    case rideMap(StravaRideUploadCandidate)
     case savedRoutePhoto(SavedRoutePhotoPresentation)
 
     var id: String {
@@ -35,6 +36,7 @@ private enum SettingsSheetDestination: Identifiable, Equatable {
             return "gpx-route-import:\(draft.id.uuidString)"
         case .savedMapShare(let url):
             return "saved-map-share:\(url.absoluteString)"
+        case .rideMap(let ride): return "ride-" + ride.workoutID.uuidString
         case .savedRoutePhoto(let presentation):
             return presentation.id
         }
@@ -100,6 +102,7 @@ struct SettingsView: View {
     let onSaveOnlineRoute: (SavedDestination?) -> Void
     /// Create a Route happens on the main map; this closes Settings first.
     let onCreateRoute: () -> Void
+    let showRideMap: ((RideMapTrack) -> Bool)?
     let opensSavedMaps: Bool
     let onStartTestNavigation: (String) -> Void
 
@@ -122,6 +125,7 @@ struct SettingsView: View {
         onRequestLocationAuthorization: @escaping () -> Void = {},
         onSaveOnlineRoute: @escaping (SavedDestination?) -> Void = { _ in },
         onCreateRoute: @escaping () -> Void = {},
+        showRideMap: ((RideMapTrack) -> Bool)? = nil,
         opensSavedMaps: Bool = false,
         onStartTestNavigation: @escaping (String) -> Void
     ) {
@@ -131,6 +135,7 @@ struct SettingsView: View {
         self.locationAccuracyAuthorization = locationAccuracyAuthorization
         self.currentLocation = currentLocation
         self.isNavigationActive = isNavigationActive
+        self.showRideMap = showRideMap
         self.opensSavedMaps = opensSavedMaps
         self.onRequestLocationAuthorization = onRequestLocationAuthorization
         self.offlineMapManager = offlineMapManager
@@ -198,6 +203,7 @@ struct SettingsView: View {
                     }
                     Section {
                         bikeComputerSettingsLink
+                            .id(SettingsDestination.screens.id)
                     }
                 }
 
@@ -229,11 +235,13 @@ struct SettingsView: View {
                                 presentedSheet = .addDeviceScreen
                             }
                         )
+                        .id(SettingsDestination.screens.id)
                     } else {
                         DeviceScreensSettingsSection(
                             offlineMapManager: offlineMapManager,
                             layout: $collectionLayout
                         )
+                        .id(SettingsDestination.screens.id)
                     }
                 }
                 SavedMapsSettingsSection(
@@ -242,7 +250,7 @@ struct SettingsView: View {
                     layout: $collectionLayout,
                     showsLayoutPicker: !showsDeviceScreens
                 )
-                .id("saved-maps")
+                .id(SettingsDestination.maps.id)
 
                 SavedRoutesSettingsSection(
                     routeLibrary: routeLibrary,
@@ -264,11 +272,14 @@ struct SettingsView: View {
                     },
                     importFeedback: routeImportFeedback
                 )
+                .id(SettingsDestination.routes.id)
 
                 StravaRidesSection(
+                    showMap: { presentedSheet = .rideMap($0) },
                     showOptions: { presentedSheet = .stravaUploadOptions },
                     showConnection: { presentedSheet = .stravaAccount }
                 )
+                .id(SettingsDestination.rides.id)
 
                 Section {
                     if !shouldPromoteBikeComputerSettings {
@@ -309,6 +320,7 @@ struct SettingsView: View {
                         Label("Developer Settings", systemImage: "wrench.and.screwdriver")
                     }
                 }
+                .id(SettingsDestination.settings.id)
 
                 Section {
                     Link(destination: URL(string: "https://x.com/Bicino_cycling")!) {
@@ -344,6 +356,13 @@ struct SettingsView: View {
                 }
                 .onAppear {
                     bikeRouteElevationCredits = BicycleRoutingElevationCreditsV1.stored()
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if focusedSavedMapFilename == nil {
+                    SettingsJumpBar { destination in
+                        withAnimation { proxy.scrollTo(destination.id, anchor: .top) }
+                    }
                 }
             }
             .navigationTitle(social.session.state == .unavailable ? "Settings" : "")
@@ -443,6 +462,9 @@ struct SettingsView: View {
         case .savedMapShare(let url):
             SavedMapShareSheet(url: url)
                 .presentationDetents([.medium])
+        case .rideMap(let ride):
+            RideMapSheet(ride: ride, showOnMap: showRideMap)
+                .presentationDetents([.medium, .large])
         case .savedRoutePhoto(let presentation):
             SavedRoutePhotoSheet(
                 library: routeLibrary,

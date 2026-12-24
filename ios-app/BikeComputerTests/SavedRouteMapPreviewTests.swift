@@ -191,6 +191,7 @@ struct SavedRouteMapPreviewTests {
         try testPlannedStretchesOnTheCardAndTheLine()
         try testOverlayOwnershipAndCamera()
         testBikeLanesOverlayOrder()
+        testPausedRidePreview()
         try testSettingsAction()
         try testSavedMapKitPreview()
         try testOfflineNavigationOverlayOwnership()
@@ -559,6 +560,27 @@ struct SavedRouteMapPreviewTests {
                 includesSavedRoutePreview: false),
             savedRoutePreview: preview, savedRoutePreviewBottomPadding: padding,
             isRouteCalculationActive: calculating)
+    }
+
+    private static func testPausedRidePreview() {
+        let map = PreviewRecordingMap(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let coordinator = MapViewContainer.Coordinator()
+        let start = [CLLocationCoordinate2D(latitude: 48, longitude: 8),
+                     CLLocationCoordinate2D(latitude: 48.01, longitude: 8.01)]
+        let end = [CLLocationCoordinate2D(latitude: 48.04, longitude: 8.05),
+                   CLLocationCoordinate2D(latitude: 48.05, longitude: 8.06)]
+        let first = MKPolyline(coordinates: start, count: start.count)
+        let last = MKPolyline(coordinates: end, count: end.count)
+        let preview = MapSavedRouteOverlay(identity: "paused", polyline: first, additionalSegments: [last])
+        update(coordinator, map: map, preview: preview)
+        update(coordinator, map: map, preview: preview)
+        check(map.additions == 2 && map.overlays.count == 2, "No line joins the two legs across a pause")
+        check(map.fits.count == 1 && map.fits[0].0.width >= last.boundingMapRect.maxX - first.boundingMapRect.minX - 0.1,
+              "The camera fits both legs once")
+        check(abs(preview.finishCoordinate.longitude - end[1].longitude) < 0.00001,
+              "Finish is on the final leg")
+        update(coordinator, map: map)
+        check(map.overlays.isEmpty && map.removals == 2, "Hiding removes every leg")
     }
 
     private static func testBikeLanesOverlayOrder() {

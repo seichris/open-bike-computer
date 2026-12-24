@@ -93,6 +93,10 @@ release asset tests, public policy and App Store answers before release.
   private library keeps Strava archives indefinitely until deletion, including
   coordinates, directions, provider, title, preview and source URL. Check the
   retention decision in docs/social-riding-operations.md before release.
+- Check that viewing a recorded ride reads only the workout and its route.
+  MapKit supplies the basemap for the displayed area. Bicino draws the track
+  in memory. Confirm no workout geometry or image enters the saved route
+  cache, the synced library or a Strava upload as a result of previewing.
 - Verify that Strava upload starts only with explicit rider action. Confirm
   that the ride file goes directly to Strava and the service receives the
   workout UUID, start and end times, grant requests, outcome codes and

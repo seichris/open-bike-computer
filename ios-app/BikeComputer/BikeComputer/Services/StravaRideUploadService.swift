@@ -17,7 +17,7 @@ final class StravaRideUploadService: ObservableObject {
 
     private let keeper: StravaRideUploadRecordKeeper?
     private let client: StravaIntegrationClient
-    private let healthReader: StravaRideHealthReader
+    let healthReader: StravaRideHealthReader
     private let session: URLSession
     private let now: @Sendable () -> Date
     var mayStartFile: @MainActor @Sendable () -> Bool = { false }

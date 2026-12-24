@@ -5,6 +5,7 @@ struct StravaRidesSection: View {
     @EnvironmentObject private var strava: StravaIntegrationCoordinator
     @Environment(\.scenePhase) private var phase
     @State private var count = 10
+    let showMap: (StravaRideUploadCandidate) -> Void
     let showOptions: () -> Void
     let showConnection: () -> Void
     @State private var decision: Decision?
@@ -30,7 +31,10 @@ struct StravaRidesSection: View {
             status
             ForEach(uploads.candidates.prefix(count), id: \.workoutID) { ride in
                 TimelineView(.periodic(from: .now, by: 60)) { context in
-                    rideRow(ride, at: context.date)
+                    HStack(alignment: .top, spacing: 12) {
+                        RideMapThumbnail(ride: ride) { showMap(ride) }
+                        rideRow(ride, at: context.date)
+                    }
                 }
             }
             if uploads.candidates.count > count {

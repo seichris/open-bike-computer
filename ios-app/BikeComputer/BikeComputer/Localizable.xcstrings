@@ -881,6 +881,46 @@
         }
       }
     },
+    "Finish navigation or map planning before showing this ride." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beende zuerst die Navigation oder Kartenplanung, um die Fahrt anzuzeigen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Termina la navegación o la planificación antes de mostrar esta actividad."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminez la navigation ou la planification avant d’afficher cette sortie."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Termina la navigazione o la pianificazione prima di mostrare questa uscita."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先结束导航或地图规划，再显示此次骑行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先結束導航或地圖規劃，再顯示此次騎乘。"
+          }
+        }
+      }
+    },
     "Health access" : {
       "localizations" : {
         "de" : {
@@ -1077,6 +1117,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "尚無騎乘"
+          }
+        }
+      }
+    },
+    "No track available. Check workout route access in Health or wait for your Watch to sync." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine Strecke verfügbar. Prüfe den Zugriff auf Trainingsrouten in Health oder warte, bis deine Watch synchronisiert ist."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay recorrido disponible. Comprueba el acceso a las rutas de entrenamiento en Salud o espera a que se sincronice tu Watch."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucun tracé disponible. Vérifiez l’accès aux itinéraires d’entraînement dans Santé ou attendez la synchronisation de votre Watch."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tracciato non disponibile. Controlla l’accesso ai percorsi di allenamento in Salute o attendi la sincronizzazione del Watch."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂无轨迹。请在“健康”中检查体能训练路线权限，或等待手表同步。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暫無軌跡。請在「健康」中檢查體能訓練路線權限，或等待手錶同步。"
           }
         }
       }
@@ -1601,6 +1681,46 @@
         }
       }
     },
+    "Ride Map" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fahrtkarte"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mapa de la actividad"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Carte de la sortie"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mappa dell’uscita"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "骑行地图"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "騎乘地圖"
+          }
+        }
+      }
+    },
     "Ride upload" : {
       "localizations" : {
         "de" : {
@@ -1677,6 +1797,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "騎乘"
+          }
+        }
+      }
+    },
+    "Screens" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anzeigen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pantallas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Écrans"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schermi"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏幕"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "螢幕"
           }
         }
       }
