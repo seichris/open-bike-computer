@@ -310,7 +310,57 @@ private nonisolated let rideCandidate = StravaRideUploadCandidate(
 
 @main
 struct StravaRideUploadTests {
+    @MainActor static func testBackgroundExecution() {
+        let answers = StravaHealthWakeAnswers()
+        var first = 0, second = 0
+        let a = answers.enqueue { first += 1 }
+        let b = answers.enqueue { second += 1 }
+        answers.complete(b)
+        expect(first == 0 && second == 1, "a queued delivery has an independent deadline")
+        answers.completeAll()
+        answers.complete(a)
+        answers.completeAll()
+        expect(first == 1 && second == 1, "expiration and late completions answer each wake once")
+        for active in [true, false] {
+            for seconds in [0.0, 19.99, 20, 45] {
+                expect(!StravaUploadExecution.canStart(recording: true, active: active, backgroundSeconds: seconds),
+                       "no upload during a ride")
+                expectEqual(StravaUploadExecution.canStart(recording: false, active: active, backgroundSeconds: seconds),
+                            active || seconds >= 20, "minimum background time")
+            }
+        }
+        expect(StravaRideUploadToken.validated(accessToken: tokenText + "\n", expiresAt: nil) == nil,
+               "a token must end before any newline")
+    }
+
+    static func testGrantReplayAndInterruptedWrite() async {
+        let world = UploadWorld()
+        var state = stateWithRide()
+        world.onSend(.failure(.unavailable))
+        await StravaRideUploadRunner.run(&state, connection: connectedA, environment: world.environment())
+        let oldRequest = state.ledger[rideID]?.requestID
+        expect(oldRequest != nil, "persist the request identity before calling the server")
+        var environment = world.environment()
+        environment.save = { $0.ledger[rideID]?.send == nil }
+        world.onSend(.success(grantAnswer(at: world.now)))
+        let blocker = await StravaRideUploadRunner.run(&state, connection: connectedA, environment: environment)
+        expectEqual(world.sendRequests.last?.requestId, oldRequest, "a lost answer replays the original request")
+        expectEqual(blocker, .storage, "a stale writer cannot acquire a grant")
+        expect(world.posts.isEmpty && world.reports.isEmpty, "a competing writer cannot use or release that grant")
+
+        let (owner, store, folder) = keeperWith(stateWithRide())
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let stale = StravaRideUploadRecordKeeper(store: store)
+        try? stale.load(now: world.now)
+        owner.mutate { $0.settings.minimumDistanceMeters = 2000 }
+        stale.mutate { $0.settings.minimumDistanceMeters = 100 }
+        expect(stale.hasStorageError, "a stale keeper fails closed")
+        expectEqual((try? store.load())?.settings.minimumDistanceMeters, 2000, "the newer intent survives")
+    }
+
     static func main() async {
+        testBackgroundExecution()
+        await testGrantReplayAndInterruptedWrite()
         testOutcomeTableMatchesTheSharedAnswers()
         testTheMergedCoresSixMistakesAreGone()
         testAnswerDocumentsAndTheirLimits()
@@ -1332,7 +1382,7 @@ struct StravaRideUploadTests {
                     .send(withoutMap, withoutHeartRate: false),
                     "Send without map leaves out the partial route, and only on the rider's tap")
         expectEqual(StravaRidePieces.decide(snapshot(), record: picked, now: at(100_000)),
-                    .send(sampleRide(), withoutHeartRate: false), "a route that arrived meanwhile goes with it")
+                    .send(noRoute, withoutHeartRate: false), "a late route is still excluded after Send without map")
 
         // Heart rate.
         var lateHeart = sampleRide()

@@ -77,7 +77,7 @@ nonisolated enum StravaRidePieces {
             }
         }
         // A part of a route is not sent: what is sent is what Strava keeps.
-        if !routeHere { ride.locations = [] }
+        if !routeHere || record.sendWithoutMap { ride.locations = [] }
         let hasRoute = !ride.locations.isEmpty
 
         let samplesArrived = ride.heartRates.last.map {

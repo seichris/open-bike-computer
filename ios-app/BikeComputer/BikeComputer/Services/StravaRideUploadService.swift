@@ -26,6 +26,7 @@ final class StravaRideUploadService: ObservableObject {
     @Published private(set) var candidates: [StravaRideUploadCandidate] = []
     @Published private(set) var healthError = false
     @Published var refreshUnavailable = false
+    @Published var deliveryUnavailable = false
     @Published var ending: StravaConnectionEndingV1?
     private var generation = 0
 
@@ -70,12 +71,6 @@ final class StravaRideUploadService: ObservableObject {
 
     var settings: StravaRideUploadSettings { state.settings }
 
-    /// The rows, newest first.
-    func rows() -> [StravaRideUploadRowState] {
-        let now = now()
-        return state.ledger.records.sorted { $0.endDate > $1.endDate }.map { $0.row(at: now) }
-    }
-
     /// Rides waiting for the rider's answer about the account connected now.
     var heldRideCount: Int {
         state.ledger.heldRides(currentAuthorizationID: connection.authorizationID).count
@@ -90,6 +85,7 @@ final class StravaRideUploadService: ObservableObject {
         // answer, or the integration switched off on the server) says nothing
         // about this phone's connection, so it changes nothing.
         guard status.enabled else {
+            generation += 1
             connection = .notConnected
             return
         }
@@ -222,17 +218,26 @@ final class StravaRideUploadService: ObservableObject {
             return .waiting
         }
         guard connection.connected else { lastBlocker = .notConnected; return .notConnected }
+        guard !keeper.hasStorageError else { lastBlocker = .storage; return .storage }
         let settings = keeper.state.settings
-        if settings.automatic, let since = settings.enabledSince,
-           let candidates = try? await healthReader.candidates(endingFrom: since) {
-            let now = now()
-            mutate { $0.ledger.note(candidates, settings: $0.settings, now: now) }
+        if settings.automatic, let since = settings.enabledSince {
+            let expected = generation
+            do {
+                let earliest = max(since, now().addingTimeInterval(-StravaRideUploadLedger.unaskedRideSeconds))
+                let recent = try await healthReader.candidates(endingFrom: earliest)
+                guard !Task.isCancelled, expected == generation else { return .connectionChanged }
+                let now = now()
+                mutate { $0.ledger.note(recent, settings: $0.settings, now: now) }
+                healthError = false
+            } catch {
+                healthError = true
+            }
         }
         guard !Task.isCancelled && mayStartFile() else { return .notNow }
         let blocker = await keeper.runPass(connection: connection, look: look, environment: environment())
         publish()
-        lastBlocker = blocker
-        return blocker
+        lastBlocker = keeper.hasStorageError ? .storage : blocker
+        return lastBlocker
     }
 
     // MARK: Plumbing

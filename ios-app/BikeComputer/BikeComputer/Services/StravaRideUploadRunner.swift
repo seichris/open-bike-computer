@@ -104,6 +104,7 @@ nonisolated enum StravaRideUploadRunner {
         guard connection.uploadAvailable else { return .uploadPaused }
         for record in state.ledger.work(now: environment.now(), authorizationID: authorizationID)
         where record.send == nil {
+            guard !Task.isCancelled else { return .notNow }
             if let blocker = await advance(
                 record.workoutID, in: &state, connection: connection, environment: environment
             ) {
@@ -130,6 +131,7 @@ nonisolated enum StravaRideUploadRunner {
             }
         }
         for record in state.ledger.records where record.send?.report != nil {
+            guard !Task.isCancelled else { return .notNow }
             if let blocker = await deliverReport(record.workoutID, in: &state, environment: environment) {
                 return blocker
             }
@@ -155,6 +157,7 @@ nonisolated enum StravaRideUploadRunner {
         // will not take holds up none of the others.
         var batches = queries.isEmpty ? [] : [queries]
         while !batches.isEmpty {
+            guard !Task.isCancelled else { return .notNow }
             let batch = batches.removeFirst()
             let body = StravaRideStatesBody(
                 authorizationId: authorizationID,
@@ -246,6 +249,7 @@ nonisolated enum StravaRideUploadRunner {
             // Health could not be read this time; the ride stays as it is.
             return nil
         }
+        guard !Task.isCancelled else { return .notNow }
         guard snapshot.ride.workoutID == workoutID else { return .connectionChanged }
         let now = environment.now()
         let ride: StravaRideUploadRide
@@ -333,11 +337,13 @@ nonisolated enum StravaRideUploadRunner {
             creator: creator, withoutHeartRate: withoutHeartRate, now: environment.now()
         )
         guard environment.save(&state) else {
-            return await handBack(workoutID, in: &state, environment: environment, blocker: .storage)
+            // Another writer may already own this replayed grant. Never
+            // declare it unused unless we durably acquired it ourselves.
+            return .storage
         }
         // A token that cannot go into a request goes back unused. Its
         // lifetime is not judged on the phone's clock.
-        guard let token = grant.token else {
+        guard let token = grant.token, token.expiresAt != nil else {
             return await handBack(workoutID, in: &state, environment: environment, blocker: .waiting)
         }
         // Checked again right before the file leaves.

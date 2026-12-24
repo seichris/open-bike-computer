@@ -84,7 +84,7 @@ nonisolated enum StravaRideServerAPI {
     }
 
     private static func matches(_ value: String, _ pattern: String) -> Bool {
-        value.range(of: String(pattern.dropLast()) + #"\z"#, options: .regularExpression) != nil
+        value.range(of: pattern, options: .regularExpression) == value.startIndex..<value.endIndex
     }
 }
 

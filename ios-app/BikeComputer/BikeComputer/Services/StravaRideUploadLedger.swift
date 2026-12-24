@@ -457,6 +457,7 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
         for index in records.indices
         where records[index].state == .heldForRider && records[index].authorizationID != authorizationID {
             if send {
+                records[index].requestID = nil
                 records[index].authorizationID = authorizationID
                 records[index].move(to: .pending, now: now)
                 records[index].riderChoseAccount = true

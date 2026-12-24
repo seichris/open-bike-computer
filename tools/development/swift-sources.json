@@ -1070,6 +1070,7 @@
         "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadServerAPI.swift",
         "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadPieces.swift",
         "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadKeeper.swift",
+        "ios-app/BikeComputer/BikeComputer/Services/StravaUploadExecution.swift",
         "ios-app/BikeComputerTests/StravaRideUploadTests.swift"
       ]
     },

@@ -50,8 +50,9 @@ final class StravaRideHealthObserver {
     }
 
     /// Asks Health to wake Bicino for new workouts, or to stop doing so.
-    func setBackgroundDelivery(_ on: Bool) async {
-        guard HKHealthStore.isHealthDataAvailable() else { return }
+    func setBackgroundDelivery(_ on: Bool) async -> Bool {
+        guard HKHealthStore.isHealthDataAvailable() else { return false }
+        var succeeded = true
         for type in Self.observedTypes {
             do {
                 if on {
@@ -61,8 +62,10 @@ final class StravaRideHealthObserver {
                 }
                 Self.log.info("Background delivery \(on ? "on" : "off", privacy: .public) for \(type.identifier, privacy: .public)")
             } catch {
+                succeeded = false
                 Self.log.error("Background delivery \(on ? "on" : "off", privacy: .public) for \(type.identifier, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             }
         }
+        return succeeded
     }
 }

@@ -95,7 +95,7 @@ struct StravaRidesSection: View {
         } else if uploads.lastBlocker == .waiting {
             Text("Waiting for a connection. Bicino will retry.")
         }
-        if uploads.refreshUnavailable && uploads.hasWork {
+        if (uploads.refreshUnavailable || uploads.deliveryUnavailable) && uploads.hasWork {
             Text("Background refresh is unavailable. Open Bicino to retry waiting rides.")
         }
         if strava.disconnectPending {
@@ -303,6 +303,10 @@ struct StravaProfileSection: View {
                     HStack {
                         StravaMark()
                         Text(strava.isConnected ? "Strava" : "Connect Strava")
+                        Spacer()
+                        if strava.isConnected && !strava.canUploadRides {
+                            Text("Reconnect to upload").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
             } footer: {

@@ -107,7 +107,11 @@ class WorkoutReleaseAssetsTests(unittest.TestCase):
         )
         self.assertEqual(
             set(production["UIBackgroundModes"]),
-            {"audio", "location", "bluetooth-central"},
+            {"audio", "location", "bluetooth-central", "fetch"},
+        )
+        self.assertEqual(
+            production["BGTaskSchedulerPermittedIdentifiers"],
+            ["$(PRODUCT_BUNDLE_IDENTIFIER).strava-refresh"],
         )
         self.assertEqual(development, production, "Shared app metadata must stay aligned")
         settings = (
@@ -509,6 +513,8 @@ class WorkoutReleaseAssetsTests(unittest.TestCase):
             "$(AppIdentifierPrefix)LetItRide.BikeComputer.map-library",
             "$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)",
         ])
+        for variant in (ios_entitlements, social_entitlements):
+            self.assertTrue(variant["com.apple.developer.healthkit.background-delivery"])
         self.assertTrue(ios_entitlements["com.apple.developer.healthkit"])
         self.assertTrue(watch_entitlements["com.apple.developer.healthkit"])
 

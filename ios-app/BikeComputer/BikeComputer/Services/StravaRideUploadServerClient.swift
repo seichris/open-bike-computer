@@ -7,8 +7,7 @@ extension StravaIntegrationClient {
     func requestRideSend(_ body: StravaRideSendRequestBody) async throws -> StravaRideServerAnswer {
         let answer = try await rideAnswer(path: StravaRideServerAPI.sendRequestsPath, body: StravaRideServerAPI.encode(body))
         if answer.kind == .grant {
-            guard answer.authorizationID == body.authorizationId, answer.requestID == body.requestId,
-                  answer.grant?.token?.expiresAt != nil else { throw StravaRideServerError.unavailable }
+            guard answer.authorizationID == body.authorizationId, answer.requestID == body.requestId else { throw StravaRideServerError.unavailable }
         } else if answer.authorizationID != body.authorizationId && answer.kind != .needsRiderOK {
             throw StravaRideServerError.unavailable
         }

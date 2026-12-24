@@ -13,7 +13,7 @@ nonisolated struct StravaRideUploadToken: Equatable, Sendable, CustomStringConve
     /// Checks a token before it is used. The token goes into a request
     /// header, so anything but a plain token is refused.
     static func validated(accessToken: String, expiresAt: Date?) -> StravaRideUploadToken? {
-        guard accessToken.range(of: "^[A-Za-z0-9._~+/=-]{16,512}$", options: .regularExpression) != nil else {
+        guard accessToken.range(of: #"^[A-Za-z0-9._~+/=-]{16,512}\z"#, options: .regularExpression) != nil else {
             return nil
         }
         return StravaRideUploadToken(accessToken: accessToken, expiresAt: expiresAt)

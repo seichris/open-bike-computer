@@ -1,5 +1,4 @@
 import BackgroundTasks
-import Combine
 import HealthKit
 import UIKit
 
@@ -18,7 +17,7 @@ final class StravaRideUploadCoordinator {
     private var wantsPass = false
     private var wantsLook = false
     private var time = UIBackgroundTaskIdentifier.invalid
-    private var answers = [UUID: () -> Void]()
+    private let answers = StravaHealthWakeAnswers()
     private var refresh: BGAppRefreshTask?
     private var registered = false
     private static let identifier = (Bundle.main.bundleIdentifier ?? "") + ".strava-refresh"
@@ -38,9 +37,9 @@ final class StravaRideUploadCoordinator {
 
     private var canStart: Bool {
         let app = UIApplication.shared
-        return !isRecordingRide() && !strava.disconnectPending && strava.activity != .authorizing
-            && (app.applicationState == .active ||
-                (time != .invalid && app.backgroundTimeRemaining >= 20))
+        return !strava.disconnectPending && strava.activity != .authorizing &&
+            StravaUploadExecution.canStart(recording: isRecordingRide(), active: app.applicationState == .active,
+                                           backgroundSeconds: time == .invalid ? 0 : app.backgroundTimeRemaining)
     }
 
     func launch() {
@@ -103,11 +102,10 @@ final class StravaRideUploadCoordinator {
         if on {
             observer.start { [weak self] answer in
                 guard let self else { answer(); return }
-                let id = UUID()
-                answers[id] = answer
+                let id = answers.enqueue(answer)
                 Task { [weak self] in
                     try? await Task.sleep(for: .seconds(12))
-                    self?.answers.removeValue(forKey: id)?()
+                    self?.answers.complete(id)
                 }
                 activate()
             }
@@ -116,9 +114,11 @@ final class StravaRideUploadCoordinator {
         }
         guard on || wasObserving == true else { return }
         let previous = deliveryChange
-        deliveryChange = Task { [observer] in
+        deliveryChange = Task { [weak self, observer] in
             await previous?.value
-            await observer.setBackgroundDelivery(on)
+            let success = await observer.setBackgroundDelivery(on)
+            guard let self, observing == on else { return }
+            service.deliveryUnavailable = on && !success
         }
     }
 
@@ -137,16 +137,18 @@ final class StravaRideUploadCoordinator {
     }
 
     private func finish(success: Bool) {
-        let callbacks = answers
-        answers.removeAll()
-        callbacks.values.forEach { $0() }
+        answers.completeAll()
         let needed = service.hasWork && !strava.disconnectPending
         observe(needed)
         nextTry?.cancel()
+        if needed && !registered { service.refreshUnavailable = true }
         if needed && registered {
             let request = BGAppRefreshTaskRequest(identifier: Self.identifier)
             request.earliestBeginDate = Date().addingTimeInterval(service.hasOutstandingRides ? 900 : 3600)
-            do { try BGTaskScheduler.shared.submit(request) }
+            do {
+                try BGTaskScheduler.shared.submit(request)
+                service.refreshUnavailable = false
+            }
             catch { service.refreshUnavailable = true }
         } else {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.identifier)
