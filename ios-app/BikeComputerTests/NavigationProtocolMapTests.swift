@@ -14369,15 +14369,15 @@ extension NavigationProtocolTests {
 
     static func testDeviceMapRowActivityBelongsToOneRow() {
         let pack = DeviceMapRowActivity(kind: .uploading, artifactFilename: "a.bmap")
-        assert(pack.concerns(artifactFilename: "a.bmap", sessionID: nil))
-        assert(pack.concerns(artifactFilename: "a.bmap", sessionID: "s1"))
-        assert(!pack.concerns(artifactFilename: "b.bmap", sessionID: nil))
+        assert(pack.concerns(artifactFilename: "a.bmap", sessionID: nil), "wrong row for \(#line)")
+        assert(pack.concerns(artifactFilename: "a.bmap", sessionID: "s1"), "wrong row for \(#line)")
+        assert(!pack.concerns(artifactFilename: "b.bmap", sessionID: nil), "wrong row for \(#line)")
         assert(!pack.concerns(artifactFilename: nil, sessionID: "s1"),
                "a map only on the Bicino has no file to match")
         let installed = DeviceMapRowActivity(kind: .switching, sessionID: "s1")
-        assert(installed.concerns(artifactFilename: nil, sessionID: "s1"))
-        assert(installed.concerns(artifactFilename: "a.bmap", sessionID: "s1"))
-        assert(!installed.concerns(artifactFilename: "a.bmap", sessionID: "s2"))
+        assert(installed.concerns(artifactFilename: nil, sessionID: "s1"), "wrong row for \(#line)")
+        assert(installed.concerns(artifactFilename: "a.bmap", sessionID: "s1"), "wrong row for \(#line)")
+        assert(!installed.concerns(artifactFilename: "a.bmap", sessionID: "s2"), "wrong row for \(#line)")
         assert(!installed.concerns(artifactFilename: "a.bmap", sessionID: nil))
     }
 
@@ -14689,7 +14689,7 @@ extension NavigationProtocolTests {
                !DeviceMapLibrary.requiresLibraryAction(CancellationError()), "ordinary interruptions still resume")
         assert(DeviceMapLibrary.errorDescription("library_operation_pending").contains("cancel"),
                "a pending installation prerequisite is actionable")
-        assert(DeviceMapLibrary.errorDescription("library_in_use").contains("in use"),
+        assert(DeviceMapLibrary.errorDescription("library_in_use").contains("as a backup"),
                "protected removal explains why it is refused")
         // A Bike Computer without a card for this boot answers its list with an
         // error instead of staying busy, so Saved Maps names the card.
