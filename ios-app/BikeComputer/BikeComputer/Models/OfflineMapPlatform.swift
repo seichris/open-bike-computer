@@ -1856,6 +1856,12 @@ nonisolated struct DeviceMapRowActivity: Equatable, Sendable {
     }
 }
 
+/// Why the last map action failed, for the row it was started on.
+nonisolated struct DeviceMapRowFailure: Equatable, Sendable {
+    let activity: DeviceMapRowActivity
+    let message: String
+}
+
 nonisolated struct DeviceMapLibrary: Codable, Equatable, Sendable {
     let schemaVersion: Int
     let known: Bool
@@ -1901,7 +1907,7 @@ nonisolated struct DeviceMapLibrary: Codable, Equatable, Sendable {
     static func errorDescription(_ code: String) -> String {
         switch code {
         case "library_in_use":
-            return String(localized: "That map is in use or retained for recovery and cannot be removed yet.")
+            return String(localized: "Your Bicino keeps this map as a backup because it was used recently. Use other maps first, then remove it.")
         case "library_operation_pending":
             return String(localized: "A map installation on your Bicino is still pending. Resume it, or cancel the map installation, then try again.")
         case "library_policy_write":

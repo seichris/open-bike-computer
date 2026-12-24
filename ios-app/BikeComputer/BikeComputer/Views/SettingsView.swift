@@ -1870,6 +1870,10 @@ private struct SavedMapRow: View {
             $0.concerns(artifactFilename: packURL?.lastPathComponent,
                         sessionID: installedDeviceMap?.sessionID) ? $0 : nil
         }
+        let failure = manager.deviceMapRowFailure.flatMap {
+            $0.activity.concerns(artifactFilename: packURL?.lastPathComponent,
+                                 sessionID: installedDeviceMap?.sessionID) ? $0 : nil
+        }
 
         let rowLayout = layout == .grid
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
@@ -2147,6 +2151,10 @@ private struct SavedMapRow: View {
                       systemImage: "arrow.clockwise.circle")
                     .font(.caption)
                     .foregroundColor(.secondary)
+            } else if let failure {
+                Label(failure.message, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundColor(.red)
             }
 
             if let status = catalogStatusText {

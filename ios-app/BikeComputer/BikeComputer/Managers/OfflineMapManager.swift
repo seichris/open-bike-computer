@@ -2734,6 +2734,7 @@ final class OfflineMapManager: ObservableObject {
     @Published private(set) var downloadByteProgress: OfflineMapByteProgress?
     @Published private(set) var transferProgress: Double = 0
     @Published private(set) var deviceMapRowActivity: DeviceMapRowActivity?
+    @Published private(set) var deviceMapRowFailure: DeviceMapRowFailure?
     @Published private(set) var isBusy = false
     @Published private(set) var isMapJobProcessing = false
     /// True while work on a download only waits: for a map server it cannot
@@ -7321,6 +7322,7 @@ final class OfflineMapManager: ObservableObject {
         guard !isDeviceTransferBusy else { return }
         isDeviceTransferBusy = true
         deviceMapRowActivity = activity
+        deviceMapRowFailure = nil
         Task { [weak self] in
             guard let self else { return }
             defer {
@@ -7329,6 +7331,9 @@ final class OfflineMapManager: ObservableObject {
             }
             await self.runBusy {
                 try await operation(self)
+            }
+            if let activity = self.deviceMapRowActivity, let message = self.errorMessage {
+                self.deviceMapRowFailure = DeviceMapRowFailure(activity: activity, message: message)
             }
         }
     }
