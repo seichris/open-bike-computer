@@ -1336,6 +1336,38 @@ private struct SavedMapsDeviceControls: View {
     }
 }
 
+private struct PendingDeviceMapRemoval {
+    let rowID: SavedMapRowSnapshot.ID
+    let map: DeviceInstalledMap
+    let deviceID: String?
+    let connectionEpoch: UInt64
+}
+
+private extension View {
+    // On each row, not on the section: there iOS shows the question beside any
+    // row, which in a long list can be off screen.
+    func confirmsDeviceMapRemoval(
+        rowID: SavedMapRowSnapshot.ID,
+        pending: Binding<PendingDeviceMapRemoval?>,
+        remove: @escaping (PendingDeviceMapRemoval) -> Void
+    ) -> some View {
+        let removal = pending.wrappedValue.flatMap { $0.rowID == rowID ? $0 : nil }
+        return confirmationDialog("Remove Map from SD Card?", isPresented: Binding(
+            get: { removal != nil }, set: { if !$0 { pending.wrappedValue = nil } }
+        ), titleVisibility: .visible, presenting: removal) { removal in
+            Button("Remove \(removal.map.name)", role: .destructive) {
+                pending.wrappedValue = nil
+                remove(removal)
+            }
+            Button("Cancel", role: .cancel) { pending.wrappedValue = nil }
+        } message: { removal in
+            Text(removal.map.isAvailable
+                ? "The copy on this SD card will be removed. Copies on your iPhone and in your Map Library remain available."
+                : "The damaged copy on this SD card will be removed. Install the map again from Saved Maps afterwards; copies on your iPhone and in your Map Library remain available.")
+        }
+    }
+}
+
 private struct SavedMapsSettingsSection: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var bleManager: BLEManager
@@ -1346,9 +1378,7 @@ private struct SavedMapsSettingsSection: View {
     var showsLayoutPicker = false
     @State private var renameInteraction = SavedMapRenameInteraction()
     @State private var isShowingPendingMapChoice = false
-    @State private var mapToRemove: DeviceInstalledMap?
-    @State private var removalDeviceID: String?
-    @State private var removalEpoch: UInt64?
+    @State private var pendingRemoval: PendingDeviceMapRemoval?
 
     var body: some View {
         let savedMapRows = manager.savedMapSectionSnapshot(
@@ -1382,12 +1412,14 @@ private struct SavedMapsSettingsSection: View {
                     SettingsCollectionTile {
                         mapRow(row)
                     }
-                    .contextMenu { deviceRemoval(for: row.item) }
+                    .contextMenu { deviceRemoval(for: row) }
+                    .confirmsDeviceMapRemoval(rowID: row.id, pending: $pendingRemoval, remove: removeFromDevice)
                 }
             } else {
                 ForEach(savedMapRows) { row in
                     mapRow(row)
-                        .swipeActions { deviceRemoval(for: row.item) }
+                        .swipeActions { deviceRemoval(for: row) }
+                        .confirmsDeviceMapRemoval(rowID: row.id, pending: $pendingRemoval, remove: removeFromDevice)
                 }
             }
 
@@ -1416,24 +1448,7 @@ private struct SavedMapsSettingsSection: View {
                 }
             }
         }
-        .confirmationDialog("Remove Map from SD Card?", isPresented: Binding(
-            get: { mapToRemove != nil }, set: { if !$0 { mapToRemove = nil } }
-        ), titleVisibility: .visible) {
-            if let map = mapToRemove {
-                Button("Remove \(map.name)", role: .destructive) {
-                    if removalDeviceID == bleManager.activeDeviceID && removalEpoch == bleManager.transferConnectionEpoch {
-                        manager.removeInstalledMap(map, bleManager: bleManager)
-                    }
-                    mapToRemove = nil
-                }
-            }
-            Button("Cancel", role: .cancel) { mapToRemove = nil }
-        } message: {
-            Text(mapToRemove?.isAvailable == false
-                ? "The damaged copy on this SD card will be removed. Install the map again from Saved Maps afterwards; copies on your iPhone and in your Map Library remain available."
-                : "The copy on this SD card will be removed. Copies on your iPhone and in your Map Library remain available.")
-        }
-        .onChange(of: bleManager.transferConnectionEpoch) { _ in mapToRemove = nil }
+        .onChange(of: bleManager.transferConnectionEpoch) { _ in pendingRemoval = nil }
         .confirmationDialog(
             manager.hasTerminalMapJobFailure
                 ? "This Map Download Has Ended"
@@ -1519,6 +1534,12 @@ private struct SavedMapsSettingsSection: View {
         }
     }
 
+    private func removeFromDevice(_ removal: PendingDeviceMapRemoval) {
+        guard removal.deviceID == bleManager.activeDeviceID,
+              removal.connectionEpoch == bleManager.transferConnectionEpoch else { return }
+        manager.removeInstalledMap(removal.map, bleManager: bleManager)
+    }
+
     private func mapRow(_ row: SavedMapRowSnapshot) -> some View {
         SavedMapRow(
             manager: manager,
@@ -1532,13 +1553,16 @@ private struct SavedMapsSettingsSection: View {
     }
 
     @ViewBuilder
-    private func deviceRemoval(for item: SavedMapListItem) -> some View {
-        if let map = item.installedDeviceMap, bleManager.deviceMapLibrary?.selectedSessionID != map.sessionID {
-            Button("Remove from Bicino", role: .destructive) {
-                mapToRemove = map
-                removalDeviceID = bleManager.activeDeviceID
-                removalEpoch = bleManager.transferConnectionEpoch
+    private func deviceRemoval(for row: SavedMapRowSnapshot) -> some View {
+        if let map = row.item.installedDeviceMap, bleManager.deviceMapLibrary?.selectedSessionID != map.sessionID {
+            // Red, but without the destructive role: after a swipe that role
+            // plays the row's deletion before the question is answered.
+            Button("Remove from Bicino") {
+                pendingRemoval = PendingDeviceMapRemoval(
+                    rowID: row.id, map: map, deviceID: bleManager.activeDeviceID,
+                    connectionEpoch: bleManager.transferConnectionEpoch)
             }
+            .tint(.red)
             .disabled(bleManager.deviceMapLibrary?.isComplete != true || !bleManager.isNavigationReady)
         }
     }
@@ -1831,6 +1855,14 @@ private struct SavedMapRow: View {
         let activationProgress = item.localRecord?.mapID == manager.lastTransferMapId
             ? manager.activationProgress
             : nil
+        let activity = manager.deviceMapRowActivity.flatMap {
+            $0.concerns(artifactFilename: packURL?.lastPathComponent,
+                        sessionID: installedDeviceMap?.sessionID) ? $0 : nil
+        }
+        let failure = manager.deviceMapRowFailure.flatMap {
+            $0.activity.concerns(artifactFilename: packURL?.lastPathComponent,
+                                 sessionID: installedDeviceMap?.sessionID) ? $0 : nil
+        }
 
         let rowLayout = layout == .grid
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
@@ -1930,7 +1962,11 @@ private struct SavedMapRow: View {
                 }
 
                 HStack(spacing: 12) {
-                    if item.isActiveOnDevice {
+                    if activity != nil {
+                        ProgressView()
+                            .frame(width: 32, height: 32)
+                            .accessibilityHidden(true)
+                    } else if item.isActiveOnDevice {
                         Button {
                             finishRenaming()
                             focusedPackFilename = nil
@@ -2069,7 +2105,13 @@ private struct SavedMapRow: View {
                 }
             }
 
-            if let activationProgress {
+            if activity?.kind == .switching {
+                Text("Switching to this map")
+                    .font(.caption)
+            } else if activity?.kind == .removing {
+                Text("Removing this map from your Bicino")
+                    .font(.caption)
+            } else if let activationProgress {
                 OfflineMapProgressRow(
                     title: manager.lastTransferOutcome == "uploading"
                         ? String(localized: "Uploading to your Bicino")
@@ -2085,6 +2127,13 @@ private struct SavedMapRow: View {
                     fraction: uploadProgress,
                     detail: nil
                 )
+            } else if activity != nil {
+                OfflineMapProgressRow(
+                    title: String(localized: "Uploading to your Bicino"),
+                    percentage: 0,
+                    fraction: 0,
+                    detail: String(localized: "Connecting. If your iPhone asks to join your Bicino's Wi-Fi, allow it.")
+                )
             }
 
             if needsInstallationRetry {
@@ -2092,6 +2141,10 @@ private struct SavedMapRow: View {
                       systemImage: "arrow.clockwise.circle")
                     .font(.caption)
                     .foregroundColor(.secondary)
+            } else if let failure {
+                Label(failure.message, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundColor(.red)
             }
 
             if let status = catalogStatusText {
