@@ -4,6 +4,8 @@ nonisolated struct StravaAuthorizationV1: Decodable, Equatable, Sendable {
     let id: String
     // Older replies without this field cannot authorize a ride upload.
     let signInConfirmed: Bool?
+    var grantedScopes: [String]?
+    var otherPhones: Int?
 }
 
 nonisolated struct StravaConnectionStatusV1: Equatable, Sendable {
@@ -18,12 +20,19 @@ nonisolated struct StravaConnectionStatusV1: Equatable, Sendable {
     var canUploadActivities = false
     var authorization: StravaAuthorizationV1?
 
+    var ended: StravaConnectionEndingV1?
+    var signInConfirmed: Bool { connected && authorization?.signInConfirmed == true }
+    var mayUploadActivities: Bool {
+        // The old canUploadActivities flag covers the retired raw-token
+        // endpoint. A confirmed connect sign-in obtains per-ride grants.
+        signInConfirmed && authorization?.grantedScopes?.contains("activity:write") == true
+    }
+
     /// Disconnect still needs the linked identity when permission is missing.
     var authorizationID: String? { connected ? authorization?.id : nil }
 
     var uploadAuthorizationID: String? {
-        guard activityUploadAvailable, canUploadActivities,
-              authorization?.signInConfirmed == true else { return nil }
+        guard activityUploadAvailable, mayUploadActivities else { return nil }
         return authorizationID
     }
 

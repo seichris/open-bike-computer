@@ -261,6 +261,8 @@ struct SettingsView: View {
                     importFeedback: routeImportFeedback
                 )
 
+                StravaRidesSection()
+
                 Section {
                     if !shouldPromoteBikeComputerSettings {
                         bikeComputerSettingsLink

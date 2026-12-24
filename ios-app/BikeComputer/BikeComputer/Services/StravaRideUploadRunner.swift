@@ -1,13 +1,5 @@
 import Foundation
 
-/// Why Bicino's own server would not hand out a Strava token.
-nonisolated enum StravaRideUploadTokenError: Error, Equatable {
-    /// The rider has not connected Strava, or has not allowed uploads.
-    case permissionNeeded
-    /// The server or the network is not reachable right now.
-    case unavailable(retryAfterSeconds: TimeInterval?)
-}
-
 nonisolated enum StravaRideUploadSourceError: Error, Equatable {
     /// Health cannot be read while the phone is locked. Try again after unlock.
     case phoneLocked
@@ -17,11 +9,27 @@ nonisolated enum StravaRideUploadSourceError: Error, Equatable {
     case healthUnavailable
 }
 
-/// One answer from Strava as the transport saw it.
+/// How a call to Bicino's server for ride sends failed, as upload needs to know.
+nonisolated enum StravaRideServerError: Error, Equatable {
+    /// The server says this phone is not connected to Strava. Authoritative.
+    case notConnected
+    /// The server's switch for incidents is off: upload is paused.
+    case uploadPaused
+    /// The server knows no such send from this record file (reports only).
+    case sendUnknown
+    /// The server could not read the request. Asking again changes nothing.
+    case requestRefused
+    /// No usable answer: the network, a server error, a limit.
+    case unavailable
+}
+
+/// One answer from Strava as the transport saw it. Nothing of it is kept but
+/// what `StravaRideUploadAPI.classifyPost` makes of it.
 nonisolated struct StravaRideUploadResponse: Equatable, Sendable {
     var status: Int
-    var retryAfter: String?
     var body: Data
+    var rateLimitUsage: String?
+    var rateLimitLimit: String?
 }
 
 /// What the transport knows when no answer came back.
@@ -32,503 +40,402 @@ nonisolated enum StravaRideUploadTransportError: Error, Equatable {
     case noAnswer
 }
 
-/// Why a pending upload report could not be delivered to Bicino's server.
-nonisolated enum StravaSendReportError: Error, Equatable {
-    /// The server explicitly confirmed this send no longer exists.
-    case unknownSend
-}
-
-nonisolated struct StravaGrantRefusal: Error, Equatable {
-    let answer: String
-}
-
-nonisolated struct StravaGrantRequest: Encodable, Sendable {
-    let requestId: UUID
-    let workoutId: UUID
-    let startedAt: String
-    let endedAt: String
-    let authorizationId: String
-    let recordId: String
-    let earlierSendStarted: Bool
-    let riderAsked: Bool
-    let riderChoseAccount: Bool
-}
-
-nonisolated struct StravaSendGrant: Sendable {
-    let requestID: UUID
-    let authorizationID: String
-    let sendID: String
-    let externalID: String
-    let credential: StravaRideUploadToken
-
-    func matches(_ request: StravaGrantRequest, at date: Date) -> Bool {
-        guard requestID == request.requestId, authorizationID == request.authorizationId,
-              credential.expiresAt.timeIntervalSince(date) > 60,
-              sendID.range(of: #"^send_[A-Za-z0-9_-]{32}\z"#, options: .regularExpression) != nil,
-              let canonical = UUID(uuidString: String(externalID.dropFirst(7))) else { return false }
-        return externalID == StravaRideUploadAPI.externalID(for: canonical)
-    }
-}
-
-nonisolated struct StravaSendReport: Codable, Equatable, Sendable {
-    let sendId: String
-    let recordId: String
-    var outcome: String
-    var uploadId: String?
-    var activityId: String?
-}
-
 /// Everything the upload steps need from outside, so they can be exercised
 /// without Health, a network or a server.
 nonisolated struct StravaRideUploadEnvironment: Sendable {
     var now: @Sendable () -> Date
     /// Reads one ride from Health. Throws `StravaRideUploadSourceError`.
-    var ride: @Sendable (UUID) async throws -> StravaRideUploadRide
-    var currentAuthorization: @Sendable () -> String?
-    var grant: @Sendable (StravaGrantRequest) async throws -> StravaSendGrant
-    var report: @Sendable (StravaSendReport) async throws -> Void
-    /// Read-only status lookup for a file Strava already has.
-    var accessToken: @Sendable () async throws -> String
-    /// Sends one request to Strava. Throws `StravaRideUploadTransportError`.
-    var send: @Sendable (URLRequest, Data?) async throws -> StravaRideUploadResponse
-    /// The name Strava is given for a ride between two instants.
-    var creator: @Sendable (Date, Date) -> StravaRideCreator
-    /// Stores the ledger and says whether that worked. Called before a file
+    var snapshot: @Sendable (UUID) async throws -> StravaRideHealthSnapshot
+    /// Bicino's server. Each throws `StravaRideServerError`.
+    var requestSend: @Sendable (StravaRideSendRequestBody) async throws -> StravaRideServerAnswer
+    var report: @Sendable (StravaRideReportBody) async throws -> StravaRideServerAnswer
+    var rideStates: @Sendable (StravaRideStatesBody) async throws -> StravaRideStatesAnswer
+    /// Posts the file to Strava. Throws `StravaRideUploadTransportError`.
+    var post: @Sendable (URLRequest, Data) async throws -> StravaRideUploadResponse
+    /// Stores the record and says whether that worked. Called before a file
     /// leaves the phone and after every change, so a stop at any point leaves
-    /// a truthful record.
-    var save: @Sendable (StravaRideUploadLedger, UUID?) -> Bool
+    /// a truthful record. The store may fold the rider's actions taken since
+    /// the last call into the state, so the pass goes on from what was stored.
+    var save: @Sendable (inout StravaRideUploadStoredState) -> Bool
+    /// Whether a file may start leaving now: enough background time is left
+    /// and no ride is being recorded. Asked right before the post.
+    var mayStartFile: @Sendable () async -> Bool = { true }
     var format: StravaRideFileFormat = .tcx
 }
 
-/// What a pass over the ledger ran into, for the screen to explain.
+/// What a pass ran into, for the screen to explain and the caller to act on.
 nonisolated enum StravaRideUploadBlocker: Equatable, Sendable {
-    /// The rider must connect Strava again and allow uploads.
-    case permissionNeeded
+    /// The server says this phone is not connected: read the connection again.
+    case notConnected
+    /// The server's switch for incidents is off.
+    case uploadPaused
     /// The phone was locked; Health opens again after the next unlock.
     case phoneLocked
-    /// The upload record could not be stored. Reload it before continuing.
+    /// The upload record could not be stored, so nothing was sent.
     case storage
-    /// Strava, Bicino's server or the network is not answering usefully. The
-    /// other rides would fare no better, so they wait as well.
+    /// The phone stands under another authorization now: read the
+    /// connection again before anything else goes out.
+    case connectionChanged
+    /// The server or the network is not answering usefully. The other rides
+    /// would fare no better, so they wait as well.
     case waiting
+    /// No file may start now (background time, a recording). The grant was
+    /// handed back as never started.
+    case notNow
 }
 
 nonisolated enum StravaRideUploadRunner {
-    /// Wait this long after Strava's own failure before trying again.
-    static let serviceRetrySeconds: TimeInterval = 30 * 60
-    /// Wait this long when Strava limits requests and names no time.
-    static let rateLimitRetrySeconds: TimeInterval = 16 * 60
-    static let networkRetrySeconds: TimeInterval = 10 * 60
-    static let shortestWaitSeconds: TimeInterval = 60
-    static let longestWaitSeconds: TimeInterval = 24 * 60 * 60
-
-    /// A wait a server asked for, kept within limits. No answer of a server
-    /// may park a ride for good or send it again at once.
-    static func wait(_ asked: TimeInterval?, otherwise fallback: TimeInterval) -> TimeInterval {
-        guard let asked, asked.isFinite else { return fallback }
-        return min(max(asked, shortestWaitSeconds), longestWaitSeconds)
-    }
-
-    private static func save(
-        _ ledger: inout StravaRideUploadLedger, _ environment: StravaRideUploadEnvironment
-    ) -> Bool {
-        let previous = ledger.revision
-        ledger.revision = UUID()
-        if environment.save(ledger, previous) { return true }
-        ledger.revision = previous
-        return false
-    }
-
-    private enum StepOutcome: Sendable {
-        case progressed
-        case skippedStaleBinding
-        case blocked(StravaRideUploadBlocker)
-    }
-
-    private static func bindingOutcome(
-        for authorizationID: String?,
-        environment: StravaRideUploadEnvironment
-    ) -> StepOutcome? {
-        guard let current = environment.currentAuthorization() else {
-            return .blocked(.permissionNeeded)
-        }
-        guard let bound = authorizationID, bound == current else {
-            return .skippedStaleBinding
-        }
-        return nil
-    }
-
-    private static func settleUnboundAcceptedRecords(
-        in ledger: inout StravaRideUploadLedger,
-        environment: StravaRideUploadEnvironment
-    ) -> StravaRideUploadBlocker? {
-        let previous = ledger.records
-        var changed = false
-        let now = environment.now()
-        for index in ledger.records.indices
-            where ledger.records[index].state == .accepted
-                && ledger.records[index].authorizationID == nil
-                && ledger.records[index].pendingReport == nil
-        {
-            if ledger.settleUnboundAccepted(ledger.records[index].workoutID, now: now) {
-                changed = true
-            }
-        }
-        guard changed else { return nil }
-        guard save(&ledger, environment) else {
-            ledger.records = previous
-            return .storage
-        }
-        return nil
-    }
-
-    /// Retry only the evidence, never the POST. A crashed sending record
-    /// carries the conservative "unclear" report until a better answer is saved.
-    private static func flush(
-        _ index: Int, in ledger: inout StravaRideUploadLedger, environment: StravaRideUploadEnvironment
-    ) async -> StravaRideUploadBlocker? {
-        guard let report = ledger.records[index].pendingReport else { return nil }
-        // A live worker still owns this mark. Only cold launch recovery
-        // changes a crashed send to checkStrava before delivering "unclear".
-        guard ledger.records[index].state != .sending else { return .waiting }
-        let previous = ledger.records[index]
-        do {
-            try await environment.report(report)
-            ledger.records[index].pendingReport = nil
-            ledger.records[index].requestID = nil
-            if report.outcome == "neverStarted" || report.outcome == "tokenRefused" || report.outcome == "rateLimited" {
-                ledger.records[index].earlierSendStarted = false
-            }
-            if ledger.records[index].state == .accepted && ledger.records[index].authorizationID == nil {
-                _ = ledger.settleUnboundAccepted(ledger.records[index].workoutID, now: environment.now())
-            }
-        } catch StravaSendReportError.unknownSend {
-            // The server explicitly confirmed this grant no longer exists.
-            // Drop only the unreportable receipt while preserving durable
-            // evidence, original authorization binding, and no-retry safety.
-            ledger.records[index].pendingReport = nil
-            ledger.records[index].requestID = nil
-            if ledger.records[index].state == .accepted && ledger.records[index].authorizationID == nil {
-                _ = ledger.settleUnboundAccepted(ledger.records[index].workoutID, now: environment.now())
-            } else if [.pending, .waitingForRoute, .accepted].contains(ledger.records[index].state) {
-                ledger.records[index].state = .checkStrava
-                ledger.records[index].notBefore = nil
-                ledger.records[index].detail = "No answer from Strava. Check Strava before sending again."
-                ledger.records[index].updatedAt = environment.now()
-                if ledger.records[index].authorizationID == nil
-                    || environment.currentAuthorization() != ledger.records[index].authorizationID {
-                    ledger.records[index].uploadID = nil
-                }
-            }
-        } catch {
-            return .waiting
-        }
-        guard save(&ledger, environment) else {
-            ledger.records[index] = previous
-            return .storage
-        }
-        return nil
-    }
-
-    /// Moves every ride that may be worked on without the rider one step on,
-    /// isolating per-record authorization mismatches while stopping at the
-    /// first global blocker. Returns that blocker, if any.
+    /// One pass: deliver the reports still due, then move every ride that
+    /// may go under the authorization connected now one step on. Stops at the
+    /// first thing in the way and returns it.
     @discardableResult
-    static func runAutomaticWork(
-        on ledger: inout StravaRideUploadLedger,
+    static func run(
+        _ state: inout StravaRideUploadStoredState,
+        connection: StravaRideUploadConnection,
         environment: StravaRideUploadEnvironment
     ) async -> StravaRideUploadBlocker? {
-        for index in ledger.records.indices where ledger.records[index].pendingReport != nil {
-            if let blocker = await flush(index, in: &ledger, environment: environment) { return blocker }
-        }
-        if let blocker = settleUnboundAcceptedRecords(in: &ledger, environment: environment) {
+        if state.ledger.normalize(now: environment.now()) { _ = environment.save(&state) }
+        if let blocker = await deliverReports(&state, connection: connection, environment: environment) {
             return blocker
         }
-        for record in ledger.automaticWork(now: environment.now()) {
-            switch await advanceStep(record.workoutID, in: &ledger, environment: environment) {
-            case .progressed, .skippedStaleBinding:
-                continue
-            case .blocked(let blocker):
+        guard connection.connected, let authorizationID = connection.authorizationID else {
+            return .notConnected
+        }
+        guard connection.uploadAvailable else { return .uploadPaused }
+        for record in state.ledger.work(now: environment.now(), authorizationID: authorizationID)
+        where record.send == nil {
+            if let blocker = await advance(
+                record.workoutID, in: &state, connection: connection, environment: environment
+            ) {
                 return blocker
             }
         }
         return nil
     }
 
-    /// One step for one ride: ask Strava about a file it already has, or
-    /// build and send the file. Never sends a ride that is not pending.
+    /// Sends every report the server does not have yet, whatever
+    /// authorization each ride is bound to: the server takes a report by
+    /// record file and send. A ride the answer leaves waiting under another
+    /// authorization is then held for the rider.
+    static func deliverReports(
+        _ state: inout StravaRideUploadStoredState,
+        connection: StravaRideUploadConnection,
+        environment: StravaRideUploadEnvironment
+    ) async -> StravaRideUploadBlocker? {
+        var delivered = false
+        defer {
+            if delivered, connection.connected, let current = connection.authorizationID,
+               state.ledger.authorizationChanged(to: current, now: environment.now()) {
+                _ = environment.save(&state)
+            }
+        }
+        for record in state.ledger.records where record.send?.report != nil {
+            if let blocker = await deliverReport(record.workoutID, in: &state, environment: environment) {
+                return blocker
+            }
+            delivered = true
+        }
+        return nil
+    }
+
+    /// Asks the server what it knows of the rides bound to the authorization
+    /// connected now. `look` says the rides section is on screen.
+    @discardableResult
+    static func refreshStates(
+        _ state: inout StravaRideUploadStoredState,
+        connection: StravaRideUploadConnection,
+        look: Bool,
+        environment: StravaRideUploadEnvironment
+    ) async -> StravaRideUploadBlocker? {
+        guard connection.connected, let authorizationID = connection.authorizationID else {
+            return .notConnected
+        }
+        let queries = state.ledger.stateQueries(authorizationID: authorizationID, now: environment.now())
+        // A list the server refuses is asked again in halves, so one ride it
+        // will not take holds up none of the others.
+        var batches = queries.isEmpty ? [] : [queries]
+        while !batches.isEmpty {
+            let batch = batches.removeFirst()
+            let body = StravaRideStatesBody(
+                authorizationId: authorizationID,
+                rides: batch.map {
+                    .init(
+                        workoutId: StravaRideServerAPI.workoutID($0.workoutID),
+                        startedAt: StravaRideServerAPI.timestamp($0.startDate),
+                        endedAt: StravaRideServerAPI.timestamp($0.endDate)
+                    )
+                },
+                look: look
+            )
+            let answer: StravaRideStatesAnswer
+            do {
+                answer = try await environment.rideStates(body)
+            } catch StravaRideServerError.requestRefused {
+                if batch.count > 1 {
+                    let half = batch.count / 2
+                    batches.insert(contentsOf: [Array(batch[..<half]), Array(batch[half...])], at: 0)
+                } else if let ride = batch.first {
+                    // This ride alone: left out of the lists for a day.
+                    let now = environment.now()
+                    state.ledger.update(ride.workoutID) {
+                        $0.statesSkippedUntil = now.addingTimeInterval(StravaRideUploadLedger.longestWaitSeconds)
+                    }
+                    _ = environment.save(&state)
+                }
+                continue
+            } catch let error as StravaRideServerError {
+                return blocker(for: error)
+            } catch {
+                return .waiting
+            }
+            let now = environment.now()
+            guard answer.authorizationID == authorizationID else {
+                // The phone stands under another authorization now.
+                state.reconcile(with: StravaRideUploadConnection(
+                    connected: true, authorizationID: answer.authorizationID,
+                    mayUpload: false, uploadAvailable: connection.uploadAvailable
+                ), now: now)
+                _ = environment.save(&state)
+                return .connectionChanged
+            }
+            let asked = Set(batch.map(\.workoutID))
+            for ride in answer.rides where asked.contains(ride.workoutID) {
+                state.ledger.apply(ride.answer, to: ride.workoutID, now: now, fromStates: true)
+            }
+            state.ledger.normalize(now: now)
+            _ = environment.save(&state)
+        }
+        return nil
+    }
+
+    // MARK: One ride
+
+    /// One step for one ride: read it from Health, decide whether its pieces
+    /// are here, build the file, ask the server, and send it on a grant.
     @discardableResult
     static func advance(
         _ workoutID: UUID,
-        in ledger: inout StravaRideUploadLedger,
+        in state: inout StravaRideUploadStoredState,
+        connection: StravaRideUploadConnection,
         environment: StravaRideUploadEnvironment
     ) async -> StravaRideUploadBlocker? {
-        switch await advanceStep(workoutID, in: &ledger, environment: environment) {
-        case .progressed:
+        guard let record = state.ledger[workoutID], record.send == nil,
+              let authorizationID = connection.authorizationID,
+              record.authorizationID == authorizationID else { return nil }
+        func change(_ update: (inout StravaRideUploadRecord) -> Void) {
+            state.ledger.update(workoutID, update)
+            _ = environment.save(&state)
+        }
+        guard connection.mayUpload else {
+            // No grant would come: wait for the permission or the sign-in.
+            if record.state != .waitingForPermission {
+                change { $0.keepingRequest { $0.move(to: .waitingForPermission, now: environment.now()) } }
+            }
             return nil
-        case .skippedStaleBinding:
-            return .permissionNeeded
-        case .blocked(let blocker):
-            return blocker
-        }
-    }
-
-    private static func advanceStep(
-        _ workoutID: UUID,
-        in ledger: inout StravaRideUploadLedger,
-        environment: StravaRideUploadEnvironment
-    ) async -> StepOutcome {
-        guard let index = ledger.records.firstIndex(where: { $0.workoutID == workoutID }) else { return .progressed }
-        let record = ledger.records[index]
-        if record.pendingReport != nil {
-            return (await flush(index, in: &ledger, environment: environment)).map(StepOutcome.blocked) ?? .progressed
-        }
-        if record.reconciliationOnly == true {
-            return .progressed
-        }
-        @discardableResult
-        func apply(_ event: StravaRideUploadEvent) -> Bool {
-            ledger.apply(event, to: workoutID, now: environment.now())
-            return save(&ledger, environment)
-        }
-        func postpone(_ seconds: TimeInterval, _ detail: String?) {
-            apply(.postponed(until: environment.now().addingTimeInterval(seconds), detail: detail))
         }
 
-        switch record.state {
-        case .accepted:
-            if record.authorizationID == nil {
-                let previous = ledger.records[index]
-                _ = ledger.settleUnboundAccepted(workoutID, now: environment.now())
-                guard save(&ledger, environment) else {
-                    ledger.records[index] = previous
-                    return .blocked(.storage)
-                }
-                return .progressed
-            }
-            guard let uploadID = record.uploadID else { return .progressed }
-            if let issue = bindingOutcome(for: record.authorizationID, environment: environment) {
-                return issue
-            }
-            guard let bound = record.authorizationID else { return .skippedStaleBinding }
-            let token: String
-            switch await accessToken(environment) {
-            case .success(let value): token = value
-            case .failure(.permissionNeeded):
-                if let issue = bindingOutcome(for: bound, environment: environment) { return issue }
-                postpone(serviceRetrySeconds, "Allow Bicino to upload to Strava again.")
-                return .blocked(.permissionNeeded)
-            case .failure(.unavailable(let retry)):
-                postpone(wait(retry, otherwise: networkRetrySeconds), nil)
-                return .blocked(.waiting)
-            }
-            if let issue = bindingOutcome(for: bound, environment: environment) { return issue }
-            let request = StravaRideUploadAPI.statusRequest(accessToken: token, uploadID: uploadID)
-            guard let response = try? await environment.send(request, nil) else {
-                // Strava has the file either way; only the question failed.
-                postpone(networkRetrySeconds, nil)
-                return .blocked(.waiting)
-            }
-            if let issue = bindingOutcome(for: bound, environment: environment) { return issue }
-            switch StravaRideUploadAPI.outcome(
-                status: response.status, retryAfter: response.retryAfter, body: response.body
-            ) {
-            case .processing(let id): apply(.accepted(uploadID: id))
-            case .finished(let activityID): apply(.finished(activityID: activityID))
-            case .duplicate, .deleted, .unclear, .refused: apply(.noAnswer)
-            case .unauthorized:
-                postpone(serviceRetrySeconds, "Allow Bicino to upload to Strava again.")
-                return .blocked(.permissionNeeded)
-            case .rateLimited(let retry):
-                postpone(wait(retry, otherwise: rateLimitRetrySeconds), nil)
-                return .blocked(.waiting)
-            case .unavailable:
-                postpone(networkRetrySeconds, nil)
-                return .blocked(.waiting)
-            }
-            return .progressed
-
-        case .pending, .waitingForRoute:
-            if let issue = bindingOutcome(for: record.authorizationID, environment: environment) {
-                return issue
-            }
-            guard let bound = record.authorizationID else { return .skippedStaleBinding }
-            let ride: StravaRideUploadRide
-            do {
-                ride = try await environment.ride(workoutID)
-            } catch StravaRideUploadSourceError.phoneLocked {
-                return .blocked(.phoneLocked)
-            } catch StravaRideUploadSourceError.workoutMissing {
-                apply(.refused("This ride is no longer in Apple Health."))
-                return .progressed
-            } catch {
-                postpone(networkRetrySeconds, "Apple Health could not be read.")
-                return .progressed
-            }
-            // A route that is missing, or only partly on this phone yet, is
-            // waited for: what is sent now is what Strava keeps.
-            if ride.locations.isEmpty || !ride.routeIsComplete,
-               !ledger.shouldSendWithoutRoute(workoutID, now: environment.now()) {
-                apply(.routeMissing)
-                return .progressed
-            }
-            let creator = environment.creator(ride.startDate, ride.endDate)
-            guard let document = StravaRideFileWriter.document(
-                for: ride, format: environment.format, creator: creator
-            ), let file = StravaRideFileWriter.gzip(document),
-                  file.count <= StravaRideUploadAPI.maximumFileBytes else {
-                apply(.refused("This ride has nothing Strava can show."))
-                return .progressed
-            }
-            guard ride.workoutID == workoutID else { return .blocked(.permissionNeeded) }
-            if let issue = bindingOutcome(for: bound, environment: environment) { return issue }
-            let requestID = record.requestID ?? UUID()
-            let fileID = ledger.recordID ?? UUID()
-            ledger.recordID = fileID
-            ledger.records[index].requestID = requestID
-            guard save(&ledger, environment) else {
-                ledger.records[index].detail = "Bicino could not save its upload record."
-                return .blocked(.storage)
-            }
-            let query = StravaGrantRequest(
-                requestId: requestID, workoutId: workoutID,
-                startedAt: StravaRideFileWriter.timestamp(record.startDate),
-                endedAt: StravaRideFileWriter.timestamp(record.endDate),
-                authorizationId: bound, recordId: fileID.uuidString.lowercased(),
-                earlierSendStarted: record.earlierSendStarted == true,
-                riderAsked: record.riderAsked == true, riderChoseAccount: record.choseAccount == true
-            )
-            let grant: StravaSendGrant
-            do { grant = try await environment.grant(query) }
-            catch StravaRideUploadTokenError.permissionNeeded {
-                return bindingOutcome(for: bound, environment: environment) ?? .blocked(.permissionNeeded)
-            }
-            catch let refusal as StravaGrantRefusal {
-                if let issue = bindingOutcome(for: bound, environment: environment) { return issue }
-                switch refusal.answer {
-                case "alreadyOnStrava":
-                    ledger.records[index].state = .done
-                case "couldNotConfirm", "deletedOnStrava", "otherActivityOnStrava", "notSent", "tooOldToSendUnasked":
-                    ledger.records[index].state = .checkStrava
-                    ledger.records[index].requestID = nil
-                default:
-                    postpone(networkRetrySeconds, nil)
-                    return .blocked(.waiting)
-                }
-                return save(&ledger, environment) ? .progressed : .blocked(.storage)
-            }
-            catch StravaRideUploadTokenError.unavailable(let retry) {
-                postpone(wait(retry, otherwise: networkRetrySeconds), nil)
-                return .blocked(.waiting)
-            }
-            catch {
-                postpone(networkRetrySeconds, nil)
-                return .blocked(.waiting)
-            }
-            if let issue = bindingOutcome(for: bound, environment: environment) { return issue }
-            guard grant.matches(query, at: environment.now()) else { return .blocked(.permissionNeeded) }
-            let token = grant.credential.accessToken
-            let boundary = "bicino-" + UUID().uuidString
-            let request = StravaRideUploadAPI.uploadRequest(
-                accessToken: token, workoutID: workoutID, format: environment.format, boundary: boundary
-            )
-            let body = StravaRideUploadAPI.uploadBody(
-                compressedFile: file, workoutID: workoutID, format: environment.format, boundary: boundary,
-                canonicalID: grant.externalID
-            )
-            var report = StravaSendReport(sendId: grant.sendID, recordId: query.recordId, outcome: "unclear")
-            ledger.records[index].pendingReport = report
-            guard apply(.sendStarted(creator: creator)) else {
-                // A different worker may already own the mark. Never release its grant.
-                ledger.records[index] = record
-                return .blocked(.storage)
-            }
-            var blocker: StravaRideUploadBlocker?
-            let event: StravaRideUploadEvent
-            do {
-                guard environment.currentAuthorization() == bound, !Task.isCancelled else {
-                    throw StravaRideUploadTransportError.notSent
-                }
-                let response = try await environment.send(request, body)
-                switch StravaRideUploadAPI.outcome(
-                    status: response.status, retryAfter: response.retryAfter, body: response.body
-                ) {
-                case .processing(let id):
-                    report.outcome = "beingConfirmed"
-                    report.uploadId = String(id)
-                    event = .accepted(uploadID: id)
-                case .deleted:
-                    report.outcome = "deletedOnStrava"
-                    event = .noAnswer
-                case .unclear:
-                    event = .noAnswer
-                    blocker = .waiting
-                case .finished(let activityID):
-                    if let object = try? JSONSerialization.jsonObject(with: response.body) as? [String: Any] {
-                        report.uploadId = StravaRideUploadAPI.uploadIdentifier(object).map(String.init)
-                    }
-                    report.outcome = "onStrava"
-                    report.activityId = activityID.map(String.init)
-                    event = .finished(activityID: activityID)
-                case .duplicate(let activityID):
-                    report.outcome = "duplicate"
-                    report.activityId = activityID.map(String.init)
-                    event = .noAnswer
-                case .refused(let reason):
-                    report.outcome = "fileNotAccepted"
-                    event = .refused(reason)
-                case .unauthorized:
-                    report.outcome = "tokenRefused"
-                    event = .postponed(until: environment.now().addingTimeInterval(serviceRetrySeconds),
-                                       detail: "Allow Bicino to upload to Strava.")
-                    blocker = .permissionNeeded
-                case .rateLimited(let retry):
-                    report.outcome = "rateLimited"
-                    let delay = wait(retry, otherwise: rateLimitRetrySeconds)
-                    event = .postponed(until: environment.now().addingTimeInterval(delay), detail: nil)
-                    blocker = .waiting
-                case .unavailable:
-                    event = .noAnswer
-                    blocker = .waiting
-                }
-            } catch StravaRideUploadTransportError.notSent {
-                report.outcome = "neverStarted"
-                event = .notSent(until: environment.now().addingTimeInterval(networkRetrySeconds), detail: nil)
-                blocker = .waiting
-            } catch {
-                event = .noAnswer
-                blocker = .waiting
-            }
-            ledger.records[index].pendingReport = report
-            ledger.apply(event, to: workoutID, now: environment.now())
-            if environment.currentAuthorization() != bound {
-                // Keep the report for its original authorization, without
-                // exposing the previous rider's link to the current account.
-                ledger.records[index].activityID = nil
-                ledger.records[index].uploadID = nil
-                if ledger.records[index].state == .accepted { ledger.records[index].state = .checkStrava }
-            }
-            guard save(&ledger, environment) else { return .blocked(.storage) }
-            if let issue = await flush(index, in: &ledger, environment: environment) { return .blocked(issue) }
-            if blocker == .permissionNeeded, let issue = bindingOutcome(for: bound, environment: environment) {
-                return issue
-            }
-            return blocker.map(StepOutcome.blocked) ?? .progressed
-
-        case .sending, .done, .checkStrava, .failed, .skipped:
-            return .progressed
-        }
-    }
-
-    private static func accessToken(
-        _ environment: StravaRideUploadEnvironment
-    ) async -> Result<String, StravaRideUploadTokenError> {
+        let snapshot: StravaRideHealthSnapshot
         do {
-            return .success(try await environment.accessToken())
-        } catch let error as StravaRideUploadTokenError {
-            return .failure(error)
+            snapshot = try await environment.snapshot(workoutID)
+        } catch StravaRideUploadSourceError.phoneLocked {
+            return .phoneLocked
+        } catch StravaRideUploadSourceError.workoutMissing {
+            change { $0.move(to: .failed, reason: .workoutNotInHealth, now: environment.now()) }
+            return nil
         } catch {
-            return .failure(.unavailable(retryAfterSeconds: nil))
+            // Health could not be read this time; the ride stays as it is.
+            return nil
         }
+        guard snapshot.ride.workoutID == workoutID else { return .connectionChanged }
+        let now = environment.now()
+        let ride: StravaRideUploadRide
+        let withoutHeartRate: Bool
+        switch StravaRidePieces.decide(snapshot, record: record, now: now) {
+        case .wait(let reason, let heartRateWaitStartedAt):
+            change { record in
+                record.keepingRequest { $0.move(to: .waitingForPiece, reason: reason, now: now) }
+                record.heartRateWaitStartedAt = heartRateWaitStartedAt
+            }
+            return nil
+        case .fail(let reason):
+            change { $0.move(to: .failed, reason: reason, now: now) }
+            return nil
+        case .send(let ready, let missingHeartRate):
+            ride = ready
+            withoutHeartRate = missingHeartRate
+        }
+        // Nothing older than 90 days goes out without the rider.
+        if !record.riderAsked, !record.riderChoseAccount,
+           now.timeIntervalSince(record.endDate) > StravaRideUploadLedger.unaskedRideSeconds {
+            change { $0.move(to: .failed, reason: .waitedLongerThan90Days, now: now) }
+            return nil
+        }
+        let creator = record.creator ?? state.connections.creator(from: ride.startDate, to: ride.endDate)
+        guard let document = StravaRideFileWriter.document(
+            for: ride, format: environment.format, creator: creator
+        ), let file = StravaRideFileWriter.gzip(document) else {
+            change { $0.move(to: .failed, reason: .nothingToSend, now: now) }
+            return nil
+        }
+        guard file.count <= StravaRideUploadAPI.maximumFileBytes else {
+            change { $0.move(to: .failed, reason: .fileTooLarge, now: now) }
+            return nil
+        }
+
+        guard !Task.isCancelled else { return .notNow }
+        let requestID = record.requestID ?? UUID()
+        state.ledger.update(workoutID) { $0.requestID = requestID }
+        guard environment.save(&state) else { return .storage }
+        guard state.ledger[workoutID]?.authorizationID == authorizationID else { return .connectionChanged }
+        let answer: StravaRideServerAnswer
+        do {
+            answer = try await environment.requestSend(StravaRideSendRequestBody(
+                workoutId: StravaRideServerAPI.workoutID(workoutID),
+                startedAt: StravaRideServerAPI.timestamp(record.startDate),
+                endedAt: StravaRideServerAPI.timestamp(record.endDate),
+                authorizationId: authorizationID,
+                recordId: state.recordID,
+                earlierSendStarted: record.earlierSendStarted,
+                riderAsked: record.riderAsked,
+                riderChoseAccount: record.riderChoseAccount, requestId: requestID
+            ))
+        } catch StravaRideServerError.requestRefused {
+            // Asking again the same way changes nothing. A ride the server's
+            // rules refuse is not sent; another one is asked once more a day
+            // after it ended (a phone clock far ahead of the server's would
+            // pass by then), and after that it is "Not sent" until the rider
+            // sends it again.
+            let day = StravaRideUploadLedger.longestWaitSeconds
+            if let problem = StravaRideServerAPI.rideTimesProblem(start: record.startDate, end: record.endDate) {
+                change { $0.move(to: .skipped, reason: problem, now: now) }
+            } else if now.timeIntervalSince(record.endDate) >= day {
+                change { $0.move(to: .failed, reason: .requestNotAccepted, now: now) }
+            } else {
+                change { $0.wait(until: record.endDate.addingTimeInterval(day), now: now) }
+            }
+            return nil
+        } catch let error as StravaRideServerError {
+            return blocker(for: error)
+        } catch {
+            return .waiting
+        }
+        state.ledger.update(workoutID) { $0.requestID = nil }
+        guard let grant = answer.grant else {
+            state.ledger.apply(answer, to: workoutID, now: environment.now(), fromStates: false)
+            _ = environment.save(&state)
+            return nil
+        }
+
+        // On disk before the file leaves: if the app stops now, the ride is
+        // found as "sending" and reported, never sent a second time unasked.
+        state.ledger.startSend(
+            workoutID, sendID: grant.sendID, attempt: grant.attempt, externalID: grant.externalID,
+            creator: creator, withoutHeartRate: withoutHeartRate, now: environment.now()
+        )
+        guard environment.save(&state) else {
+            return await handBack(workoutID, in: &state, environment: environment, blocker: .storage)
+        }
+        // A token that cannot go into a request goes back unused. Its
+        // lifetime is not judged on the phone's clock.
+        guard let token = grant.token else {
+            return await handBack(workoutID, in: &state, environment: environment, blocker: .waiting)
+        }
+        // Checked again right before the file leaves.
+        guard !Task.isCancelled, await environment.mayStartFile() else {
+            return await handBack(workoutID, in: &state, environment: environment, blocker: .notNow)
+        }
+        let boundary = "bicino-" + UUID().uuidString
+        let request = StravaRideUploadAPI.uploadRequest(accessToken: token.accessToken, boundary: boundary)
+        let body = StravaRideUploadAPI.uploadBody(
+            compressedFile: file, externalID: grant.externalID, format: environment.format, boundary: boundary
+        )
+        let outcome: StravaRidePendingReport
+        do {
+            guard !Task.isCancelled, await environment.mayStartFile() else {
+                throw StravaRideUploadTransportError.notSent
+            }
+            let response = try await environment.post(request, body)
+            let meaning = StravaRideUploadAPI.classifyPost(httpStatus: response.status, body: response.body)
+            outcome = StravaRidePendingReport(
+                outcome: meaning.outcome,
+                uploadID: meaning.uploadID ?? (meaning.outcome == .duplicate
+                    ? StravaRideUploadAPI.uploadID(httpStatus: response.status, body: response.body) : nil),
+                activityID: meaning.outcome == .onStrava || meaning.outcome == .duplicate
+                    ? meaning.activityID : nil,
+                limitWindow: meaning.outcome == .rateLimited
+                    ? StravaRideUploadAPI.limitWindow(usage: response.rateLimitUsage, limit: response.rateLimitLimit)
+                    : nil,
+                madeAt: environment.now()
+            )
+        } catch StravaRideUploadTransportError.notSent {
+            outcome = StravaRidePendingReport(outcome: .neverStarted, madeAt: environment.now())
+        } catch {
+            // A timeout, a lost connection after bytes left: Strava may have it.
+            outcome = StravaRidePendingReport(outcome: .unclear, madeAt: environment.now())
+        }
+        state.ledger.recordOutcome(workoutID, outcome)
+        _ = environment.save(&state)
+        return await deliverReport(workoutID, in: &state, environment: environment)
+    }
+
+    /// A grant that was not used goes back as "never started", so the ride
+    /// is free again at once.
+    private static func handBack(
+        _ workoutID: UUID,
+        in state: inout StravaRideUploadStoredState,
+        environment: StravaRideUploadEnvironment,
+        blocker: StravaRideUploadBlocker
+    ) async -> StravaRideUploadBlocker? {
+        state.ledger.recordOutcome(
+            workoutID, StravaRidePendingReport(outcome: .neverStarted, madeAt: environment.now())
+        )
+        _ = environment.save(&state)
+        return await deliverReport(workoutID, in: &state, environment: environment) ?? blocker
+    }
+
+    private static func deliverReport(
+        _ workoutID: UUID,
+        in state: inout StravaRideUploadStoredState,
+        environment: StravaRideUploadEnvironment
+    ) async -> StravaRideUploadBlocker? {
+        guard let send = state.ledger[workoutID]?.send, let report = send.report else { return nil }
+        let body = StravaRideReportBody(
+            sendId: send.sendID,
+            recordId: state.recordID,
+            outcome: report.outcome.rawValue,
+            uploadId: report.uploadID,
+            activityId: report.activityID,
+            limitWindow: report.limitWindow?.rawValue
+        )
+        do {
+            let answer = try await environment.report(body)
+            state.ledger.reportDelivered(workoutID, answer: answer, now: environment.now())
+        } catch StravaRideServerError.sendUnknown {
+            state.ledger.reportUnknown(workoutID, now: environment.now())
+        } catch let error as StravaRideServerError {
+            // Kept, and sent again with the next pass.
+            return blocker(for: error)
+        } catch {
+            return .waiting
+        }
+        _ = environment.save(&state)
+        return nil
+    }
+
+    private static func blocker(for error: StravaRideServerError) -> StravaRideUploadBlocker {
+        switch error {
+        case .notConnected: .notConnected
+        case .uploadPaused: .uploadPaused
+        case .sendUnknown, .requestRefused, .unavailable: .waiting
+        }
+    }
+}
+
+nonisolated extension StravaRideUploadRecord {
+    /// A move that leaves the rider's request standing for the next send.
+    mutating func keepingRequest(_ change: (inout StravaRideUploadRecord) -> Void) {
+        let request = (riderAsked, riderChoseAccount, sendWithoutMap, heartRateWaitStartedAt, nextAttemptAt)
+        change(&self)
+        (riderAsked, riderChoseAccount, sendWithoutMap, heartRateWaitStartedAt, nextAttemptAt) = request
     }
 }

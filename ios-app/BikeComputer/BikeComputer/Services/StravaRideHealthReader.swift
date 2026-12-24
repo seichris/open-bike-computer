@@ -42,13 +42,30 @@ nonisolated struct StravaRideHealthReader: Sendable {
         }
     }
 
-    /// One ride with everything a file needs. `locations` is empty while
-    /// Health has not received the route yet, and `routeIsComplete` is false
-    /// while only part of it is here.
-    func ride(_ workoutID: UUID) async throws -> StravaRideUploadRide {
+    /// One ride with everything a file needs, and what is known about its
+    /// pieces: the recorder's route mark, whether its statistics show heart
+    /// rate, where it was recorded, and whether iOS still has to ask for the
+    /// route permission.
+    func snapshot(_ workoutID: UUID) async throws -> StravaRideHealthSnapshot {
         guard let workout = try await workouts(
             matching: HKQuery.predicateForObject(with: workoutID)
         ).first else { throw StravaRideUploadSourceError.workoutMissing }
+        let routeRequest = try? await healthStore.statusForAuthorizationRequest(
+            toShare: [], read: [HKSeriesType.workoutRoute()]
+        )
+        return StravaRideHealthSnapshot(
+            ride: try await ride(of: workout),
+            routeMark: StravaRideRouteMark(metadataValue: workout.metadata?[WorkoutRouteRecordedMark.metadataKey]),
+            heartRateExpected: workout.statistics(for: Self.heartRateType)?.averageQuantity() != nil,
+            recordedOnPhone: workout.sourceRevision.source.bundleIdentifier == appBundleID,
+            routePermissionNotAsked: routeRequest == .shouldRequest
+        )
+    }
+
+    /// One ride with everything a file needs. `locations` is empty while
+    /// Health has not received the route yet, and `routeIsComplete` is false
+    /// while only part of it is here.
+    private func ride(of workout: HKWorkout) async throws -> StravaRideUploadRide {
         var ride = StravaRideUploadRide(
             workoutID: workout.uuid,
             startDate: workout.startDate,

@@ -149,7 +149,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
     private var oauthSessionID: String?
     private var authorizationGeneration: UInt = 0
     /// What the sign-in in progress was started for.
-    private var authorizationPurpose = StravaOAuthPurposeV1.routeImport
+    private var authorizationPurpose = StravaOAuthPurposeV1.connect
     private var didAuthorizePendingOperation = false
     /// Whether the status already looked finished for the sign-in's purpose
     /// when it began; such a status cannot end it (see
@@ -268,7 +268,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
                    self.authorizationPurpose.statusCompletesSignIn(
                        finishedAtStart: self.authorizationFinishedAtStart,
                        connected: self.connectionStatus.connected,
-                       canUploadActivities: self.connectionStatus.canUploadActivities
+                       signInConfirmed: self.connectionStatus.signInConfirmed
                    ) {
                     self.cancelAuthorizationOnly()
                     self.didAuthorizePendingOperation =
@@ -343,10 +343,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
         beginAuthorization(for: nil)
     }
 
-    /// Signs in to Strava and asks for permission to upload rides.
-    func connectForRideUpload() {
-        beginAuthorization(for: nil, purpose: .rideUpload)
-    }
+    weak var rideUpload: StravaRideUploadService?
 
     /// Strava is connected and the rider allowed this app to upload rides.
     var canUploadRides: Bool {
@@ -377,6 +374,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
         connectionStatus = .unavailable
         athleteRoutes = []
         routeCatalogState = .idle
+        rideUpload?.pauseForDisconnect()
         activity = .disconnecting
         errorMessage = nil
         let generation = nextTaskGeneration()
@@ -384,6 +382,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
             guard let self else { return }
             let disposition = await self.cleanup.completePendingCleanup(
                 local: {
+                    try self.rideUpload?.clearRecord()
                     _ = try self.routeLibrary.purge(
                         providerID: RouteProviderPolicyV1.strava.providerID
                     )
@@ -475,7 +474,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
 
     private func beginAuthorization(
         for operation: PendingOperation?,
-        purpose: StravaOAuthPurposeV1 = .routeImport
+        purpose: StravaOAuthPurposeV1 = .connect
     ) {
         guard !cleanup.pending else { return }
         guard task == nil, isConfigured else {
@@ -489,7 +488,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
         authorizationPurpose = purpose
         authorizationFinishedAtStart = purpose.isFinished(
             connected: connectionStatus.connected,
-            canUploadActivities: connectionStatus.canUploadActivities
+            signInConfirmed: connectionStatus.signInConfirmed
         )
         let generation = nextTaskGeneration()
         task = Task { @MainActor [weak self] in
@@ -660,13 +659,14 @@ final class StravaIntegrationCoordinator: ObservableObject {
             throw StravaIntegrationClientError.unavailable
         }
         let capability = try await client.capability()
-        let connection = try await client.connectionStatus()
+        let connection = try await client.connectionStatus(authorizationID: rideUpload?.lastAuthorizationID)
         return (capability, connection)
     }
 
     private func applyAuthoritativeState(_ state: AuthoritativeState) {
         capability = state.capability
         connectionStatus = state.connection
+        rideUpload?.update(connection: state.connection)
         if state.connection.enabled {
             do {
                 try cleanup.remember(state.connection.authorizationID)

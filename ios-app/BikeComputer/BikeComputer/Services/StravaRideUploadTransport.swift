@@ -3,7 +3,7 @@ import Foundation
 /// Sends upload requests straight to Strava. The token in them belongs to the
 /// rider and goes to Strava's own address only.
 nonisolated enum StravaRideUploadTransport {
-    static let maximumAnswerBytes = 64 * 1_024
+    static let maximumAnswerBytes = StravaRideUploadAPI.maximumAnswerBytes + 1
 
     static func makeSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
@@ -17,9 +17,10 @@ nonisolated enum StravaRideUploadTransport {
         return URLSession(configuration: configuration)
     }
 
-    static func send(
+    /// Posts one file to Strava's uploads endpoint.
+    static func post(
         using session: URLSession
-    ) -> @Sendable (URLRequest, Data?) async throws -> StravaRideUploadResponse {
+    ) -> @Sendable (URLRequest, Data) async throws -> StravaRideUploadResponse {
         { request, body in
             guard let url = request.url, isStrava(url) else {
                 throw StravaRideUploadTransportError.notSent
@@ -28,11 +29,7 @@ nonisolated enum StravaRideUploadTransport {
             let data: Data
             let response: URLResponse
             do {
-                if let body {
-                    (data, response) = try await session.upload(for: request, from: body, delegate: watch)
-                } else {
-                    (data, response) = try await session.data(for: request, delegate: watch)
-                }
+                (data, response) = try await session.upload(for: request, from: body, delegate: watch)
             } catch {
                 throw failure(for: error, bodyBytesSent: watch.bodyBytesSent)
             }
@@ -41,8 +38,10 @@ nonisolated enum StravaRideUploadTransport {
             }
             return StravaRideUploadResponse(
                 status: http.statusCode,
-                retryAfter: http.value(forHTTPHeaderField: "Retry-After"),
-                body: data.count <= maximumAnswerBytes ? data : Data()
+                // A longer answer is no answer to the outcome table.
+                body: data.count <= maximumAnswerBytes ? data : Data(),
+                rateLimitUsage: http.value(forHTTPHeaderField: "X-RateLimit-Usage"),
+                rateLimitLimit: http.value(forHTTPHeaderField: "X-RateLimit-Limit")
             )
         }
     }

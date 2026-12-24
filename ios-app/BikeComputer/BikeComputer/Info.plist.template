@@ -73,8 +73,13 @@
 	<string>Bicino saves cycling workouts, cycling distance and speed, elevation gain, and permitted routes to HealthKit from your selected recorder.</string>
 
 	<!-- Background Modes -->
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).strava-refresh</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
+		<string>fetch</string>
 		<string>audio</string>
 		<string>bluetooth-central</string>
 		<string>location</string>

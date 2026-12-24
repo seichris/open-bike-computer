@@ -188,32 +188,29 @@ nonisolated struct StravaRouteImportReceiptV1: Equatable, Sendable {
     }
 }
 
-/// Why the app sends the rider to Strava. The server asks Strava for the
-/// upload permission only for `rideUpload`.
+/// Why the app sends the rider to Strava. There is one sign-in for route
+/// import and ride upload: every sign-in the app starts names `connect`, and
+/// the server asks Strava for every permission either needs. Upload itself is
+/// a switch in the app, off until the rider turns it on.
 nonisolated enum StravaOAuthPurposeV1: String, Equatable, Sendable {
-    case routeImport
-    case rideUpload
+    case connect
 
-    /// The permission lists the app accepts in a sign-in address. A route
-    /// sign-in may keep an upload permission the rider already gave.
+    /// What the one sign-in asks Strava for: routes, private routes, reading
+    /// the rider's activities (to confirm an upload arrived once) and upload.
+    static let connectScope = "read,read_all,activity:read,activity:read_all,activity:write"
+
+    /// The permission list the app accepts in a sign-in address.
     func accepts(scope: String) -> Bool {
         switch self {
-        case .routeImport:
-            scope == "read,read_all" || scope == "read,read_all,activity:write"
-        case .rideUpload:
-            scope == "read,read_all,activity:write"
+        case .connect: scope == Self.connectScope
         }
     }
 
-    /// Whether the connection status alone shows that a sign-in started for
-    /// this purpose has done its job, without the app having seen it return.
-    /// A rider who asks to upload rides is usually connected already, so
-    /// being connected says nothing about that sign-in.
-    func isFinished(connected: Bool, canUploadActivities: Bool) -> Bool {
-        switch self {
-        case .routeImport: connected
-        case .rideUpload: connected && canUploadActivities
-        }
+    /// Whether the connection status alone shows that a sign-in has done its
+    /// job, without the app having seen it return: this phone is connected
+    /// through a sign-in it confirmed itself.
+    func isFinished(connected: Bool, signInConfirmed: Bool) -> Bool {
+        connected && signInConfirmed
     }
 
     /// Whether the status may end a sign-in whose return the app has not
@@ -224,9 +221,9 @@ nonisolated enum StravaOAuthPurposeV1: String, Equatable, Sendable {
     func statusCompletesSignIn(
         finishedAtStart: Bool,
         connected: Bool,
-        canUploadActivities: Bool
+        signInConfirmed: Bool
     ) -> Bool {
-        !finishedAtStart && isFinished(connected: connected, canUploadActivities: canUploadActivities)
+        !finishedAtStart && isFinished(connected: connected, signInConfirmed: signInConfirmed)
     }
 }
 

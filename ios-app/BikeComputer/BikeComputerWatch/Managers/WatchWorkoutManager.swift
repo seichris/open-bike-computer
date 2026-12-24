@@ -3403,6 +3403,13 @@ final class WatchWorkoutManager: NSObject, ObservableObject {
                         elevationGainMeters: metrics.elevationGainMeters, speeds: metrics.speeds,
                         to: builder, healthStore: healthStore, endDate: endDate
                     )
+                    // Tells Strava upload on the iPhone whether a route
+                    // follows this workout, which reaches it separately.
+                    // Not with a test's stand-in for HealthKit.
+                    if let route = self.preparedRouteForFinalization,
+                       self.injectedEndCollectionOperation == nil {
+                        await WorkoutRouteRecordedMark.write(route.routeStatus, to: builder)
+                    }
                     updateAllMetrics(from: builder, capturedAt: endDate)
                 },
                 markCollectionEnded: { [recoveryStore] in
