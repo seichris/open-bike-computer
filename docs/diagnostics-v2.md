@@ -697,7 +697,8 @@ therefore pairs with an `expired` grace or with a non-transfer mode.
 ### Where a map upload spends its time
 
 Each map stream request ends with one `transfer map_stream_timing` record per
-`phase`, also when the upload was interrupted. The same values are in the
+`phase`, also when the upload was interrupted. A closed connection ends the request at
+once and adds no waiting time; a silent one ends it after ten seconds. The same values are in the
 `timings` object of the authenticated map status and, on builds with serial
 output, in `MAP_TRANSFER_TIMING` lines.
 
@@ -709,7 +710,7 @@ output, in `MAP_TRANSFER_TIMING` lines.
 | `hash` | SHA-256, manifest parsing and copies: what the parser took beyond the phases below. On a resumed upload also reading back the files that were already installed | `bytes` payload |
 | `validate` | Renderer format validation | `bytes` written payload |
 | `sd_write` | Writing payload to the card | `eventCount` writes, `bytes` |
-| `file_commit` | fsync, close, rename and directory sync | `eventCount` files |
+| `file_commit` | fsync, close, rename and directory sync | `eventCount` files written by this upload |
 | `checkpoint` | Resume journal | |
 
 The phases run one after another in the transfer task, so their sum is close to

@@ -2047,7 +2047,9 @@ bool MapTransferHttpServer::handleInstallStream(
       break;
     }
     if (client.available() <= 0) {
-      if (millis() - lastRead > 10000)
+      // A closed connection never delivers another byte. Waiting for one would
+      // block the next attempt and count as network time.
+      if (!client.connected() || millis() - lastRead > 10000)
         break;
       // Wakes with the data instead of polling; short enough to notice a
       // revoked authorization at once.
@@ -2088,6 +2090,7 @@ bool MapTransferHttpServer::handleInstallStream(
     }
     delay(0);
   }
+  memoryLow.sample(); // Short uploads end before the first periodic sample.
   const auto receiveStats = client.receiveStats();
   receiver->setTransportTimings({millis() - streamStarted, receiveStats.waitUs / 1000,
       receiveStats.longestWaitUs / 1000, receiveStats.reads, decryptUs / 1000, feedUs / 1000});
@@ -2862,7 +2865,7 @@ void MapTransferHttpServer::recordStreamTiming(const MapStreamInstallSnapshot &s
   step("hash", snapshot.hashMilliseconds(), 0, snapshot.receivedPayloadBytes);
   step("validate", snapshot.validationMilliseconds, 0, snapshot.bytesWritten);
   step("sd_write", snapshot.sdWriteMilliseconds, snapshot.sdWrites, snapshot.bytesWritten);
-  step("file_commit", snapshot.fileCommitMilliseconds, snapshot.completedFiles, 0);
+  step("file_commit", snapshot.fileCommitMilliseconds, snapshot.committedFiles, 0);
   step("checkpoint", snapshot.checkpointMilliseconds, 0, 0);
 }
 

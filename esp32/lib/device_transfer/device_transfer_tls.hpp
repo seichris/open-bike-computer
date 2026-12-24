@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <mbedtls/net_sockets.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -249,10 +250,10 @@ public:
   explicit operator bool() { return connected() != 0; }
 
 private:
-  // The TLS library's transport callback context. The first member is what the
-  // library's own socket functions expect to find.
+  // The TLS library's transport callback context. Its socket functions cast it
+  // to their own context, which therefore has to be the first member.
   struct ReceiveContext {
-    int socket = -1;
+    mbedtls_net_context socket{-1};
     uint32_t gapUs = 0; // Waited since the last received byte.
     TransferReceiveStats stats;
     void noteWait(uint32_t elapsedUs, size_t received) {

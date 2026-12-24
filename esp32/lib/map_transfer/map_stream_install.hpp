@@ -62,6 +62,7 @@ struct MapStreamInstallSnapshot {
   uint32_t sdWrites = 0;
   uint32_t writeBufferBytes = 0;
   uint64_t fileCommitMilliseconds = 0;
+  uint32_t committedFiles = 0; // By this upload, without resumed ones.
   uint64_t checkpointMilliseconds = 0;
   uint64_t finalizationMilliseconds = 0;
   uint32_t completedFiles = 0;

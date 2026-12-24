@@ -877,6 +877,7 @@ bool MapStreamInstallSession::onFileEnd(const MapStreamFileView &file,
   const uint64_t commitFinished = now_();
   if (commitFinished >= commitStarted)
     status_.fileCommitMilliseconds += commitFinished - commitStarted;
+  status_.committedFiles++;
   currentPartPath_.clear();
   currentFile_ = -1;
   status_.completedFiles = static_cast<uint32_t>(index + 1);

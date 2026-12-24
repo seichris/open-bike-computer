@@ -546,6 +546,7 @@ void testResumeSkipsDurablePrefixWithoutRewriting() {
   assert(retry.onComplete(manifest));
   assert(retry.snapshot().bytesSkipped == kPayload0.size());
   assert(retry.snapshot().bytesWritten == kPayloadBytes - kPayload0.size());
+  assert(retry.snapshot().committedFiles == 2 && retry.snapshot().completedFiles == 3);
   assert(retry.snapshot().completedPayloadBytes == kPayloadBytes);
 }
 

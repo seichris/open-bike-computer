@@ -8,7 +8,6 @@
 #include <fcntl.h>
 #include <mbedtls/ecp.h>
 #include <mbedtls/error.h>
-#include <mbedtls/net_sockets.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/sha256.h>
 #include <mbedtls/ssl.h>
@@ -24,6 +23,7 @@
 #include <cstddef>
 #include <cstring>
 #include <limits>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -676,7 +676,7 @@ bool TransferClient::begin(WiFiClient &accepted,
   // Same socket functions as the TLS library installed, with the time spent
   // waiting for the peer measured separately from decryption.
   receive_ = {};
-  receive_.socket = socket_;
+  receive_.socket.fd = socket_;
   auto *context =
       static_cast<mbedtls_ssl_context *>(esp_tls_get_ssl_context(tls_));
   if (context != nullptr)
@@ -689,9 +689,9 @@ bool TransferClient::begin(WiFiClient &accepted,
 
 int TransferClient::receiveFromSocket(void *context, unsigned char *buffer,
                                       size_t length) {
-  static_assert(offsetof(ReceiveContext, socket) == 0 &&
-                    offsetof(mbedtls_net_context, fd) == 0,
-                "the TLS socket functions read the descriptor first");
+  static_assert(std::is_standard_layout<ReceiveContext>::value &&
+                    offsetof(ReceiveContext, socket) == 0,
+                "the TLS socket functions read their own context first");
   auto &receive = *static_cast<ReceiveContext *>(context);
   const uint32_t startedUs = micros();
   const int result = mbedtls_net_recv(context, buffer, length);
