@@ -923,6 +923,46 @@ nonisolated enum StravaRideUploadAction: String, Equatable, Hashable, Sendable {
     case chooseAccount
 }
 
+/// The question before one ride goes out on the rider's word, and the only
+/// way to such a send: the service takes no request without it.
+///
+/// Every one warns of a duplicate. The server takes the rider's tap for
+/// consent to one, and this phone cannot rule it out: another iPhone may have
+/// sent a ride that was skipped, declined or never seen here.
+nonisolated struct StravaRideSendQuestion: Equatable, Sendable {
+    let action: StravaRideUploadAction
+    /// The Strava account the question is about.
+    let authorizationID: String
+    /// The ride belongs to another account so far.
+    let accountChanged: Bool
+    /// It goes without its map, by this tap or by an earlier one that stands.
+    let withoutMap: Bool
+
+    /// Nil for the actions that send nothing.
+    init?(_ action: StravaRideUploadAction, record: StravaRideUploadRecord?, authorizationID: String) {
+        guard [.upload, .sendAgain, .sendWithoutMap].contains(action) else { return nil }
+        self.action = action
+        self.authorizationID = authorizationID
+        accountChanged = record.map { $0.authorizationID != authorizationID } ?? false
+        withoutMap = action == .sendWithoutMap || record?.sendWithoutMap == true
+    }
+
+    var message: String {
+        var parts: [String] = []
+        if withoutMap {
+            parts.append(String(localized: "This ride will stay without a map on Strava."))
+        } else if action == .upload {
+            parts.append(String(localized: "Share this ride’s route, elevation, time, distance, heart rate, calories and device name with your connected Strava account?"))
+        }
+        parts.append(Self.duplicateWarning)
+        return parts.joined(separator: "\n\n")
+    }
+
+    static var duplicateWarning: String {
+        String(localized: "Check Strava first. If this ride is already there, sending it could create a duplicate activity.")
+    }
+}
+
 /// One ride as its row shows it: Bicino's own state and reason, the link to
 /// its activity while the claim holds, and what the rider can do.
 nonisolated struct StravaRideUploadRowState: Equatable, Sendable {

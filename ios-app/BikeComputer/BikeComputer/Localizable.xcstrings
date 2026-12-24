@@ -481,42 +481,42 @@
         }
       }
     },
-    "Check Strava first. Sending again could create a duplicate activity." : {
+    "Check Strava first. If this ride is already there, sending it could create a duplicate activity." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prüfe zuerst Strava. Erneutes Senden kann eine doppelte Aktivität erzeugen."
+            "value" : "Prüfe zuerst Strava. Ist diese Fahrt schon dort, kann das Senden eine doppelte Aktivität erzeugen."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Comprueba Strava primero. Volver a enviar podría duplicar la actividad."
+            "value" : "Comprueba Strava primero. Si esta salida ya está allí, enviarla podría duplicar la actividad."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vérifiez d’abord Strava. Un nouvel envoi pourrait créer un doublon."
+            "value" : "Vérifiez d’abord Strava. Si cette sortie y est déjà, l’envoyer pourrait créer un doublon."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Controlla prima Strava. Un nuovo invio potrebbe duplicare l’attività."
+            "value" : "Controlla prima Strava. Se questa uscita è già presente, inviarla potrebbe duplicare l’attività."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请先查看 Strava。重新发送可能会产生重复活动。"
+            "value" : "请先查看 Strava。如果本次骑行已在 Strava 上，发送可能会产生重复活动。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "請先查看 Strava。重新傳送可能會產生重複活動。"
+            "value" : "請先查看 Strava。如果本次騎乘已在 Strava 上，傳送可能會產生重複活動。"
           }
         }
       }
@@ -7658,6 +7658,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "所需的診斷資料區塊已不在裝置上。開始新的收集前，請先匯出部分證據。"
+          }
+        }
+      }
+    },
+    "A ride that another iPhone already sent can appear on Strava twice." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eine Fahrt, die bereits ein anderes iPhone gesendet hat, kann auf Strava doppelt erscheinen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una salida que ya envió otro iPhone puede aparecer dos veces en Strava."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une sortie déjà envoyée par un autre iPhone peut apparaître deux fois sur Strava."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un’uscita già inviata da un altro iPhone può comparire due volte su Strava."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已由另一部 iPhone 发送的骑行可能会在 Strava 上出现两次。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已由另一部 iPhone 傳送的騎乘可能會在 Strava 上出現兩次。"
           }
         }
       }

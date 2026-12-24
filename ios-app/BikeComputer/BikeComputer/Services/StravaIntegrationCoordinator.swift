@@ -242,6 +242,8 @@ final class StravaIntegrationCoordinator: ObservableObject {
 
     func refreshRouteCatalog() {
         guard isRouteCatalogActive else { return }
+        // Without it no list starts, so the button would do nothing.
+        guard capability != nil else { refreshAndRevalidate(); return }
         cancelRouteCatalog()
         startRouteCatalogIfNeeded(resetRoutes: true)
     }
@@ -686,6 +688,15 @@ final class StravaIntegrationCoordinator: ObservableObject {
     func adopt(_ status: StravaConnectionStatusV1) {
         guard task == nil, activity == .idle, !cleanup.pending else { return }
         show(status)
+        // An import screen opened without a network has nothing yet but this.
+        guard isRouteCatalogActive else { return }
+        switch status.catalogStep(
+            importUsable: capability?.isUsable, catalogIdle: routeCatalogState == .idle
+        ) {
+        case .readServer: refreshAndRevalidate()
+        case .loadRoutes: startRouteCatalogIfNeeded()
+        case nil: break
+        }
     }
 
     private func show(_ status: StravaConnectionStatusV1) {

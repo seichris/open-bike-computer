@@ -171,24 +171,23 @@ final class StravaRideUploadService: ObservableObject {
 
     // MARK: The rider's actions
 
-    /// **Upload**, **Send again** or **Send without map** for one ride.
-    /// `accountChosen` is the rider's answer for a ride bound to another
-    /// Strava account. The result is decided on the latest record, also
-    /// while a pass runs.
+    /// **Upload**, **Send again** or **Send without map** for one ride, after
+    /// the rider confirmed the question about it. The result is decided on
+    /// the latest record, also while a pass runs. An answer for an account
+    /// the phone has left since counts for nothing: the rider is asked again.
     @discardableResult
     func requestSend(
-        _ candidate: StravaRideUploadCandidate,
-        withoutMap: Bool = false,
-        accountChosen: Bool = false
+        _ candidate: StravaRideUploadCandidate, confirmed question: StravaRideSendQuestion
     ) -> StravaRideRiderRequestResult {
         if let problem = connection.requestProblem { return problem }
         guard let authorizationID = connection.authorizationID else { return .needsSignIn }
+        guard question.authorizationID == authorizationID else { return .needsAccountChoice }
         let now = now()
         defer { onRequest(false) }
         return mutate {
             $0.ledger.requestByRider(
-                candidate, authorizationID: authorizationID, withoutMap: withoutMap,
-                accountChosen: accountChosen, now: now
+                candidate, authorizationID: authorizationID, withoutMap: question.withoutMap,
+                accountChosen: question.accountChanged, now: now
             )
         } ?? .notStored
     }

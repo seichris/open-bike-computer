@@ -442,6 +442,9 @@ struct StravaRideUploadTests {
         await testG3AReportFromTheEarlierAccountKeepsItsEvidence()
         await testG3AnUncertainRideAsksForItself()
         await testN1TheAnswerForAllRidesIsNoRequestForOne()
+        testN2EveryManualSendWarnsOfADuplicate()
+        await testN2UploadAfterDecliningTheBatchIsWarned()
+        testAnOpenRouteImportLoadsWhatItStillNeeds()
         await testG4AMismatchStopsThePassAndKeepsTheRequest()
         await testG4AStaleReportDoesNotFreeHeldRides()
         testG5ADismissedEndingStaysAway()
@@ -1986,6 +1989,124 @@ struct StravaRideUploadTests {
                 expectEqual(keeper.state.ledger[rideID]?.row(at: world.now).actions, [.sendAgain],
                             "\(label): its row asks, with the warning")
             }
+        }
+    }
+
+    /// N2: this phone cannot know what another one sent, and the server takes
+    /// any tap on one ride for consent to a duplicate. So each question says
+    /// it, whatever the row reads, and tells the truth about the map.
+    static func testN2EveryManualSendWarnsOfADuplicate() {
+        func record(_ state: StravaRideUploadState, _ reason: StravaRideUploadReason? = nil,
+                    earlier: Bool = false, withoutMap: Bool = false) -> StravaRideUploadRecord {
+            var made = stateWithRide().ledger[rideID]!
+            made.move(to: state, reason: reason, now: at(500))
+            made.earlierSendStarted = earlier
+            made.sendWithoutMap = withoutMap
+            return made
+        }
+        let cases: [(String, StravaRideUploadRecord?, [StravaRideUploadAction])] = [
+            ("no record", nil, [.upload]),
+            ("below the minimum", record(.skipped, .belowMinimumDistance), [.upload]),
+            ("too old", record(.skipped, .olderThan90Days), [.upload]),
+            ("declined", record(.failed, .riderDeclinedAccount), [.upload]),
+            ("nothing to send", record(.failed, .nothingToSend), [.upload]),
+            ("not accepted", record(.failed, .fileNotAccepted), [.sendAgain]),
+            ("couldn't confirm", record(.couldNotConfirm, earlier: true), [.sendAgain]),
+            ("deleted", record(.deletedOnStrava, earlier: true), [.sendAgain]),
+            ("held, maybe sent", record(.heldForRider, earlier: true, withoutMap: true), [.sendAgain]),
+            ("route unreadable", record(.waitingForPiece, .routeUnreadable), [.sendWithoutMap]),
+            ("route not asked", record(.waitingForPiece, .routePermissionNotAsked), [.sendWithoutMap]),
+        ]
+        let warning = StravaRideSendQuestion.duplicateWarning
+        expect(warning.contains("duplicate activity"), "the warning says what can happen")
+        for (name, record, sends) in cases {
+            let actions = record?.row(at: at(700)).actions ?? [.upload]
+            for account in [authA, authB] {
+                let questions = actions.compactMap {
+                    StravaRideSendQuestion($0, record: record, authorizationID: account)
+                }
+                expectEqual(questions.map(\.action), sends, "\(name): what the row can send")
+                for question in questions {
+                    let label = "\(name), \(question.action), \(account == authA ? "same" : "other") account"
+                    expectEqual(question.message.components(separatedBy: warning).count, 2, "\(label): warned once")
+                    expectEqual(question.authorizationID, account, "\(label): about the account connected now")
+                    expectEqual(question.accountChanged, record != nil && account == authB, "\(label): account")
+                    let mapless = question.action == .sendWithoutMap || record?.sendWithoutMap == true
+                    expectEqual(question.withoutMap, mapless, "\(label): the map")
+                    expectEqual(question.message.contains("without a map"), mapless, "\(label): says so")
+                    expectEqual(question.message.contains("Share this ride’s route"),
+                                question.action == .upload, "\(label): what is shared")
+                }
+            }
+        }
+        for action in [StravaRideUploadAction.allowRouteAccess, .checkHealthAccess, .reconnect, .chooseAccount] {
+            expect(StravaRideSendQuestion(action, record: nil, authorizationID: authA) == nil, "\(action) sends nothing")
+        }
+    }
+
+    /// N2 as found: the rider declines the batch, then taps Upload on one of
+    /// its rides, which another phone left unsettled or deleted under B. The
+    /// tap sends it, so the question has to warn. A ride taken by the switch
+    /// in the same place stays put.
+    static func testN2UploadAfterDecliningTheBatchIsWarned() async {
+        for settled in [StravaRideServerAnswer.Kind.couldNotConfirm, .deletedOnStrava] {
+            var state = stateWithRide()
+            state.reconcile(with: connectedB, now: at(600))
+            expect(state.ledger.answerHeldRides(send: false, authorizationID: authB, now: at(650)), "Don't send")
+            let declined = state.ledger[rideID]
+            expectEqual(declined?.row(at: at(660)).actions, [.upload], "\(settled): the row offers Upload")
+            guard let question = StravaRideSendQuestion(.upload, record: declined, authorizationID: authB) else {
+                expect(false, "\(settled): Upload asks")
+                continue
+            }
+            expect(question.accountChanged, "\(settled): for the other account")
+            expect(question.message.contains(StravaRideSendQuestion.duplicateWarning), "\(settled): with the warning")
+            expectEqual(state.ledger.requestByRider(
+                rideCandidate, authorizationID: question.authorizationID, withoutMap: question.withoutMap,
+                accountChosen: question.accountChanged, now: at(700)
+            ), .queued, "\(settled): confirmed")
+
+            var automatic = stateWithRide()
+            automatic.ledger.update(rideID) { $0.authorizationID = authB }
+            expectEqual(automatic.ledger[rideID]?.riderAsked, false, "the switch asks for no ride")
+            automatic.lastAuthorizationID = authB
+
+            for (stored, files) in [(state, 1), (automatic, 0)] {
+                let (keeper, _, folder) = keeperWith(stored)
+                defer { try? FileManager.default.removeItem(at: folder) }
+                let world = UploadWorld()
+                world.now = at(1_600)
+                world.statesResponder = { body in
+                    .success(StravaRideStatesAnswer(authorizationID: authB, rides: body.rides.map {
+                        (UUID(uuidString: $0.workoutId)!, serverAnswer(settled, at: world.now))
+                    }))
+                }
+                world.onSend(.success(grantAnswer(sendTwo, attempt: 2, under: authB, at: world.now)))
+                world.onPost(201, #"{"id":5,"error":null}"#)
+                world.onReport(.success(serverAnswer(.beingConfirmed, at: world.now)))
+                _ = await keeper.runPass(connection: connectedB, look: false, environment: world.environment())
+                expectEqual(world.posts.count, files, "\(settled): \(files == 1 ? "sent on their word" : "never by itself")")
+                expect(world.sendRequests.allSatisfy(\.riderAsked), "\(settled): only the rider's request goes out")
+            }
+        }
+    }
+
+    /// An import screen opened without a network learns of the connection
+    /// from an upload pass. It then loads what it lacks, and only that.
+    static func testAnOpenRouteImportLoadsWhatItStillNeeds() {
+        let connected = StravaConnectionStatusV1(
+            enabled: true, connected: true, grantedScopes: ["read_all"], canReadPrivateRoutes: true, connectedAt: at(0)
+        )
+        let cases: [(StravaConnectionStatusV1, Bool?, Bool, StravaRouteCatalogStep?, String)] = [
+            (connected, nil, true, .readServer, "nothing read yet: ask the server"),
+            (connected, true, true, .loadRoutes, "import available: load the routes"),
+            (connected, false, true, nil, "import not available"),
+            (connected, nil, false, nil, "a list that loads, loaded or failed is left alone"),
+            (connected, true, false, nil, "also with import available"),
+            (.unavailable, nil, true, nil, "not connected"),
+        ]
+        for (status, usable, idle, step, label) in cases {
+            expectEqual(status.catalogStep(importUsable: usable, catalogIdle: idle), step, label)
         }
     }
 

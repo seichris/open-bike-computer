@@ -43,4 +43,21 @@ nonisolated struct StravaConnectionStatusV1: Equatable, Sendable {
         canReadPrivateRoutes: false,
         connectedAt: nil
     )
+
+    /// What an open route import screen still lacks once it learns of this
+    /// status from elsewhere. `importUsable` is nil until the server has said
+    /// whether routes can be imported. A list that loads, has loaded or
+    /// failed is left alone.
+    func catalogStep(importUsable: Bool?, catalogIdle: Bool) -> StravaRouteCatalogStep? {
+        guard connected, catalogIdle else { return nil }
+        guard let importUsable else { return .readServer }
+        return importUsable ? .loadRoutes : nil
+    }
+}
+
+/// What an open route import screen loads next.
+nonisolated enum StravaRouteCatalogStep: Equatable, Sendable {
+    /// Whether routes can be imported, which the server has not said yet.
+    case readServer
+    case loadRoutes
 }

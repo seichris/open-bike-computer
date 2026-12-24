@@ -18,8 +18,7 @@ struct StravaRidesSection: View {
     struct Decision: Identifiable {
         let id = UUID()
         let title: LocalizedStringKey
-        let message: LocalizedStringKey
-        let confirm: LocalizedStringKey
+        let question: StravaRideSendQuestion
         let action: () -> Void
     }
 
@@ -67,8 +66,8 @@ struct StravaRidesSection: View {
             uploads.onRequest(true)
         }
         .alert(item: $decision) { item in
-            Alert(title: Text(item.title), message: Text(item.message),
-                  primaryButton: .default(Text(item.confirm), action: item.action),
+            Alert(title: Text(item.title), message: Text(verbatim: item.question.message),
+                  primaryButton: .default(Text("Send"), action: item.action),
                   secondaryButton: .cancel())
         }
         .alert("Not sent", isPresented: Binding(
@@ -118,6 +117,8 @@ struct StravaRidesSection: View {
         if uploads.heldRideCount > 0, let authorization = uploads.connection.authorizationID {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Send \(uploads.heldRideCount) waiting rides to the Strava account connected now?")
+                Text("A ride that another iPhone already sent can appear on Strava twice.")
+                    .font(.footnote).foregroundStyle(.secondary)
                 HStack {
                     Button("Send") {
                         if uploads.connection.authorizationID == authorization {
@@ -194,21 +195,18 @@ struct StravaRidesSection: View {
             showConnection()
             return
         }
-        let withoutMap = action == .sendWithoutMap
-        let different = uploads.state.ledger[ride.workoutID].map { $0.authorizationID != authorization } ?? false
+        guard let question = StravaRideSendQuestion(
+            action, record: uploads.state.ledger[ride.workoutID], authorizationID: authorization
+        ) else { return }
         decision = Decision(
-            title: different ? "Send to the current Strava account?" : action.label,
-            message: withoutMap ? "This ride will stay without a map on Strava." :
-                action == .sendAgain ? "Check Strava first. Sending again could create a duplicate activity." :
-                "Share this ride’s route, elevation, time, distance, heart rate, calories and device name with your connected Strava account?",
-            confirm: "Send"
+            title: question.accountChanged ? "Send to the current Strava account?" : action.label,
+            question: question
         ) {
             requestingAccess = true
             Task {
                 defer { requestingAccess = false }
                 do { try await uploads.requestHealthAccess() } catch { healthNotice = true; return }
-                guard authorization == uploads.connection.authorizationID else { showConnection(); return }
-                switch uploads.requestSend(ride, withoutMap: withoutMap, accountChosen: different) {
+                switch uploads.requestSend(ride, confirmed: question) {
                 case .queued, .nothingToDo: break // the row shows it
                 case .needsAccountChoice: handle(action, ride: ride)
                 case .needsSignIn: showConnection()

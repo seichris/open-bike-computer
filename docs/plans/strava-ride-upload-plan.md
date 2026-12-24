@@ -444,10 +444,12 @@ current on that phone.
     sent can appear on Strava twice." **Send** binds them to the new
     authorization. **Don't send** leaves them "Not sent". A ride that may
     already be on Strava is not part of this question: its own row offers
-    **Send again**, with the duplicate warning. **Send** chooses the account
-    and is no request for a single ride, also where the rider had asked for
-    that ride under the earlier authorization. A ride the server already
-    settled under the new one needs its own **Send again**.
+    **Send again**, with the duplicate warning. A ride the rider declined
+    here can still go with its own **Upload**, which warns the same way.
+    **Send** chooses the account and is no request for a single ride, also
+    where the rider had asked for that ride under the earlier
+    authorization. A ride the server already settled under the new one needs
+    its own **Send again**.
   - **Upload** and **Send again** on a single ride that is bound to another
     authorization ask the same way, for that ride.
   - The request carries the ID of the authorization the rider chose.
@@ -650,9 +652,14 @@ is certain that Strava took nothing from the last try:
   (the token). It says itself that it took nothing.
 
 Everything else waits for the rider. "Couldn't confirm this ride on Strava"
-offers **Open Strava** and **Send again**. **Send again** asks first: "If
-this ride is already on Strava, sending it again can create a second
-activity." Strava's own duplicate check is a last guard, not the proof: it
+offers **Open Strava** and **Send again**. **Send again** asks first:
+"Check Strava first. If this ride is already there, sending it could create
+a duplicate activity." **Upload** and **Send without map** ask with the same
+warning, also for a ride that was skipped, declined or never seen here: the
+server takes any tap on one ride for the rider's consent to a possible
+duplicate, and this phone cannot know what another one sent. The warning is
+part of the question that each of them asks anyway, not a second one.
+Strava's own duplicate check is a last guard, not the proof: it
 refused a repeat of an existing activity (tests T2 and T5), and it missed
 two sends at the same moment (T3). This should be rare: a send is unclear
 only when the answer to the post is lost, and the create event or the first

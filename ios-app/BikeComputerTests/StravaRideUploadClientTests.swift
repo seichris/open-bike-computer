@@ -220,6 +220,7 @@ struct StravaRideUploadClientTests {
         await testADismissedEndingStaysAway()
         await testScreensFollowWhatTheSenderReads()
         await testALeftConnectionIsReadAgainAtOnce()
+        await testAnAnswerForAnotherAccountQueuesNothing()
         if failures > 0 { exit(1) }
         print("Strava ride upload client tests passed")
     }
@@ -290,25 +291,25 @@ struct StravaRideUploadClientTests {
             let ride = candidate(waitingRide)
             _ = await service.runPass(look: true)
             expectEqual(shown.count, 0, "Offline: nothing to show")
-            expectEqual(service.requestSend(ride), .needsSignIn, "Nothing is known, so the sheet opens")
+            expectEqual(service.requestSend(ride, confirmed: question(ride)), .needsSignIn, "Nothing is known, so the sheet opens")
             expect(!service.connection.isPaused, "Unknown is no pause")
 
             server.connection = connectionJSON(authA, available: false)
             _ = await service.runPass(look: true)
             expectEqual(shown.last?.activityUploadAvailable, false, "The screens get the same status")
             expect(service.connection.isPaused, "Paused for the buttons")
-            expectEqual(service.requestSend(ride), .uploadPaused, "and for the sender")
+            expectEqual(service.requestSend(ride, confirmed: question(ride)), .uploadPaused, "and for the sender")
 
             server.connection = connectionJSON(authA)
             _ = await service.runPass(look: true)
             expectEqual(shown.last?.activityUploadAvailable, true, "Available again")
             expect(!service.connection.isPaused, "for the buttons")
-            expectEqual(service.requestSend(ride), .queued, "and for the sender")
+            expectEqual(service.requestSend(ride, confirmed: question(ride)), .queued, "and for the sender")
         }
         await withClient(execute: server.execute) { client in
             let locked = makeService(client, store: nil)
             if let status = try? await client.connectionStatus() { locked.update(connection: status) }
-            expectEqual(locked.requestSend(candidate(waitingRide)), .notStored, "An unreadable record says so")
+            expectEqual(locked.requestSend(candidate(waitingRide), confirmed: question(candidate(waitingRide))), .notStored, "An unreadable record says so")
         }
     }
 
@@ -331,6 +332,27 @@ struct StravaRideUploadClientTests {
             expectEqual(service.state.ledger[waitingRide]?.riderChoseAccount, true, "with the rider's word")
         }
     }
+
+    /// N2: the phone changes its Strava account while the question is open.
+    /// The answer was for the first one, so the rider is asked once more.
+    @MainActor private static func testAnAnswerForAnotherAccountQueuesNothing() async {
+        let server = ScriptedServer()
+        server.connection = connectionJSON(authB)
+        await withService(server, seed: { $0.lastAuthorizationID = authB }) { service, _ in
+            _ = await service.runPass()
+            let ride = candidate(waitingRide)
+            expectEqual(service.requestSend(ride, confirmed: question(ride, authA)), .needsAccountChoice,
+                        "An answer about A")
+            expect(service.state.ledger[waitingRide] == nil, "queues nothing under B")
+            expectEqual(service.requestSend(ride, confirmed: question(ride, authB)), .queued, "Asked again about B")
+            expectEqual(service.state.ledger[waitingRide]?.authorizationID, authB, "it goes there")
+            expectEqual(service.state.ledger[waitingRide]?.riderAsked, true, "on the rider's word")
+        }
+    }
+}
+
+private func question(_ ride: StravaRideUploadCandidate, _ authorizationID: String = authA) -> StravaRideSendQuestion {
+    StravaRideSendQuestion(.upload, record: nil, authorizationID: authorizationID)!
 }
 
 private let waitingRide = UUID(uuidString: "AAAAAAAA-0000-4000-8000-000000000001")!
