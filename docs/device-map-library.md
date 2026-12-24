@@ -203,7 +203,8 @@ If every map that the anchors name is damaged, the card has no selection
 another map. The damaged map can be removed, even while nothing is selected.
 That rewrites the records in the same way for any recorded map that is left, or
 deletes them, so that the same map can be installed again. The first write then
-replaces a record that names the removed map, never the last good one.
+replaces a record that names the removed map, so a record for another map stays
+readable until the new one is written.
 
 The selected map itself is never removable. Completed
 versions persist until explicitly removed; an update does not destroy its older
