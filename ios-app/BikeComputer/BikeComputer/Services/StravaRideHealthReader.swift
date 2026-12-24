@@ -19,7 +19,13 @@ nonisolated struct StravaRideHealthReader: Sendable {
     /// Everything upload reads. Workout routes are the one type the app did
     /// not read before; ask for them from the foreground, never at ride start.
     static var readTypes: Set<HKObjectType> {
-        [HKObjectType.workoutType(), HKSeriesType.workoutRoute(), heartRateType, distanceType, energyType]
+        routeReadTypes.union([heartRateType, distanceType, energyType])
+    }
+
+    // HealthKit raises an Objective-C exception even for a status check
+    // if the workout route is requested without its parent workout type.
+    private static var routeReadTypes: Set<HKObjectType> {
+        [HKObjectType.workoutType(), HKSeriesType.workoutRoute()]
     }
 
     func requestReadAccess() async throws {
@@ -51,7 +57,7 @@ nonisolated struct StravaRideHealthReader: Sendable {
             matching: HKQuery.predicateForObject(with: workoutID)
         ).first else { throw StravaRideUploadSourceError.workoutMissing }
         let routeRequest = try? await healthStore.statusForAuthorizationRequest(
-            toShare: [], read: [HKSeriesType.workoutRoute()]
+            toShare: [], read: Self.routeReadTypes
         )
         return StravaRideHealthSnapshot(
             ride: try await ride(of: workout),
