@@ -801,6 +801,75 @@ void testRollbackPowerCutsAfterARemoval() {
   std::filesystem::remove_all(probeRoot);
 }
 
+// Runs one operation with power gone at each of its writes, and checks the
+// card after the start that follows.
+void afterEveryCut(const std::string &baseline,
+                   const std::function<map_transfer::InstallStatus(MapTransferInstaller &)> &operation,
+                   const std::function<void(MapTransferInstaller &, const std::string &)> &check) {
+  const auto clone = [&]() {
+    const auto root = tempRoot();
+    std::filesystem::copy(baseline, root, std::filesystem::copy_options::recursive |
+                          std::filesystem::copy_options::overwrite_existing);
+    return root;
+  };
+  const auto probeRoot = clone(); MutationCrashInstaller probe(probeRoot);
+  assert(operation(probe).ok && probe.mutations > 0);
+  for (size_t cut = 0; cut < probe.mutations; ++cut) {
+    const auto root = clone(); MutationCrashInstaller interrupted(root, cut);
+    bool reached = false;
+    try { (void)operation(interrupted); }
+    catch (const SimulatedInstallerPowerCut &) { interrupted.restoreCutImage(); reached = true; }
+    assert(reached);
+    MapTransferInstaller installer(root);
+    assert(installer.recoverInterruptedActivation().ok);
+    ActiveMapSelection active; assert(installer.readActiveMap(active).ok);
+    check(installer, active.sessionId);
+    std::filesystem::remove_all(root);
+  }
+  std::filesystem::remove_all(probeRoot);
+}
+
+// The first switch after a removal must not tie the two records to one map
+// again: that map is damaged, and power goes during the next switch.
+void testSwitchAfterARemovalKeepsRecordsIndependent() {
+  const RetainedLibrary library{"five", "six", "one", "two", "three"};
+  const auto &root = library.root;
+  MapTransferInstaller installer(root);
+  assert(library.remove(installer, "one").ok);
+  assert(anchorNames(root, 0) == "three<" || anchorNames(root, 1) == "three<");
+  assert(installer.selectInstalledMap("five", library.map("five").manifestReceipt).ok);
+  assert((anchorNames(root, 0) == "three<" && anchorNames(root, 1) == "two<") ||
+         (anchorNames(root, 1) == "three<" && anchorNames(root, 0) == "two<"));
+  writeFile(root + library.map("three").root + "/+0000+0000/0.fmb", "damaged");
+  afterEveryCut(root, [&](MapTransferInstaller &board) {
+    return board.selectInstalledMap("six", library.map("six").manifestReceipt);
+  }, [&](MapTransferInstaller &, const std::string &selected) {
+    assert(selected == "five" || selected == "six" || selected == "two");
+  });
+}
+
+// Nothing is selected and one record still leads to a good map. Removing the
+// damaged one never overwrites that record before a new one is complete.
+void testRemovalWithoutSelectionKeepsTheGoodRecord() {
+  const RetainedLibrary library{"one", "two", "three"};
+  MapTransferInstaller installer(library.root);
+  assert(library.remove(installer, "one").ok);
+  writeFile(library.root + library.map("three").root + "/+0000+0000/0.fmb", "damaged");
+  assert(::unlink((library.root + "/VECTMAP/active-map.json").c_str()) == 0);
+  const auto removeDamaged = [&](MapTransferInstaller &board) {
+    return board.removeInstalledMap("three", library.map("three").manifestReceipt);
+  };
+  afterEveryCut(library.root, removeDamaged,
+                [&](MapTransferInstaller &board, const std::string &selected) {
+    assert(selected == "two");
+    if (board.removeInstalledMap("three", library.map("three").manifestReceipt,
+                                 library.map("two").root).ok) return;
+    // Its files were already gone; the start reclaims what is left of them.
+    assert(board.pruneObsoleteInstalledMaps());
+    map_transfer::InstalledMap gone; assert(!board.readInstalledMap("three", gone).ok);
+  });
+}
+
 // Another board's anchors keep nothing and are replaced one slot at a time.
 void testRemovalOnMovedCard() {
   const std::string deviceA(32, 'a'), deviceB(32, 'b');
@@ -899,6 +968,8 @@ int main() {
   testRecordsWorkAloneAfterAnyRemovals();
   testDamagedMapLeavesNoRecordBehind();
   testRollbackPowerCutsAfterARemoval();
+  testSwitchAfterARemovalKeepsRecordsIndependent();
+  testRemovalWithoutSelectionKeepsTheGoodRecord();
   testRemovalOnMovedCard();
   testRemovalPowerCuts();
   std::cout << "selection anchor validation/recovery tests passed\n";

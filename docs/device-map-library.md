@@ -176,7 +176,7 @@ interrupted activation) and changes nothing. Otherwise it rewrites the recovery
 records, one at a time and each with a readback, and only then removes the files:
 
 1. The older anchor slot becomes the newest anchor. It names only the selected
-   map.
+   map. The next switch keeps this record as it is.
 2. The other slot names only the newest map that is still kept, or the selected
    map again if there is none. A record counts only while every map it names is
    intact, so with one map per record, damage to one map cannot take the way
@@ -202,7 +202,8 @@ If every map that the anchors name is damaged, the card has no selection
 (`selection_anchor_unusable`). That does not block installing or selecting
 another map. The damaged map can be removed, even while nothing is selected.
 That rewrites the records in the same way for any recorded map that is left, or
-deletes them, so that the same map can be installed again.
+deletes them, so that the same map can be installed again. The first write then
+replaces a record that names the removed map, never the last good one.
 
 The selected map itself is never removable. Completed
 versions persist until explicitly removed; an update does not destroy its older

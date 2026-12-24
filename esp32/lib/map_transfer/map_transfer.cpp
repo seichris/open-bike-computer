@@ -5306,11 +5306,21 @@ bool MapTransferInstaller::persistPredecessorAnchor(const ActiveMapSelection &in
   AnchorSlots slots;
   if (!readAnchorSlots(slots)) return false;
   if (incoming.previousRoot.empty() || incoming.previousRoot==incoming.root) return true;
-  const auto workspace = makeActivationWorkspace<ActiveMapSelection>();
-  auto &prior = *workspace;
+  struct Workspace { ActiveMapSelection prior, newest; };
+  const auto workspace = makeActivationWorkspace<Workspace>();
+  auto &prior = workspace->prior;
   if (!readActiveMap(prior).ok || prior.root!=incoming.previousRoot ||
       prior.mapId!=incoming.previousMapId || prior.manifestReceipt!=incoming.previousManifestReceipt ||
       prior.signedManifestReceipt!=incoming.previousSignedManifestReceipt) return true;
+  // The newest record may already name exactly this predecessor on its own, as
+  // it does after a removal. That record is worth more than one that also needs
+  // the map before it, and the other record keeps leading to a different map.
+  const auto &newest = workspace->newest;
+  if (slots.highest>slots.foreign &&
+      parseActiveMapText(slots.selection[slots.newest],workspace->newest).ok &&
+      newest.previousRoot.empty() && newest.root==prior.root && newest.mapId==prior.mapId &&
+      newest.manifestReceipt==prior.manifestReceipt &&
+      newest.signedManifestReceipt==prior.signedManifestReceipt) return true;
   // Unsigned legacy /VECTMAP state is not invented into a verified anchor.
   if (!anchorSelectionVerified(prior)) return true;
   std::string selection;
@@ -5379,8 +5389,10 @@ InstallStatus MapTransferInstaller::releaseRetainedMap(const std::string &root) 
     keep();
   }
   auto &record = workspace->record;
+  bool namesRoot[2] = {};
   for (const unsigned slot : {slots.newest, slots.newest ^ 1U}) {
     if (slots.selection[slot].empty() || !parseActiveMapText(slots.selection[slot], record).ok) continue;
+    namesRoot[slot] = record.root == root || record.previousRoot == root;
     candidate = record; setPredecessor(candidate, none);
     keep();
     predecessor(record);
@@ -5405,10 +5417,13 @@ InstallStatus MapTransferInstaller::releaseRetainedMap(const std::string &root) 
   // names a single map, and damage to one map cannot take the other's record.
   // The newest names the selected map, so that a pointer lost in any later step
   // brings the same map back. Until it is complete, the other slot and the
-  // pointer still name files that are all present.
+  // pointer still name files that are all present. Without a pointer the other
+  // slot is all there is, so the first write takes one that names the removed,
+  // damaged map and never the last good record.
   const auto &fallback = maps.size() > 1 ? maps[1] : maps[0];
-  if (!writeSelectionAnchor(older, sequence + 2, maps[0].sessionId, activeMapText(maps[0])) ||
-      !writeSelectionAnchor(slots.newest, sequence + 1, fallback.sessionId, activeMapText(fallback)))
+  const unsigned first = status.ok || namesRoot[older] ? older : slots.newest;
+  if (!writeSelectionAnchor(first, sequence + 2, maps[0].sessionId, activeMapText(maps[0])) ||
+      !writeSelectionAnchor(first ^ 1U, sequence + 1, fallback.sessionId, activeMapText(fallback)))
     return fail("library_remove", "could not release the map from recovery");
   if (!pointerNamesRoot) return {true, "ok", ""};
   setPredecessor(active, maps.size() > 1 ? maps[1] : none);
