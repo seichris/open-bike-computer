@@ -1841,6 +1841,27 @@ nonisolated struct DeviceMapCoverage: Codable, Equatable, Sendable {
     }
 }
 
+/// The map action the rider just started, so that its row can show it at once.
+/// The upload's own progress takes over as soon as there is some.
+nonisolated struct DeviceMapRowActivity: Equatable, Sendable {
+    enum Kind: Equatable, Sendable { case uploading, switching, removing }
+
+    var kind: Kind
+    var artifactFilename: String?
+    var sessionID: String?
+
+    func concerns(artifactFilename: String?, sessionID: String?) -> Bool {
+        if let own = self.artifactFilename { return own == artifactFilename }
+        return self.sessionID != nil && self.sessionID == sessionID
+    }
+}
+
+/// Why the last map action failed, for the row it was started on.
+nonisolated struct DeviceMapRowFailure: Equatable, Sendable {
+    let activity: DeviceMapRowActivity
+    let message: String
+}
+
 nonisolated struct DeviceMapLibrary: Codable, Equatable, Sendable {
     let schemaVersion: Int
     let known: Bool
@@ -1890,7 +1911,7 @@ nonisolated struct DeviceMapLibrary: Codable, Equatable, Sendable {
     static func errorDescription(_ code: String) -> String {
         switch code {
         case "library_in_use":
-            return String(localized: "That map is in use or retained for recovery and cannot be removed yet.")
+            return String(localized: "Your Bicino still needs this map as a backup. Switch to another map, then try again.")
         case "library_operation_pending":
             return String(localized: "A map installation on your Bicino is still pending. Resume it, or cancel the map installation, then try again.")
         case "library_policy_write":
