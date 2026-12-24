@@ -58,7 +58,8 @@ nonisolated struct StravaRideUploadEnvironment: Sendable {
     /// the last call into the state, so the pass goes on from what was stored.
     var save: @Sendable (inout StravaRideUploadStoredState) -> Bool
     /// Whether a file may start leaving now: enough background time is left
-    /// and no ride is being recorded. Asked right before the post.
+    /// and no ride is being recorded. Asked before a file is built and
+    /// granted, and again right before the post. Reports and states do not ask.
     var mayStartFile: @Sendable () async -> Bool = { true }
     var format: StravaRideFileFormat = .tcx
 }
@@ -79,8 +80,8 @@ nonisolated enum StravaRideUploadBlocker: Equatable, Sendable {
     /// The server or the network is not answering usefully. The other rides
     /// would fare no better, so they wait as well.
     case waiting
-    /// No file may start now (background time, a recording). The grant was
-    /// handed back as never started.
+    /// No file may start now (background time, a recording). No grant was
+    /// asked for, or it was handed back as never started.
     case notNow
 }
 
@@ -124,15 +125,19 @@ nonisolated enum StravaRideUploadRunner {
         environment: StravaRideUploadEnvironment
     ) async -> StravaRideUploadBlocker? {
         var delivered = false
+        var current = connection.connected ? connection.authorizationID : nil
         defer {
-            if delivered, connection.connected, let current = connection.authorizationID,
-               state.ledger.authorizationChanged(to: current, now: environment.now()) {
+            if delivered, let current, state.ledger.authorizationChanged(to: current, now: environment.now()) {
                 _ = environment.save(&state)
             }
         }
         for record in state.ledger.records where record.send?.report != nil {
             guard !Task.isCancelled else { return .notNow }
-            if let blocker = await deliverReport(record.workoutID, in: &state, environment: environment) {
+            if let blocker = await deliverReport(
+                record.workoutID, in: &state, connection: connection, environment: environment
+            ) {
+                // Rides are not judged by an authorization the phone left.
+                if blocker == .connectionChanged { current = nil }
                 return blocker
             }
             delivered = true
@@ -193,13 +198,9 @@ nonisolated enum StravaRideUploadRunner {
             }
             let now = environment.now()
             guard answer.authorizationID == authorizationID else {
-                // The phone stands under another authorization now.
-                state.reconcile(with: StravaRideUploadConnection(
-                    connected: true, authorizationID: answer.authorizationID,
-                    mayUpload: false, uploadAvailable: connection.uploadAvailable
-                ), now: now)
-                _ = environment.save(&state)
-                return .connectionChanged
+                return standsElsewhere(
+                    answer.authorizationID, &state, connection: connection, environment: environment
+                )
             }
             let asked = Set(batch.map(\.workoutID))
             for ride in answer.rides where asked.contains(ride.workoutID) {
@@ -209,6 +210,23 @@ nonisolated enum StravaRideUploadRunner {
             _ = environment.save(&state)
         }
         return nil
+    }
+
+    /// The server named the authorization the phone stands under now, and it
+    /// is not this pass's. The record moves over at once and the pass ends.
+    private static func standsElsewhere(
+        _ authorizationID: String,
+        _ state: inout StravaRideUploadStoredState,
+        connection: StravaRideUploadConnection,
+        environment: StravaRideUploadEnvironment
+    ) -> StravaRideUploadBlocker {
+        // Whether it may upload is for the next connection status to say.
+        state.reconcile(with: StravaRideUploadConnection(
+            connected: true, authorizationID: authorizationID,
+            mayUpload: false, uploadAvailable: connection.uploadAvailable
+        ), now: environment.now())
+        _ = environment.save(&state)
+        return .connectionChanged
     }
 
     // MARK: One ride
@@ -274,6 +292,9 @@ nonisolated enum StravaRideUploadRunner {
             change { $0.move(to: .failed, reason: .waitedLongerThan90Days, now: now) }
             return nil
         }
+        // Without time for the file no grant is asked for: it would only be
+        // handed back, or block the ride if the app stops first.
+        guard await environment.mayStartFile() else { return .notNow }
         guard let document = StravaRideFileWriter.document(
             for: ride, format: environment.format
         ), let file = StravaRideFileWriter.gzip(document) else {
@@ -322,6 +343,16 @@ nonisolated enum StravaRideUploadRunner {
         } catch {
             return .waiting
         }
+        if answer.kind == .needsRiderOK {
+            // The phone stands under another authorization. The request is
+            // not answered: back under its own it still finds its grant.
+            state.ledger.apply(answer, to: workoutID, now: environment.now(), fromStates: false)
+            if let current = answer.authorizationID, current != authorizationID {
+                return standsElsewhere(current, &state, connection: connection, environment: environment)
+            }
+            _ = environment.save(&state)
+            return .connectionChanged
+        }
         state.ledger.update(workoutID) { $0.requestID = nil }
         guard let grant = answer.grant else {
             state.ledger.apply(answer, to: workoutID, now: environment.now(), fromStates: false)
@@ -343,11 +374,15 @@ nonisolated enum StravaRideUploadRunner {
         // A token that cannot go into a request goes back unused. Its
         // lifetime is not judged on the phone's clock.
         guard let token = grant.token, token.expiresAt != nil else {
-            return await handBack(workoutID, in: &state, environment: environment, blocker: .waiting)
+            return await handBack(
+                workoutID, in: &state, connection: connection, environment: environment, blocker: .waiting
+            )
         }
         // Checked again right before the file leaves.
         guard !Task.isCancelled, await environment.mayStartFile() else {
-            return await handBack(workoutID, in: &state, environment: environment, blocker: .notNow)
+            return await handBack(
+                workoutID, in: &state, connection: connection, environment: environment, blocker: .notNow
+            )
         }
         let boundary = "bicino-" + UUID().uuidString
         let request = StravaRideUploadAPI.uploadRequest(accessToken: token.accessToken, boundary: boundary)
@@ -380,7 +415,7 @@ nonisolated enum StravaRideUploadRunner {
         }
         state.ledger.recordOutcome(workoutID, outcome)
         _ = environment.save(&state)
-        return await deliverReport(workoutID, in: &state, environment: environment)
+        return await deliverReport(workoutID, in: &state, connection: connection, environment: environment)
     }
 
     /// A grant that was not used goes back as "never started", so the ride
@@ -388,6 +423,7 @@ nonisolated enum StravaRideUploadRunner {
     private static func handBack(
         _ workoutID: UUID,
         in state: inout StravaRideUploadStoredState,
+        connection: StravaRideUploadConnection,
         environment: StravaRideUploadEnvironment,
         blocker: StravaRideUploadBlocker
     ) async -> StravaRideUploadBlocker? {
@@ -395,15 +431,19 @@ nonisolated enum StravaRideUploadRunner {
             workoutID, StravaRidePendingReport(outcome: .neverStarted, madeAt: environment.now())
         )
         _ = environment.save(&state)
-        return await deliverReport(workoutID, in: &state, environment: environment) ?? blocker
+        return await deliverReport(
+            workoutID, in: &state, connection: connection, environment: environment
+        ) ?? blocker
     }
 
     private static func deliverReport(
         _ workoutID: UUID,
         in state: inout StravaRideUploadStoredState,
+        connection: StravaRideUploadConnection,
         environment: StravaRideUploadEnvironment
     ) async -> StravaRideUploadBlocker? {
-        guard let send = state.ledger[workoutID]?.send, let report = send.report else { return nil }
+        guard let record = state.ledger[workoutID], let send = record.send,
+              let report = send.report else { return nil }
         let body = StravaRideReportBody(
             sendId: send.sendID,
             recordId: state.recordID,
@@ -415,6 +455,12 @@ nonisolated enum StravaRideUploadRunner {
         do {
             let answer = try await environment.report(body)
             state.ledger.reportDelivered(workoutID, answer: answer, now: environment.now())
+            if answer.kind == .needsRiderOK, record.authorizationID == connection.authorizationID {
+                // A ride of the authorization this pass runs under: the phone
+                // has left it since the pass began.
+                _ = environment.save(&state)
+                return .connectionChanged
+            }
         } catch StravaRideServerError.sendUnknown {
             state.ledger.reportUnknown(workoutID, now: environment.now())
         } catch let error as StravaRideServerError {

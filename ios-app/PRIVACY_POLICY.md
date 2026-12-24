@@ -180,10 +180,10 @@ minimum distance and time requirements.
 The file your iPhone sends to Strava contains the ride's start time, duration,
 distance, active energy, and its recorded track: time, position, altitude,
 distance, and heart rate where Apple Health has them. It names the recording
-device as Bicino One when a Bicino was connected during the ride, and as
-Bicino otherwise, and carries a reference derived from Apple Health's workout
-identifier so that Strava can refuse the same ride a second time. Bicino sends
-no title, description, power, or cadence.
+device as Bicino One for every ride, including rides recorded with only your
+iPhone or Apple Watch, and carries a reference derived from Apple Health's
+workout identifier so that Strava can refuse the same ride a second time.
+Bicino sends no title, description, power, or cadence.
 
 Your iPhone sends the file directly to Strava. To authorize the transfer,
 prevent duplicates across devices and confirm the result, Bicino’s server
@@ -197,8 +197,7 @@ apply to the uploaded activity.
 The phone and service keep an upload history. Finished records are normally
 removed after 180 days. Pending transfers and unresolved reports can remain
 longer. The phone’s protected record includes distance, upload state and
-identifiers and excludes route and heart-rate samples. It also tracks bike
-computer connection times for up to 35 days to identify the recording device.
+identifiers and excludes route and heart-rate samples.
 
 Turning automatic upload off stops new rides from joining the queue. Rides
 already queued can finish. Disconnecting Strava stops further transfers on

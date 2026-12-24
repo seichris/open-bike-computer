@@ -347,7 +347,8 @@ final class StravaIntegrationCoordinator: ObservableObject {
 
     /// Strava is connected and the rider allowed this app to upload rides.
     var canUploadRides: Bool {
-        connectionStatus.uploadAuthorizationID != nil
+        // Not whether uploads are paused: signing in again would not end that.
+        connectionStatus.mayUploadActivities
     }
 
     var profileAuthorizationID: String? {
@@ -676,11 +677,22 @@ final class StravaIntegrationCoordinator: ObservableObject {
 
     private func applyAuthoritativeState(_ state: AuthoritativeState) {
         capability = state.capability
-        connectionStatus = state.connection
+        show(state.connection)
         rideUpload?.update(connection: state.connection)
-        if state.connection.enabled {
+    }
+
+    /// Takes over a status that ride upload read, so Profile, Account and
+    /// Rides agree. An operation of this coordinator reads its own.
+    func adopt(_ status: StravaConnectionStatusV1) {
+        guard task == nil, activity == .idle, !cleanup.pending else { return }
+        show(status)
+    }
+
+    private func show(_ status: StravaConnectionStatusV1) {
+        connectionStatus = status
+        if status.enabled {
             do {
-                try cleanup.remember(state.connection.authorizationID)
+                try cleanup.remember(status.authorizationID)
             } catch {
                 errorMessage = String(localized: "Bicino could not save this connection for offline disconnect. Check available storage.")
             }

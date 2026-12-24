@@ -1,4 +1,5 @@
 import Foundation
+import HealthKit
 
 @MainActor private var failures = 0
 
@@ -215,7 +216,212 @@ struct StravaRideUploadClientTests {
             expectEqual(reports.count, 2, "Only the report is retried")
             expectEqual(state.ledger[workout]?.state, .confirming, "Server confirms the receipt")
         }
+        await testAShortWakeDeliversReportsAndStates()
+        await testADismissedEndingStaysAway()
+        await testScreensFollowWhatTheSenderReads()
+        await testALeftConnectionIsReadAgainAtOnce()
         if failures > 0 { exit(1) }
         print("Strava ride upload client tests passed")
+    }
+
+    // MARK: The service, with the server's answers scripted
+
+    /// G2: with no time for a file, a wake still reports and asks for states.
+    /// (Without Health here the pass never gets to the file itself; the
+    /// ledger tests cover that it waits.)
+    @MainActor private static func testAShortWakeDeliversReportsAndStates() async {
+        let server = ScriptedServer()
+        server.connection = connectionJSON(authA)
+        await withService(server, seed: { state in
+            queue(waitingRide, in: &state)
+            queue(sentRide, in: &state)
+            state.ledger.startSend(sentRide, sendID: "send_" + String(repeating: "s", count: 32), attempt: 1,
+                                   externalID: "bicino-" + sentRide.uuidString.lowercased(), now: rideStart)
+            state.ledger.recordOutcome(sentRide, StravaRidePendingReport(
+                outcome: .beingConfirmed, uploadID: "5", madeAt: rideStart
+            ))
+        }) { service, _ in
+            service.mayStartFile = { false }
+            let blocker = await service.runPass()
+            expectEqual(server.paths, ["connection", "reports", "states"], "Light work needs no time for a file")
+            expect(service.state.ledger[sentRide]?.send == nil, "The report is delivered")
+            expectEqual(service.state.ledger[waitingRide]?.state, .pending, "The waiting ride is untouched")
+            expect(StravaUploadExecution.didItsWork(blocker), "The wake did its work")
+
+            server.connection = nil
+            let failed = await service.runPass()
+            expectEqual(failed, .waiting, "No network")
+            expect(!StravaUploadExecution.didItsWork(failed), "is not reported as done")
+        }
+    }
+
+    /// G5: the server repeats the ending with every status.
+    @MainActor private static func testADismissedEndingStaysAway() async {
+        let server = ScriptedServer()
+        server.connection = endedJSON(authA, at: "2026-12-10T10:00:00.123Z")
+        await withService(server, seed: { queue(waitingRide, in: &$0) }) { service, store in
+            _ = await service.runPass()
+            expectEqual(service.ending?.authorizationID, authA, "The ending shows")
+            service.dismissEnding()
+            expect(service.ending == nil, "Dismissed")
+            _ = await service.runPass()
+            expect(service.ending == nil, "The next status does not bring it back")
+
+            await withClient(execute: server.execute) { client in
+                let restarted = makeService(client, store: store)
+                _ = await restarted.runPass()
+                expect(restarted.ending == nil, "Nor does a restart")
+                server.connection = endedJSON(authA, at: "2026-12-11T10:00:00Z")
+                _ = await restarted.runPass()
+                expect(restarted.ending != nil, "Another ending shows")
+                do { try restarted.clearRecord() } catch { expect(false, "clearing failed: \(error)") }
+                _ = await restarted.runPass()
+                expect(restarted.ending == nil, "A cleared record brings nothing back")
+            }
+        }
+    }
+
+    /// G6: a pass hands its status on, and a tap that cannot go says why.
+    @MainActor private static func testScreensFollowWhatTheSenderReads() async {
+        let server = ScriptedServer()
+        await withService(server, seed: { queue(waitingRide, in: &$0) }) { service, _ in
+            var shown: [StravaConnectionStatusV1] = []
+            service.onStatus = { shown.append($0) }
+            let ride = candidate(waitingRide)
+            _ = await service.runPass(look: true)
+            expectEqual(shown.count, 0, "Offline: nothing to show")
+            expectEqual(service.requestSend(ride), .needsSignIn, "Nothing is known, so the sheet opens")
+            expect(!service.connection.isPaused, "Unknown is no pause")
+
+            server.connection = connectionJSON(authA, available: false)
+            _ = await service.runPass(look: true)
+            expectEqual(shown.last?.activityUploadAvailable, false, "The screens get the same status")
+            expect(service.connection.isPaused, "Paused for the buttons")
+            expectEqual(service.requestSend(ride), .uploadPaused, "and for the sender")
+
+            server.connection = connectionJSON(authA)
+            _ = await service.runPass(look: true)
+            expectEqual(shown.last?.activityUploadAvailable, true, "Available again")
+            expect(!service.connection.isPaused, "for the buttons")
+            expectEqual(service.requestSend(ride), .queued, "and for the sender")
+        }
+        await withClient(execute: server.execute) { client in
+            let locked = makeService(client, store: nil)
+            if let status = try? await client.connectionStatus() { locked.update(connection: status) }
+            expectEqual(locked.requestSend(candidate(waitingRide)), .notStored, "An unreadable record says so")
+        }
+    }
+
+    /// G4: the server names another authorization during a pass. The service
+    /// reads the connection again, so the question can be answered.
+    @MainActor private static func testALeftConnectionIsReadAgainAtOnce() async {
+        let server = ScriptedServer()
+        server.connection = connectionJSON(authA)
+        server.afterConnection = connectionJSON(authB)
+        server.statesAuthorization = authB
+        await withService(server, seed: { queue(waitingRide, in: &$0) }) { service, _ in
+            service.mayStartFile = { true }
+            let blocker = await service.runPass()
+            expectEqual(blocker, .connectionChanged, "The pass ran under A")
+            expectEqual(server.paths, ["connection", "states", "connection"], "No request goes out under it")
+            expectEqual(service.connection.authorizationID, authB, "The phone stands under B")
+            expectEqual(service.heldRideCount, 1, "The rider can answer for the ride")
+            service.answerHeldRides(send: true)
+            expectEqual(service.state.ledger[waitingRide]?.authorizationID, authB, "Send moves it to B")
+            expectEqual(service.state.ledger[waitingRide]?.riderChoseAccount, true, "with the rider's word")
+        }
+    }
+}
+
+private let waitingRide = UUID(uuidString: "AAAAAAAA-0000-4000-8000-000000000001")!
+private let sentRide = UUID(uuidString: "AAAAAAAA-0000-4000-8000-000000000002")!
+
+private func candidate(_ id: UUID) -> StravaRideUploadCandidate {
+    .init(workoutID: id, startDate: rideStart, endDate: rideStart.addingTimeInterval(120),
+          activeDuration: 90, distanceMeters: 500)
+}
+
+private func queue(_ id: UUID, in state: inout StravaRideUploadStoredState) {
+    _ = state.ledger.requestByRider(candidate(id), authorizationID: authA, now: rideStart)
+    state.lastAuthorizationID = authA
+}
+
+private func connectionJSON(_ authorizationID: String, available: Bool = true) -> String {
+    """
+    {"enabled":true,"connected":true,"connectedAt":"2026-12-01T10:00:00Z","grantedScopes":["read"],
+     "canReadPrivateRoutes":false,"activityUploadAvailable":\(available),"canUploadActivities":false,
+     "authorization":{"id":"\(authorizationID)","signInConfirmed":true,
+     "grantedScopes":["read","activity:write"],"otherPhones":0}}
+    """
+}
+
+private func endedJSON(_ authorizationID: String, at time: String) -> String {
+    """
+    {"enabled":true,"connected":false,"connectedAt":null,"grantedScopes":[],"canReadPrivateRoutes":false,
+     "activityUploadAvailable":true,"canUploadActivities":false,
+     "ended":{"authorizationId":"\(authorizationID)","reason":"revoked","endedAt":"\(time)","deletedAt":null}}
+    """
+}
+
+/// Answers by path. No connection answer means no network.
+private final class ScriptedServer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _connection: String?
+    private var _paths: [String] = []
+    /// Replaces the connection answer once it has been given.
+    var afterConnection: String?
+    var statesAuthorization = authA
+    var connection: String? {
+        get { lock.lock(); defer { lock.unlock() }; return _connection }
+        set { lock.lock(); _connection = newValue; lock.unlock() }
+    }
+    var paths: [String] { lock.lock(); defer { lock.unlock() }; return _paths }
+
+    private func answer(_ name: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        _paths.append(name)
+        switch name {
+        case "connection":
+            let answer = _connection
+            if let next = afterConnection { _connection = next }
+            return answer
+        case "reports": return #"{"answer":"beingConfirmed"}"#
+        case "states": return "{\"authorizationId\":\"\(statesAuthorization)\",\"rides\":[]}"
+        default: return nil
+        }
+    }
+
+    var execute: StravaHTTPRequestExecutor {
+        { request in
+            guard let name = request.url?.lastPathComponent, let body = self.answer(name) else {
+                throw URLError(.notConnectedToInternet)
+            }
+            return httpResponse(for: request, status: 200, body: body)
+        }
+    }
+}
+
+@MainActor
+private func makeService(_ client: StravaIntegrationClient, store: StravaRideUploadStore?) -> StravaRideUploadService {
+    StravaRideUploadService(client: client, healthStore: HKHealthStore(), appBundleID: "test",
+                            store: store, now: { fixedNow })
+}
+
+@MainActor
+private func withService(
+    _ server: ScriptedServer,
+    seed: (inout StravaRideUploadStoredState) -> Void,
+    body: @escaping @MainActor (StravaRideUploadService, StravaRideUploadStore) async -> Void
+) async {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("StravaRideUploadClientTests-" + UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = StravaRideUploadStore(fileURL: folder.appendingPathComponent("state.json"))
+    var state = StravaRideUploadStoredState()
+    seed(&state)
+    do { try store.commit(&state, replacing: nil) } catch { expect(false, "seed failed: \(error)") }
+    await withClient(execute: server.execute) { client in
+        await body(makeService(client, store: store), store)
     }
 }

@@ -27,6 +27,29 @@ nonisolated struct StravaRideUploadStoredState: Codable, Equatable, Sendable {
     /// The authorization this phone last stood under, to learn from the
     /// server what became of it.
     var lastAuthorizationID: String?
+    /// The ended connection whose notice the rider dismissed.
+    var dismissedEnding: DismissedEnding?
+
+    /// One ending of one authorization. Whole milliseconds, so the server's
+    /// time compares equal after a round trip through the file.
+    struct DismissedEnding: Codable, Equatable, Sendable {
+        var authorizationID: String
+        var endedAt: Int64?
+
+        init(_ ending: StravaConnectionEndingV1) {
+            authorizationID = ending.authorizationID
+            endedAt = StravaRideServerAPI.milliseconds(ending.endedAt)
+        }
+    }
+
+    /// Whether the rider still has to hear of this ending. The server repeats
+    /// it with every status, so a dismissed one stays away and only another
+    /// one shows. A record that was cleared, or that stood under some other
+    /// authorization, knows nothing of it. Asked before `reconcile`, which
+    /// moves on to the authorization connected now.
+    func shows(_ ending: StravaConnectionEndingV1) -> Bool {
+        ending.authorizationID == lastAuthorizationID && dismissedEnding != DismissedEnding(ending)
+    }
 
     static func newRecordID() -> String {
         var bytes = [UInt8](repeating: 0, count: 18)

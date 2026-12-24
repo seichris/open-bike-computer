@@ -10,6 +10,10 @@ struct StravaRidesSection: View {
     @State private var decision: Decision?
     @State private var requestingAccess = false
     @State private var healthNotice = false
+    @State private var problem: Problem?
+
+    /// Why a tap on a ride queued nothing.
+    private enum Problem { case paused, notStored }
 
     struct Decision: Identifiable {
         let id = UUID()
@@ -19,9 +23,8 @@ struct StravaRidesSection: View {
         let action: () -> Void
     }
 
-    private var paused: Bool {
-        strava.connectionStatus.enabled && !strava.connectionStatus.activityUploadAvailable
-    }
+    /// The sender's own word, so a button is never open while it would refuse.
+    private var paused: Bool { uploads.connection.isPaused }
 
     var body: some View {
         Section {
@@ -68,6 +71,14 @@ struct StravaRidesSection: View {
                   primaryButton: .default(Text(item.confirm), action: item.action),
                   secondaryButton: .cancel())
         }
+        .alert("Not sent", isPresented: Binding(
+            get: { problem != nil }, set: { if !$0 { problem = nil } }
+        ), presenting: problem) { _ in
+            Button("OK") {}
+        } message: { problem in
+            Text(problem == .paused ? "Strava uploads are temporarily paused." :
+                "Upload record unavailable. Unlock your iPhone and check storage.")
+        }
         .alert("Health access", isPresented: $healthNotice) {
             Button("OK") {}
         } message: {
@@ -102,7 +113,7 @@ struct StravaRidesSection: View {
         }
         if let ending = uploads.ending {
             Text(ending.deletedAt == nil ? "The previous Strava connection ended." : "The previous Strava connection ended and its server data was deleted.")
-            Button("Dismiss") { uploads.ending = nil }
+            Button("Dismiss") { uploads.dismissEnding() }
         }
         if uploads.heldRideCount > 0, let authorization = uploads.connection.authorizationID {
             VStack(alignment: .leading, spacing: 8) {
@@ -197,7 +208,13 @@ struct StravaRidesSection: View {
                 defer { requestingAccess = false }
                 do { try await uploads.requestHealthAccess() } catch { healthNotice = true; return }
                 guard authorization == uploads.connection.authorizationID else { showConnection(); return }
-                uploads.requestSend(ride, withoutMap: withoutMap, accountChosen: different)
+                switch uploads.requestSend(ride, withoutMap: withoutMap, accountChosen: different) {
+                case .queued, .nothingToDo: break // the row shows it
+                case .needsAccountChoice: handle(action, ride: ride)
+                case .needsSignIn: showConnection()
+                case .uploadPaused: problem = .paused
+                case .notStored: problem = .notStored
+                }
             }
         }
     }
@@ -270,6 +287,8 @@ struct StravaAccountSheet: View {
                 }
             }
             .interactiveDismissDisabled(strava.activity.isBusy)
+            // The status may date from a start without a network.
+            .task { strava.refreshAndRevalidate() }
             .alert("Disconnect Strava and Delete Data?", isPresented: $confirming) {
                 Button("Cancel", role: .cancel) {}
                 Button("Disconnect", role: .destructive) {

@@ -386,6 +386,26 @@ class WorkoutReleaseAssetsTests(unittest.TestCase):
         self.assertIn("until you request its deletion", normalized_policy)
         self.assertIn(PRIVACY_POLICY_URL, disclosures)
 
+    def test_privacy_names_one_device_and_no_connection_history(self):
+        policy = " ".join((REPO_ROOT / "ios-app/PRIVACY_POLICY.md").read_text().split())
+        disclosures = " ".join((REPO_ROOT / "docs/app-store-privacy-disclosures.md").read_text().split())
+        self.assertIn(
+            "names the recording device as Bicino One for every ride, including rides"
+            " recorded with only your iPhone or Apple Watch", policy,
+        )
+        for text in (policy, disclosures):
+            for gone in ("Bicino otherwise", "when a Bicino was connected", "connection times", "35 days"):
+                self.assertNotIn(gone, text)
+        # What the texts promise: one name in the file, no log in the record.
+        services = IOS_PROJECT / "BikeComputer" / "Services"
+        self.assertIn(
+            "static let creator = StravaRideCreator.bicinoOne",
+            (services / "StravaRideUploadFile.swift").read_text(),
+        )
+        self.assertIn(
+            "var spans: [String] = []", (services / "StravaRideUploadStore.swift").read_text(),
+        )
+
     def test_privacy_distinguishes_server_and_device_lifetimes(self):
         policy = " ".join((REPO_ROOT / "ios-app/PRIVACY_POLICY.md").read_text().split())
         checks = " ".join((REPO_ROOT / "docs/app-store-privacy-disclosures.md").read_text().split())

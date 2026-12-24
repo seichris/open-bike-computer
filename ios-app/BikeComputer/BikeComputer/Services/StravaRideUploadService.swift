@@ -22,12 +22,15 @@ final class StravaRideUploadService: ObservableObject {
     private let now: @Sendable () -> Date
     var mayStartFile: @MainActor @Sendable () -> Bool = { false }
     var onRequest: (Bool) -> Void = { _ in }
+    /// Every connection status a pass reads, so Profile and Account show the
+    /// connection upload works with.
+    var onStatus: (StravaConnectionStatusV1) -> Void = { _ in }
     var onDisconnect: () -> Void = {}
     @Published private(set) var candidates: [StravaRideUploadCandidate] = []
     @Published private(set) var healthError = false
     @Published var refreshUnavailable = false
     @Published var deliveryUnavailable = false
-    @Published var ending: StravaConnectionEndingV1?
+    @Published private(set) var ending: StravaConnectionEndingV1?
     private var generation = 0
 
     var hasWork: Bool { settings.automatic || hasOutstandingRides }
@@ -36,6 +39,9 @@ final class StravaRideUploadService: ObservableObject {
             $0.send != nil || [.pending, .waitingForPiece, .sending, .confirming, .waitingForPermission].contains($0.state)
         }
     }
+
+    /// When an early empty ride can be read from Health once more.
+    var nextRecheck: Date? { state.ledger.nextRecheck(settings: settings, now: now()) }
 
     func refreshRides() async {
         do {
@@ -89,7 +95,7 @@ final class StravaRideUploadService: ObservableObject {
             connection = .notConnected
             return
         }
-        if let ended = status.ended { ending = ended }
+        if let ended = status.ended, state.shows(ended) { ending = ended }
         let connection = StravaRideUploadConnection(
             connected: status.connected,
             authorizationID: status.connected ? status.authorization?.id : nil,
@@ -105,6 +111,14 @@ final class StravaRideUploadService: ObservableObject {
         let now = now()
         mutate { $0.reconcile(with: connection, now: now) }
         if changed { onRequest(false) }
+    }
+
+    /// The rider has read the notice. It stays away for this ending, also
+    /// when the server repeats it or the app starts again.
+    func dismissEnding() {
+        guard let ending else { return }
+        self.ending = nil
+        mutate { $0.dismissedEnding = StravaRideUploadStoredState.DismissedEnding(ending) }
     }
 
     /// The authorization to ask the server about, to learn what became of it.
@@ -167,9 +181,8 @@ final class StravaRideUploadService: ObservableObject {
         withoutMap: Bool = false,
         accountChosen: Bool = false
     ) -> StravaRideRiderRequestResult {
-        guard let authorizationID = connection.authorizationID, connection.connected, connection.mayUpload, connection.uploadAvailable else {
-            return .nothingToDo
-        }
+        if let problem = connection.requestProblem { return problem }
+        guard let authorizationID = connection.authorizationID else { return .needsSignIn }
         let now = now()
         defer { onRequest(false) }
         return mutate {
@@ -177,7 +190,7 @@ final class StravaRideUploadService: ObservableObject {
                 candidate, authorizationID: authorizationID, withoutMap: withoutMap,
                 accountChosen: accountChosen, now: now
             )
-        } ?? .nothingToDo
+        } ?? .notStored
     }
 
     /// The rider's answer for every held ride.
@@ -200,17 +213,13 @@ final class StravaRideUploadService: ObservableObject {
     /// every ride that may go one step on.
     @discardableResult
     func runPass(look: Bool = false) async -> StravaRideUploadBlocker? {
-        guard !passRunning, !isLocked, let keeper else { return nil }
+        guard !passRunning else { return .waiting }
+        guard !isLocked, let keeper else { return .storage }
         passRunning = true
         defer { passRunning = false }
-        let before = generation
-        do {
-            let status = try await client.connectionStatus(authorizationID: lastAuthorizationID)
-            guard !Task.isCancelled, generation == before else { return .connectionChanged }
-            update(connection: status)
-        } catch {
-            lastBlocker = .waiting
-            return .waiting
+        if let blocker = await readConnection() {
+            if blocker == .waiting { lastBlocker = .waiting }
+            return blocker
         }
         guard connection.connected else { lastBlocker = .notConnected; return .notConnected }
         guard !keeper.hasStorageError else { lastBlocker = .storage; return .storage }
@@ -228,11 +237,33 @@ final class StravaRideUploadService: ObservableObject {
                 healthError = true
             }
         }
-        guard !Task.isCancelled && mayStartFile() else { return .notNow }
+        // Reports and ride states go out in any wake. Whether a file may
+        // start is asked by the pass itself, before it asks for a grant.
+        guard !Task.isCancelled else { return .notNow }
+        let expected = generation
+        let connection = connection
         let blocker = await keeper.runPass(connection: connection, look: look, environment: environment())
         publish()
         lastBlocker = keeper.hasStorageError ? .storage : blocker
+        if !Task.isCancelled, expected == generation,
+           StravaUploadExecution.readsConnectionAgain(after: blocker, connection: connection) {
+            // The screens and the next pass go by what the server says now.
+            _ = await readConnection()
+        }
         return lastBlocker
+    }
+
+    /// Reads the connection from the server and applies it, unless it
+    /// changed on the phone meanwhile. Nil when it was applied.
+    private func readConnection() async -> StravaRideUploadBlocker? {
+        let before = generation
+        guard let status = try? await client.connectionStatus(authorizationID: lastAuthorizationID) else {
+            return .waiting
+        }
+        guard !Task.isCancelled, generation == before else { return .connectionChanged }
+        update(connection: status)
+        onStatus(status)
+        return nil
     }
 
     // MARK: Plumbing

@@ -292,6 +292,34 @@ class StravaRideTests(unittest.TestCase):
         with self.assertRaises(StravaIntegrationError):
             self.report(PHONE, first, "onStrava", activity_id="88")
 
+    def test_an_uncertain_ride_goes_to_another_account_only_on_its_own_request(self):
+        authorization = self.connect(PHONE)
+        self.connect(OTHER_PHONE)
+        first = self.ask(PHONE, authorization)
+        self.clock.value += 1
+        changed = self.connect(PHONE, athlete="55")
+        self.assertEqual(self.report(PHONE, first, "unclear"), {"answer": "needsRiderOK"})
+        # The first athlete's account keeps what is known of the send.
+        self.assertEqual(self.ask(OTHER_PHONE, authorization)["answer"], "beingConfirmed")
+        # Choosing the account for many rides at once is no consent to a
+        # possible duplicate of this one.
+        refused = self.ask(PHONE, changed, earlier_send_started=True, rider_chose_account=True)
+        self.assertEqual(refused["answer"], "couldNotConfirm")
+        self.assertNotIn("accessToken", refused)
+        granted = self.ask(PHONE, changed, earlier_send_started=True,
+                           rider_asked=True, rider_chose_account=True)
+        self.assertEqual((granted["answer"], granted["accessToken"]), ("grant", "token-55"))
+
+    def test_a_ride_strava_did_not_take_goes_to_the_account_the_rider_chose(self):
+        authorization = self.connect(PHONE)
+        first = self.ask(PHONE, authorization)
+        self.connect(OTHER_PHONE)
+        self.clock.value += 1
+        changed = self.connect(PHONE, athlete="55")
+        self.assertEqual(self.report(PHONE, first, "neverStarted"), {"answer": "needsRiderOK"})
+        granted = self.ask(PHONE, changed, rider_chose_account=True)
+        self.assertEqual((granted["answer"], granted["accessToken"]), ("grant", "token-55"))
+
     def test_late_refusal_cannot_refresh_the_new_athlete(self):
         authorization = self.connect(OTHER_PHONE)
         self.clock.value += 1

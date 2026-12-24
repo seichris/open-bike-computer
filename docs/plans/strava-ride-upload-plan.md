@@ -377,7 +377,9 @@ ended in a long pause.
   its row says "Waiting for heart rate from Apple Watch", and after two
   hours "Can't read this ride's heart rate", with **Check Health access**.
   It is never sent empty. A ride with no route and no heart rate in its
-  statistics is not sent, and its row says so.
+  statistics is not sent, and its row says so. If that was decided in the
+  ride's first minute, one more pass is scheduled within the 30 minutes.
+  After that its row offers **Upload**, for samples that came late.
 
 ### 4. The file
 
@@ -440,7 +442,9 @@ current on that phone.
     that is connected now: "Rides were waiting before you connected this
     Strava account. Send them to <name>? A ride that another iPhone already
     sent can appear on Strava twice." **Send** binds them to the new
-    authorization. **Don't send** leaves them "Not sent".
+    authorization. **Don't send** leaves them "Not sent". A ride that may
+    already be on Strava is not part of this question: its own row offers
+    **Send again**, with the duplicate warning.
   - **Upload** and **Send again** on a single ride that is bound to another
     authorization ask the same way, for that ride.
   - The request carries the ID of the authorization the rider chose.
@@ -898,7 +902,8 @@ it; an `authorized = "false"` event acts only after Strava confirms it.
   can go out later than that. Opening the app always tries.
 - Every pass holds background time from the system until it ends. In the
   background a file is not started with less than 20 seconds of that time
-  left. When the time runs out, nothing more is started and Health gets its
+  left, and no grant is asked for it. Reports and ride states still go out.
+  When the time runs out, nothing more is started and Health gets its
   answer at once.
 
 ### 8. Where Strava sits in the app

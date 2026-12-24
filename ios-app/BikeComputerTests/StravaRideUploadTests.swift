@@ -115,9 +115,11 @@ private nonisolated func serverAnswer(
     )
 }
 
-private nonisolated func grantAnswer(_ sendID: String = sendOne, attempt: Int = 1, at now: Date) -> StravaRideServerAnswer {
+private nonisolated func grantAnswer(
+    _ sendID: String = sendOne, attempt: Int = 1, under authorizationID: String = authA, at now: Date
+) -> StravaRideServerAnswer {
     var answer = serverAnswer(.grant, at: now)
-    answer.authorizationID = authA
+    answer.authorizationID = authorizationID
     answer.grant = StravaRideGrant(
         sendID: sendID, attempt: attempt, externalID: rideExternalID,
         token: StravaRideUploadToken.validated(accessToken: tokenText, expiresAt: now.addingTimeInterval(3_600))
@@ -138,6 +140,26 @@ private nonisolated func snapshot(
 private nonisolated let connectedA = StravaRideUploadConnection(
     connected: true, authorizationID: authA, mayUpload: true, uploadAvailable: true
 )
+
+private nonisolated let connectedB = StravaRideUploadConnection(
+    connected: true, authorizationID: authB, mayUpload: true, uploadAvailable: true
+)
+
+/// The server's "needs the rider's OK", naming the authorization the phone
+/// stands under now, or none as with a report.
+private nonisolated func needsRiderOK(now authorizationID: String?, at now: Date) -> StravaRideServerAnswer {
+    var answer = StravaRideServerAnswer(kind: .needsRiderOK, receivedAt: now)
+    answer.authorizationID = authorizationID
+    return answer
+}
+
+/// The TCX of a posted upload.
+private func postedFile(_ body: Data?) -> String {
+    guard let body, let file = body.range(of: Data("Content-Type: application/octet-stream\r\n\r\n".utf8)),
+          let end = body.range(of: Data("\r\n--".utf8), options: .backwards),
+          file.upperBound < end.lowerBound else { return "" }
+    return text(gunzip(body.subdata(in: file.upperBound..<end.lowerBound)))
+}
 
 /// A record with one ride, taken by the switch under authorization A.
 private func stateWithRide(_ id: UUID = rideID, endingAt end: TimeInterval = 120) -> StravaRideUploadStoredState {
@@ -167,6 +189,7 @@ private nonisolated final class UploadWorld: @unchecked Sendable {
     private var _savedJSON: [String] = []
     private var _storeWorks = true
     private var _mayStart = true
+    private var _mayStartAnswers: [Bool] = []
     private var _duringPost: (@Sendable () -> Void)?
     private var _statesResponder: (@Sendable (StravaRideStatesBody) -> Result<StravaRideStatesAnswer, StravaRideServerError>)?
     private var _calls: [String] = []
@@ -192,6 +215,11 @@ private nonisolated final class UploadWorld: @unchecked Sendable {
     var mayStart: Bool {
         get { locked { _mayStart } }
         set { locked { _mayStart = newValue } }
+    }
+    /// Answers for the next times a file asks to start, before `mayStart`.
+    func onMayStart(_ answers: Bool...) { locked { _mayStartAnswers = answers } }
+    private func nextMayStart() -> Bool {
+        locked { _mayStartAnswers.isEmpty ? _mayStart : _mayStartAnswers.removeFirst() }
     }
     /// Runs while the file is on its way, as a rider's tap or a kill would.
     var duringPost: (@Sendable () -> Void)? {
@@ -281,7 +309,7 @@ private nonisolated final class UploadWorld: @unchecked Sendable {
                     return true
                 }
             },
-            mayStartFile: { self.mayStart }
+            mayStartFile: { self.nextMayStart() }
         )
     }
 }
@@ -406,6 +434,19 @@ struct StravaRideUploadTests {
         testRiderActionsAndRows()
         testLedgerOnlyTakesRidesAfterTheSwitchWasTurnedOn()
         testEarlyEmptyRideRecheckedOnce()
+        await testG1ALostGrantAnswerSurvivesFullPasses()
+        await testG1AManualRetryAfterSettlementAsksAnew()
+        await testG2ReportsAndStatesNeedNoTimeForAFile()
+        testG2WhatABackgroundWakeReports()
+        await testG3AReportFromTheEarlierAccountKeepsItsEvidence()
+        await testG3AnUncertainRideAsksForItself()
+        await testG4AMismatchStopsThePassAndKeepsTheRequest()
+        await testG4AStaleReportDoesNotFreeHeldRides()
+        testG5ADismissedEndingStaysAway()
+        testG6ScreensAndSenderShareOneAnswer()
+        testG7AnEarlyEmptyRideIsScheduledInItsWindow()
+        await testG7LateSamplesCanBeSentByHand()
+        testG8AnUnknownDistanceMeetsTheMinimum()
         testRetentionAndForgottenRides()
         testStoreCarriesOverTheOldFormatWithoutItsText()
         testStoreKeepsItsOwnRecordID()
@@ -825,7 +866,8 @@ struct StravaRideUploadTests {
             var state = stateWithRide()
             world.onSend(.success(grantAnswer(at: world.now)))
             world.onReport(.success(serverAnswer(.pending, at: world.now)))
-            if storage { world.storeWorks = false } else { world.mayStart = false }
+            // The time for a file runs out while the server is asked.
+            if storage { world.storeWorks = false } else { world.onMayStart(true, false) }
             let blocker = await StravaRideUploadRunner.run(&state, connection: connectedA, environment: world.environment())
             expectEqual(blocker, storage ? .storage : .notNow, "the pass stops")
             expectEqual(world.posts.count, 0, "no file left")
@@ -1453,9 +1495,9 @@ struct StravaRideUploadTests {
         ledger.records = [stored]
         ledger.normalize(now: at(1_000))
         expectEqual(ledger[rideID]?.nextAttemptAt, at(1_000 + 86_400), "a wait stored with a wrong clock is cut on read")
-        let decoded = StravaRideUploadStore.decode(try! StravaRideUploadStore.encoder.encode(
-            StravaRideUploadStoredState(ledger: ledger)
-        ))
+        var holder = StravaRideUploadStoredState()
+        holder.ledger = ledger
+        let decoded = StravaRideUploadStore.decode(try! StravaRideUploadStore.encoder.encode(holder))
         expect((decoded.ledger[rideID]?.nextAttemptAt ?? .distantFuture) <= Date().addingTimeInterval(86_400 + 5),
                "and when the store reads it")
         expectEqual(StravaRideUploadReason(serverReason: "fileNotAccepted"), .fileNotAccepted, "server codes")
@@ -1595,7 +1637,8 @@ struct StravaRideUploadTests {
         expectEqual(state.ledger[unknown.workoutID]?.riderAsked, true, "asked by the rider")
         let cases: [(StravaRideUploadState, StravaRideUploadReason?, [StravaRideUploadAction])] = [
             (.skipped, .belowMinimumDistance, [.upload]),
-            (.failed, .nothingToSend, []),
+            (.failed, .nothingToSend, [.upload]),
+            (.failed, .fileTooLarge, []),
             (.failed, .fileNotAccepted, [.sendAgain]),
             (.waitingForPiece, .routePermissionNotAsked, [.allowRouteAccess, .sendWithoutMap]),
             (.waitingForPiece, .heartRateUnreadable, [.checkHealthAccess]),
@@ -1666,6 +1709,419 @@ struct StravaRideUploadTests {
         expectEqual(ledger[rideID]?.riderAsked, false, "still automatic")
         ledger.update(rideID) { $0.move(to: .failed, reason: .nothingToSend, now: at(302)) }
         expect(!rechecks(ledger, at: at(400)), "a second empty export stays failed")
+    }
+
+    // MARK: Review findings G1 to G8
+
+    /// G1: the server gave a grant and its answer was lost. The ride states
+    /// call that open grant "being sent"; the next pass still repeats the
+    /// same request, gets the same grant and sends one file.
+    static func testG1ALostGrantAnswerSurvivesFullPasses() async {
+        let (first, store, folder) = keeperWith(stateWithRide())
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let world = UploadWorld()
+        world.statesResponder = { body in
+            .success(StravaRideStatesAnswer(authorizationID: authA, rides: body.rides.map {
+                (UUID(uuidString: $0.workoutId)!, serverAnswer(.beingSent, at: world.now))
+            }))
+        }
+        // The first list was read before the server knew the ride.
+        first.mutate { $0.ledger.update(rideID) { $0.statesSkippedUntil = at(701) } }
+        world.onSend(.failure(.unavailable))
+        expectEqual(await first.runPass(connection: connectedA, look: false, environment: world.environment()),
+                    .waiting, "the answer is lost")
+        let request = first.state.ledger[rideID]?.requestID
+        expect(request != nil, "the request is on record")
+
+        // Killed and started again: the request comes from the file.
+        let keeper = StravaRideUploadRecordKeeper(store: store)
+        try? keeper.load(now: world.now)
+        world.now = at(1_600)
+        world.onSend(.success(grantAnswer(at: world.now)))
+        world.onPost(201, #"{"id":5,"error":null}"#)
+        world.onReport(.success(serverAnswer(.beingConfirmed, at: world.now)))
+        expectEqual(await keeper.runPass(connection: connectedA, look: true, environment: world.environment()),
+                    nil, "the next full pass goes through")
+        expectEqual(world.sendRequests.map(\.requestId), [request, request], "one request, repeated as it was")
+        expectEqual(world.sendRequests.last?.earlierSendStarted, false, "its own open grant is no earlier send")
+        expectEqual(world.posts.count, 1, "one file")
+        expectEqual(keeper.state.ledger[rideID]?.state, .confirming, "and it is on its way")
+        expectEqual(keeper.state.ledger[rideID]?.requestID, nil, "the request is answered")
+
+        // Another phone's send is still learned, from the request itself.
+        var other = stateWithRide()
+        other.ledger.update(rideID) { $0.requestID = UUID() }
+        world.onSend(.success(serverAnswer(.beingSent, at: world.now)))
+        await StravaRideUploadRunner.run(&other, connection: connectedA, environment: world.environment())
+        expectEqual(other.ledger[rideID]?.reason, .sendingFromAnotherPhone, "another phone has the grant")
+        expectEqual(world.posts.count, 1, "so nothing leaves this one")
+    }
+
+    /// G1: a request left over on a settled ride is not replayed, or the
+    /// server would repeat how it ended and the rider's tap would do nothing.
+    static func testG1AManualRetryAfterSettlementAsksAnew() async {
+        for settled in [StravaRideUploadState.couldNotConfirm, .deletedOnStrava, .failed] {
+            let world = UploadWorld()
+            var state = stateWithRide()
+            let stale = UUID()
+            state.ledger.update(rideID) {
+                $0.requestID = stale
+                $0.earlierSendStarted = settled != .failed
+                $0.move(to: settled, reason: settled == .failed ? .fileNotAccepted : nil, now: world.now)
+            }
+            expectEqual(state.ledger.stateQueries(authorizationID: authA, now: world.now).count, 1,
+                        "\(settled): a settled ride is still asked about")
+            expectEqual(state.ledger.requestByRider(rideCandidate, authorizationID: authA, now: world.now), .queued,
+                        "\(settled): Send again")
+            // An open grant the server still knows of: no second one.
+            world.onSend(.success(serverAnswer(.beingSent, at: world.now)))
+            await StravaRideUploadRunner.run(&state, connection: connectedA, environment: world.environment())
+            expect(world.sendRequests.first.map { $0.requestId != stale } ?? false, "\(settled): a new request")
+            expectEqual(world.sendRequests.first?.riderAsked, true, "\(settled): the rider's own")
+            expectEqual(world.posts.count, 0, "\(settled): and no file without a grant")
+        }
+        var waiting = stateWithRide()
+        let open = UUID()
+        waiting.ledger.update(rideID) { $0.requestID = open }
+        waiting.ledger.requestByRider(rideCandidate, authorizationID: authA, withoutMap: true, now: at(700))
+        expectEqual(waiting.ledger[rideID]?.requestID, open, "a tap on a waiting ride keeps the way to its grant")
+    }
+
+    /// G2: a wake too short for a file still delivers what is due and learns
+    /// the rides' states, and asks for no grant it would have to hand back.
+    static func testG2ReportsAndStatesNeedNoTimeForAFile() async {
+        var state = stateWithRide()
+        let sent = UUID()
+        state.ledger.note([.init(workoutID: sent, startDate: at(200), endDate: at(300), activeDuration: 90,
+                                 distanceMeters: 500)], settings: state.settings, now: at(400))
+        state.ledger.startSend(sent, sendID: sendOne, attempt: 1, externalID: rideExternalID, now: at(500))
+        state.ledger.recordOutcome(sent, StravaRidePendingReport(outcome: .beingConfirmed, uploadID: "5", madeAt: at(500)))
+        let (keeper, _, folder) = keeperWith(state)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let world = UploadWorld()
+        world.mayStart = false
+        world.onReport(.success(serverAnswer(.beingConfirmed, at: world.now)))
+        world.onStates(.success(StravaRideStatesAnswer(authorizationID: authA, rides: [
+            (sent, serverAnswer(.alreadyOnStrava, at: world.now)),
+        ])))
+        let blocker = await keeper.runPass(connection: connectedA, look: false, environment: world.environment())
+        expectEqual(blocker, .notNow, "the file waits for a longer wake")
+        expectEqual(world.calls, ["report", "states"], "the light work is done and no grant is asked for")
+        expectEqual(keeper.state.ledger[sent]?.state, .done, "the server's word arrived")
+        expectEqual(keeper.state.ledger[rideID]?.state, .pending, "the other ride waits as it was")
+        expectEqual(keeper.state.ledger[rideID]?.requestID, nil, "with no request open")
+
+        // Cancelled (expired): nothing at all is started.
+        world.mayStart = true
+        let environment = world.environment()
+        let cancelled = Task { () -> StravaRideUploadBlocker? in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await keeper.runPass(connection: connectedA, look: false, environment: environment)
+        }
+        expectEqual(await cancelled.value, .notNow, "an expired wake stops")
+        expectEqual(world.calls, ["report", "states"], "before any call")
+    }
+
+    static func testG2WhatABackgroundWakeReports() {
+        for done in [nil, StravaRideUploadBlocker.notNow, .uploadPaused, .notConnected] {
+            expect(StravaUploadExecution.didItsWork(done), "\(String(describing: done)): the wake did its work")
+        }
+        for missed in [StravaRideUploadBlocker.waiting, .storage, .phoneLocked, .connectionChanged] {
+            expect(!StravaUploadExecution.didItsWork(missed), "\(missed): it did not")
+        }
+    }
+
+    /// G3: the file went out under account A and its report is delivered
+    /// under B. The server says only "needs the rider's OK"; what the phone
+    /// saw decides, and nothing uncertain waits to be sent.
+    static func testG3AReportFromTheEarlierAccountKeepsItsEvidence() async {
+        let expected: [(StravaRideSendOutcome, StravaRideUploadState, [StravaRideUploadAction])] = [
+            (.neverStarted, .heldForRider, [.chooseAccount]),
+            (.rateLimited, .heldForRider, [.chooseAccount]),
+            (.onStrava, .done, []),
+            (.deletedOnStrava, .deletedOnStrava, [.sendAgain]),
+            (.unclear, .couldNotConfirm, [.sendAgain]),
+            (.beingConfirmed, .couldNotConfirm, [.sendAgain]),
+            (.duplicate, .couldNotConfirm, [.sendAgain]),
+        ]
+        for (outcome, settled, actions) in expected {
+            let world = UploadWorld()
+            var state = stateWithRide()
+            state.ledger.startSend(rideID, sendID: sendOne, attempt: 1, externalID: rideExternalID, now: at(500))
+            state.ledger.recordOutcome(rideID, StravaRidePendingReport(outcome: outcome, activityID: "77", madeAt: at(500)))
+            state.reconcile(with: connectedB, now: at(600))
+            world.onReport(.success(needsRiderOK(now: nil, at: world.now)))
+            let blocker = await StravaRideUploadRunner.run(&state, connection: connectedB, environment: world.environment())
+            expectEqual(blocker, nil, "\(outcome): B's own pass goes on")
+            let ride = state.ledger[rideID]
+            expectEqual(ride?.state, settled, "\(outcome): the phone's own evidence decides")
+            expectEqual(ride?.authorizationID, authA, "\(outcome): still a ride of A")
+            expectEqual(ride?.claim, nil, "\(outcome): nothing of A's shows under B")
+            expectEqual(ride?.row(at: world.now).actions, actions, "\(outcome): what the rider can do")
+            expectEqual(state.ledger.heldRides(currentAuthorizationID: authB).count, outcome.stravaTookNothing ? 1 : 0,
+                        "\(outcome): the question covers only what Strava did not take")
+            state.ledger.answerHeldRides(send: true, authorizationID: authB, now: world.now)
+            expectEqual(state.ledger.work(now: world.now, authorizationID: authB).count, outcome.stravaTookNothing ? 1 : 0,
+                        "\(outcome): Send moves nothing uncertain")
+        }
+    }
+
+    /// G3: a ride that may already be on Strava under A goes to B only on its
+    /// own Send again, which says both things the server asks for.
+    static func testG3AnUncertainRideAsksForItself() async {
+        var state = stateWithRide()
+        state.ledger.update(rideID) { $0.earlierSendStarted = true }
+        state.reconcile(with: connectedB, now: at(700))
+        expectEqual(state.ledger[rideID]?.state, .heldForRider, "held under B")
+        expectEqual(state.ledger.heldRides(currentAuthorizationID: authB).count, 0, "outside the question for all rides")
+        expectEqual(state.ledger[rideID]?.row(at: at(700)).actions, [.sendAgain], "its row warns of a duplicate")
+        expect(!state.ledger.answerHeldRides(send: true, authorizationID: authB, now: at(700)), "Send leaves it alone")
+        expect(!state.ledger.answerHeldRides(send: false, authorizationID: authB, now: at(700)), "so does Don't send")
+        expectEqual(state.ledger.requestByRider(rideCandidate, authorizationID: authB, now: at(700)), .needsAccountChoice,
+                    "Send again names the account first")
+        expectEqual(state.ledger.requestByRider(rideCandidate, authorizationID: authB, accountChosen: true, now: at(700)),
+                    .queued, "the rider's own answer for this ride")
+        let world = UploadWorld()
+        world.onSend(.success(grantAnswer(under: authB, at: world.now)))
+        world.onPost(201, #"{"id":5,"error":null}"#)
+        world.onReport(.success(serverAnswer(.beingConfirmed, at: world.now)))
+        await StravaRideUploadRunner.run(&state, connection: connectedB, environment: world.environment())
+        let request = world.sendRequests.first
+        expectEqual(request?.earlierSendStarted, true, "the server is told of the earlier send")
+        expectEqual(request?.riderAsked, true, "that the rider asked for this one")
+        expectEqual(request?.riderChoseAccount, true, "and chose the account")
+        expectEqual(world.posts.count, 1, "one file")
+
+        // Not sent before, declined or late: with an earlier send on record
+        // the row asks with the warning too.
+        for reason in [StravaRideUploadReason.nothingToSend, .waitedLongerThan90Days, .riderDeclinedAccount] {
+            for earlier in [false, true] {
+                var record = stateWithRide().ledger[rideID]!
+                record.earlierSendStarted = earlier
+                record.move(to: .failed, reason: reason, now: at(700))
+                expectEqual(record.row(at: at(700)).actions, [earlier ? .sendAgain : .upload], "\(reason) \(earlier)")
+            }
+        }
+    }
+
+    /// G4: the phone moved to account B while a pass of A ran. The send
+    /// request says so; the pass ends there, every waiting ride is held, and
+    /// Send without map still means without the map.
+    static func testG4AMismatchStopsThePassAndKeepsTheRequest() async {
+        for named in [authB, nil] {
+            let world = UploadWorld()
+            var state = stateWithRide()
+            let second = UUID()
+            state.ledger.note([.init(workoutID: second, startDate: at(200), endDate: at(300), activeDuration: 90,
+                                     distanceMeters: 500)], settings: state.settings, now: at(400))
+            state.ledger.requestByRider(rideCandidate, authorizationID: authA, withoutMap: true, now: at(400))
+            world.onSend(.success(needsRiderOK(now: named, at: world.now)))
+            world.onSend(.success(grantAnswer(sendTwo, at: world.now)))
+            let blocker = await StravaRideUploadRunner.run(&state, connection: connectedA, environment: world.environment())
+            expectEqual(blocker, .connectionChanged, "the pass was A's")
+            expectEqual(world.sendRequests.count, 1, "and asks for nothing more")
+            let held = state.ledger[rideID]
+            expectEqual(held?.state, .heldForRider, "held")
+            expectEqual(held?.sendWithoutMap, true, "still without its map")
+            expectEqual(held?.riderAsked, true, "still the rider's request")
+            guard named != nil else { continue }
+            expectEqual(state.lastAuthorizationID, authB, "the record moved over at once")
+            expectEqual(state.ledger[second]?.state, .heldForRider, "so did the other ride")
+            expect(!state.settings.automatic && state.settings.turnedOffByItself, "the switch was A's")
+            expectEqual(state.ledger.heldRides(currentAuthorizationID: authB).count, 2, "the question can be answered")
+
+            state.ledger.update(rideID) { $0.nextAttemptAt = at(5_000) }
+            state.ledger.answerHeldRides(send: true, authorizationID: authB, now: world.now)
+            expectEqual(state.ledger.work(now: world.now, authorizationID: authB).count, 2, "Send acts at once")
+            state.ledger.update(second) { $0.nextAttemptAt = at(5_000) }
+            // By now the route has arrived in Health.
+            let later = UploadWorld()
+            later.onSend(.success(grantAnswer(under: authB, at: later.now)))
+            later.onPost(201, #"{"id":5,"error":null}"#)
+            later.onReport(.success(serverAnswer(.beingConfirmed, at: later.now)))
+            await StravaRideUploadRunner.run(&state, connection: connectedB, environment: later.environment())
+            let file = postedFile(later.posts.first?.body)
+            expect(file.contains("<HeartRateBpm>"), "the ride went with its heart rate")
+            expect(!file.contains("<Position>"), "and without the route the rider left out")
+        }
+
+        // Back under its own account the lost request still finds its grant.
+        let world = UploadWorld()
+        var state = stateWithRide()
+        let open = UUID()
+        state.ledger.update(rideID) { $0.requestID = open }
+        world.onSend(.success(needsRiderOK(now: authB, at: world.now)))
+        await StravaRideUploadRunner.run(&state, connection: connectedA, environment: world.environment())
+        state.reconcile(with: connectedA, now: world.now)
+        expectEqual(state.ledger[rideID]?.state, .pending, "it goes on under A")
+        expectEqual(state.ledger[rideID]?.requestID, open, "with the same request")
+    }
+
+    /// G4: a report under a connection the phone has left ends the pass, and
+    /// does not send the ride on under the old account, also when another
+    /// ride's report went through just before.
+    static func testG4AStaleReportDoesNotFreeHeldRides() async {
+        var state = stateWithRide()
+        let second = UUID()
+        state.ledger.note([.init(workoutID: second, startDate: at(200), endDate: at(300), activeDuration: 90,
+                                 distanceMeters: 500)], settings: state.settings, now: at(400))
+        state.ledger.update(second) { $0.sendWithoutMap = true }
+        state.ledger.startSend(rideID, sendID: sendOne, attempt: 1, externalID: rideExternalID, now: at(500))
+        state.ledger.recordOutcome(rideID, StravaRidePendingReport(outcome: .beingConfirmed, uploadID: "5", madeAt: at(500)))
+        state.ledger.startSend(second, sendID: sendTwo, attempt: 1, externalID: rideExternalID, now: at(500))
+        state.ledger.recordOutcome(second, StravaRidePendingReport(outcome: .neverStarted, madeAt: at(500)))
+        let (keeper, _, folder) = keeperWith(state)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let world = UploadWorld()
+        world.onReport(.success(serverAnswer(.beingConfirmed, at: world.now)))
+        world.onReport(.success(needsRiderOK(now: nil, at: world.now)))
+        let blocker = await keeper.runPass(connection: connectedA, look: false, environment: world.environment())
+        expectEqual(blocker, .connectionChanged, "the connection is read again first")
+        expectEqual(world.calls, ["report", "report"], "nothing else goes out")
+        expectEqual(keeper.state.ledger[second]?.state, .heldForRider, "the ride stays held")
+        expectEqual(keeper.state.ledger[second]?.sendWithoutMap, true, "with the rider's choice")
+        expect(StravaUploadExecution.readsConnectionAgain(after: blocker, connection: connectedA), "the service does so")
+        keeper.mutate { $0.reconcile(with: connectedB, now: at(700)) }
+        expectEqual(keeper.state.ledger.heldRides(currentAuthorizationID: authB).map(\.workoutID), [second],
+                    "and the rider is asked about it alone")
+    }
+
+    /// G5: a dismissed notice stays away for its own ending only.
+    static func testG5ADismissedEndingStaysAway() {
+        func ending(_ id: String = authA, at seconds: TimeInterval = 100.1234, deleted: Bool = false) -> StravaConnectionEndingV1 {
+            StravaConnectionEndingV1(authorizationID: id, reason: .revoked, endedAt: at(seconds),
+                                     deletedAt: deleted ? at(seconds + 60) : nil)
+        }
+        var state = stateWithRide()
+        state.reconcile(with: connectedA, now: at(0))
+        state.reconcile(with: .notConnected, now: at(200))
+        expect(state.shows(ending()), "the ending of the last connection shows")
+        state.dismissedEnding = .init(ending())
+        expect(!state.shows(ending()), "not once dismissed")
+        let stored = StravaRideUploadStore.decode(try! StravaRideUploadStore.encoder.encode(state))
+        expect(!stored.shows(ending()), "nor after a restart")
+        expect(!stored.shows(ending(deleted: true)), "nor when its data is deleted later: the same ending")
+        expect(stored.shows(ending(at: 900)), "a later ending of the same connection shows")
+        var next = stored
+        next.reconcile(with: connectedB, now: at(1_000))
+        expect(!next.shows(ending(at: 900)), "a phone that moved on is not told about A again")
+        expect(next.shows(ending(authB, at: 1_200)), "but about B when B ends")
+        expect(!StravaRideUploadStoredState().shows(ending()), "a cleared record brings nothing back")
+        // A record written before the notice could be dismissed.
+        var json = try! JSONSerialization.jsonObject(with: StravaRideUploadStore.encoder.encode(state)) as! [String: Any]
+        json["dismissedEnding"] = nil
+        let older = StravaRideUploadStore.decode(try! JSONSerialization.data(withJSONObject: json))
+        expectEqual(older.ledger.records.count, 1, "an older record is read as it was")
+        expect(older.shows(ending()), "with nothing dismissed")
+    }
+
+    /// G6: the buttons and the sender go by the same connection.
+    static func testG6ScreensAndSenderShareOneAnswer() {
+        var paused = connectedA
+        paused.uploadAvailable = false
+        var unconfirmed = connectedA
+        unconfirmed.mayUpload = false
+        expect(connectedA.requestProblem == nil && !connectedA.isPaused, "a request goes")
+        expect(paused.requestProblem == .uploadPaused && paused.isPaused, "paused, and shown as paused")
+        expect(unconfirmed.requestProblem == .needsSignIn && !unconfirmed.isPaused, "the rider signs in")
+        expect(StravaRideUploadConnection.notConnected.requestProblem == .needsSignIn
+                && !StravaRideUploadConnection.notConnected.isPaused, "unknown or not connected is no pause")
+        typealias Execution = StravaUploadExecution
+        expect(Execution.readsConnectionAgain(after: .uploadPaused, connection: connectedA), "a pause nobody knew of")
+        expect(!Execution.readsConnectionAgain(after: .uploadPaused, connection: paused), "not a known one")
+        expect(Execution.readsConnectionAgain(after: .notConnected, connection: connectedA), "nor connected any more")
+        expect(!Execution.readsConnectionAgain(after: .notConnected, connection: .notConnected), "nothing new")
+        for blocker in [nil, StravaRideUploadBlocker.waiting, .storage, .phoneLocked, .notNow] {
+            expect(!Execution.readsConnectionAgain(after: blocker, connection: connectedA), "\(String(describing: blocker))")
+        }
+    }
+
+    /// G7: the one recheck of an early empty ride has a pass scheduled in its
+    /// window, and what is scheduled ends with the window.
+    static func testG7AnEarlyEmptyRideIsScheduledInItsWindow() {
+        var state = stateWithRide()
+        let settings = state.settings
+        expectEqual(state.ledger.nextRecheck(settings: settings, now: at(130)), nil, "a waiting ride needs none")
+        state.ledger.update(rideID) { $0.move(to: .failed, reason: .nothingToSend, now: at(125)) }
+        let ledger = state.ledger
+        func next(_ time: TimeInterval) -> Date? { ledger.nextRecheck(settings: settings, now: at(time)) }
+        expectEqual(next(130), at(180), "a minute after the ride")
+        expectEqual(next(120 + 1_799), at(180), "until its window ends")
+        expectEqual(next(120 + 1_800), nil, "and not after")
+        typealias Execution = StravaUploadExecution
+        for usual in [nil, 90, 900, 3_600] as [TimeInterval?] {
+            expectEqual(Execution.nextPass(usual: usual, recheck: next(130), now: at(130)), 51, "just after it opens")
+            expectEqual(Execution.nextPass(usual: usual, recheck: next(400), now: at(400)), 90, "no tight loop when it is open")
+            expectEqual(Execution.nextPass(usual: usual, recheck: next(2_000), now: at(2_000)), usual, "then as usual")
+        }
+        // The scheduled pass finds the window open and takes the ride once.
+        var taken = ledger
+        expect(taken.note([rideCandidate], settings: settings, now: at(181)), "the scheduled pass reads it again")
+        taken.update(rideID) { $0.move(to: .failed, reason: .nothingToSend, now: at(182)) }
+        expectEqual(taken.nextRecheck(settings: settings, now: at(183)), nil, "once")
+        // What the recheck would refuse is not scheduled either.
+        var off = settings
+        off.turnOff()
+        expectEqual(ledger.nextRecheck(settings: off, now: at(130)), nil, "not with the switch off")
+        for change: (inout StravaRideUploadRecord) -> Void in [
+            { $0.earlierSendStarted = true }, { $0.requestID = UUID() }, { $0.authorizationID = authB },
+            { $0.reason = .fileNotAccepted },
+        ] {
+            var other = ledger
+            other.update(rideID, change)
+            expectEqual(other.nextRecheck(settings: settings, now: at(130)), nil, "never a ride that may have left")
+            expect(!other.note([rideCandidate], settings: settings, now: at(181)), "as the recheck itself says")
+        }
+    }
+
+    /// G7: samples that arrive after the window go out on the rider's tap.
+    static func testG7LateSamplesCanBeSentByHand() async {
+        let world = UploadWorld()
+        world.now = at(2 * 3_600)
+        var state = stateWithRide()
+        state.ledger.update(rideID) { $0.move(to: .failed, reason: .nothingToSend, now: at(125)) }
+        await StravaRideUploadRunner.run(&state, connection: connectedA, environment: world.environment())
+        expectEqual(world.sendRequests.count, 0, "nothing goes by itself")
+        expectEqual(state.ledger[rideID]?.row(at: world.now).actions, [.upload], "the row offers Upload")
+
+        var empty = sampleRide()
+        empty.locations = []
+        empty.heartRates = []
+        world.health = .success(snapshot(empty, mark: .none, heartRate: false))
+        state.ledger.requestByRider(rideCandidate, authorizationID: authA, now: world.now)
+        await StravaRideUploadRunner.run(&state, connection: connectedA, environment: world.environment())
+        expectEqual(state.ledger[rideID]?.reason, .nothingToSend, "still empty: it says so again")
+        expectEqual(state.ledger.work(now: world.now, authorizationID: authA).count, 0, "and does not loop")
+
+        world.health = .success(snapshot())
+        state.ledger.requestByRider(rideCandidate, authorizationID: authA, now: world.now)
+        world.onSend(.success(grantAnswer(at: world.now)))
+        world.onPost(201, #"{"id":5,"error":null}"#)
+        world.onReport(.success(serverAnswer(.beingConfirmed, at: world.now)))
+        await StravaRideUploadRunner.run(&state, connection: connectedA, environment: world.environment())
+        expectEqual(world.posts.count, 1, "with its samples here it goes, once")
+        expectEqual(world.sendRequests.first?.earlierSendStarted, false, "as a first send")
+    }
+
+    /// G8: a distance Health does not know counts as 0 m, when a ride is
+    /// first taken and when it is read again.
+    static func testG8AnUnknownDistanceMeetsTheMinimum() {
+        for (minimum, distance, goes) in [
+            (500.0, nil as Double?, false), (500, 499.9, false), (500, 500, true), (0, nil, true), (0, 0, true),
+        ] {
+            var settings = StravaRideUploadSettings()
+            settings.turnOn(authorizationID: authA, now: at(-1))
+            settings.minimumDistanceMeters = minimum
+            let ride = StravaRideUploadCandidate(workoutID: rideID, startDate: at(0), endDate: at(120),
+                                                 activeDuration: 120, distanceMeters: distance)
+            let label = "minimum \(minimum), distance \(String(describing: distance))"
+            var ledger = StravaRideUploadLedger()
+            ledger.note([ride], settings: settings, now: at(121))
+            expectEqual(ledger[rideID]?.state, goes ? .pending : .skipped, "\(label): at first")
+            expectEqual(ledger[rideID]?.reason, goes ? nil : .belowMinimumDistance, "\(label): says why")
+            ledger.update(rideID) { $0.move(to: .failed, reason: .nothingToSend, now: at(123)) }
+            expectEqual(ledger.note([ride], settings: settings, now: at(300)), goes, "\(label): read again")
+        }
     }
 
     static func testRetentionAndForgottenRides() {

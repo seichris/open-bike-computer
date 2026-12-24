@@ -257,6 +257,13 @@ nonisolated struct StravaRideUploadSettings: Codable, Equatable, Sendable {
         automatic = false
         turnedOffByItself = true
     }
+
+    /// Why the minimums leave this ride out, or nil. A distance Health does
+    /// not know counts as 0 m, so only a minimum of zero lets it through.
+    func belowMinimum(_ candidate: StravaRideUploadCandidate) -> StravaRideUploadReason? {
+        if (candidate.distanceMeters ?? 0) < minimumDistanceMeters { return .belowMinimumDistance }
+        return candidate.activeDuration < minimumDurationSeconds ? .belowMinimumDuration : nil
+    }
 }
 
 /// What the server says about this phone's Strava connection, as upload needs it.
@@ -277,15 +284,31 @@ nonisolated struct StravaRideUploadConnection: Equatable, Sendable {
     /// Turning the switch on needs no sign-in only when the server would give
     /// this phone grants now.
     var switchNeedsSignIn: Bool { !(connected && authorizationID != nil && mayUpload) }
+
+    /// Connected, and the server's switch is off. A status not known yet is
+    /// not a pause.
+    var isPaused: Bool { connected && !uploadAvailable }
+
+    /// Why a rider's request cannot be taken now, or nil. Screens and sender
+    /// both ask here, so no button offers what the sender would drop.
+    var requestProblem: StravaRideRiderRequestResult? {
+        if switchNeedsSignIn { return .needsSignIn }
+        return uploadAvailable ? nil : .uploadPaused
+    }
 }
 
-/// What the rider answered to "Send them to the account connected now?".
+/// What became of the rider's tap on one ride.
 nonisolated enum StravaRideRiderRequestResult: Equatable, Sendable {
     case queued
     /// The ride belongs to another Strava authorization: ask the rider first.
     case needsAccountChoice
     /// Nothing to do: it is on its way, or on Strava.
     case nothingToDo
+    /// The server would give this phone no grant: the rider signs in first.
+    case needsSignIn
+    case uploadPaused
+    /// The record could not be stored, so nothing was queued.
+    case notStored
 }
 
 /// Every ride Bicino knows about for Strava, and the rules for moving one on.
@@ -339,18 +362,8 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
             guard candidate.endDate >= enabledSince, candidate.endDate <= now,
                   !endedInForgottenTime(candidate.endDate) else { continue }
             if let index = index(of: candidate.workoutID) {
-                // A Watch delivery can precede usable track points. Recheck
-                // only first-minute failures, once, within the normal sample
-                // wait window. Never reopen a grant or an attempted POST.
-                let old = records[index]
-                let cutoff = old.endDate.addingTimeInterval(60)
-                guard old.state == .failed, old.reason == .nothingToSend,
-                      old.authorizationID == authorizationID, old.endDate >= enabledSince,
-                      !old.earlierSendStarted, old.send == nil, old.requestID == nil,
-                      old.stateChangedAt < cutoff, now >= cutoff,
-                      now.timeIntervalSince(old.endDate) < StravaRidePieces.heartRateWaitSeconds,
-                      candidate.activeDuration >= settings.minimumDurationSeconds,
-                      (candidate.distanceMeters ?? 0) >= settings.minimumDistanceMeters else { continue }
+                guard let window = Self.recheckWindow(of: records[index], settings: settings),
+                      window.contains(now), settings.belowMinimum(candidate) == nil else { continue }
                 records[index].move(to: .pending, now: now)
                 changed = true
                 continue
@@ -369,16 +382,38 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
                 record.move(to: .skipped, reason: problem, now: now)
             } else if now.timeIntervalSince(candidate.endDate) > Self.unaskedRideSeconds {
                 record.move(to: .skipped, reason: .olderThan90Days, now: now)
-            } else if let distance = candidate.distanceMeters, distance < settings.minimumDistanceMeters {
-                record.move(to: .skipped, reason: .belowMinimumDistance, now: now)
-            } else if candidate.activeDuration < settings.minimumDurationSeconds {
-                record.move(to: .skipped, reason: .belowMinimumDuration, now: now)
+            } else if let problem = settings.belowMinimum(candidate) {
+                record.move(to: .skipped, reason: problem, now: now)
             }
             records.append(record)
             changed = true
         }
         if changed { prune(now: now) }
         return changed
+    }
+
+    /// When an early empty export is read from Health once more, or nil. A
+    /// Watch delivery can precede usable track points, so only a failure from
+    /// the ride's first minute counts, within the normal sample wait. Never
+    /// reopens a grant or an attempted POST.
+    private static func recheckWindow(
+        of record: StravaRideUploadRecord, settings: StravaRideUploadSettings
+    ) -> Range<Date>? {
+        let opens = record.endDate.addingTimeInterval(60)
+        guard settings.automatic, let enabledSince = settings.enabledSince,
+              record.state == .failed, record.reason == .nothingToSend,
+              record.authorizationID == settings.enabledAuthorizationID, record.endDate >= enabledSince,
+              !record.earlierSendStarted, record.send == nil, record.requestID == nil,
+              record.stateChangedAt < opens else { return nil }
+        return opens..<record.endDate.addingTimeInterval(StravaRidePieces.heartRateWaitSeconds)
+    }
+
+    /// When the next early empty export may be read again; in the past while
+    /// its window is open. Nil once every window has closed, so what is
+    /// scheduled from it ends by itself.
+    func nextRecheck(settings: StravaRideUploadSettings, now: Date) -> Date? {
+        records.compactMap { Self.recheckWindow(of: $0, settings: settings) }
+            .filter { $0.upperBound > now }.map(\.lowerBound).min()
     }
 
     /// Whether a ride that ended then belongs to the time whose records have
@@ -443,6 +478,10 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
              .otherActivity, .couldNotConfirm, .failed, .skipped:
             break
         }
+        // A settled ride's last request is over: replayed, the server would
+        // only repeat how it ended and the tap would do nothing. A waiting
+        // ride keeps its request, which still leads to the one open grant.
+        if Self.finishedStates.contains(record.state) { record.requestID = nil }
         if record.authorizationID != authorizationID {
             guard accountChosen else { return .needsAccountChoice }
             record.requestID = nil
@@ -460,9 +499,12 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
         return .queued
     }
 
-    /// The rides waiting for the rider's answer about the account connected now.
+    /// The rides waiting for the rider's answer about the account connected
+    /// now. One that may already be on Strava is not among them: a single
+    /// answer for many rides is no consent to a possible duplicate, so its
+    /// own row asks (**Send again**).
     func heldRides(currentAuthorizationID: String?) -> [StravaRideUploadRecord] {
-        records.filter { $0.state == .heldForRider && $0.authorizationID != currentAuthorizationID }
+        records.filter { $0.isHeld(from: currentAuthorizationID) }
     }
 
     /// The rider's answer for every held ride: **Send** binds them to the
@@ -470,13 +512,14 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
     @discardableResult
     mutating func answerHeldRides(send: Bool, authorizationID: String, now: Date) -> Bool {
         var changed = false
-        for index in records.indices
-        where records[index].state == .heldForRider && records[index].authorizationID != authorizationID {
+        for index in records.indices where records[index].isHeld(from: authorizationID) {
             if send {
                 records[index].requestID = nil
                 records[index].authorizationID = authorizationID
                 records[index].move(to: .pending, now: now)
                 records[index].riderChoseAccount = true
+                // A wait belonged to the other account.
+                records[index].nextAttemptAt = nil
             } else {
                 records[index].move(to: .failed, reason: .riderDeclinedAccount, now: now)
             }
@@ -573,12 +616,16 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
     /// The rides to ask the server about, newest first: every ride bound to
     /// the authorization connected now that the server may know. A ride that
     /// ended in the last five minutes waits for a later pass, since a phone
-    /// clock ahead of the server's would make the server refuse the list.
+    /// clock ahead of the server's would make the server refuse the list. A
+    /// waiting ride whose send request got no answer is left out: the list
+    /// would report this phone's own open grant as another phone's send,
+    /// and only repeating the request brings that grant back.
     func stateQueries(authorizationID: String, now: Date) -> [StravaRideUploadRecord] {
         let latestEnd = now.addingTimeInterval(-StravaRideServerAPI.rideEndAheadSeconds)
         return Array(records.filter {
             $0.authorizationID == authorizationID && $0.state != .skipped && $0.state != .heldForRider
                 && $0.send == nil && $0.endDate <= latestEnd
+                && ($0.requestID == nil || Self.finishedStates.contains($0.state))
                 && ($0.statesSkippedUntil.map { $0 <= now } ?? true)
                 && StravaRideServerAPI.rideTimesProblem(start: $0.startDate, end: $0.endDate) == nil
         }.sorted { $0.endDate > $1.endDate }.prefix(StravaRideServerAPI.maximumStateRides))
@@ -636,6 +683,18 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
                 // The rider's request has been answered by Strava.
                 record.riderAsked = false
                 record.riderChoseAccount = false
+                if answer.kind == .needsRiderOK {
+                    // The phone stands under another account, so the server
+                    // keeps what it knows with the account the file went to.
+                    // The phone's own evidence decides; the ride never waits
+                    // to be sent as if nothing had left.
+                    switch send.report?.outcome {
+                    case .onStrava: record.move(to: .done, now: now)
+                    case .deletedOnStrava: record.move(to: .deletedOnStrava, now: now)
+                    default: record.move(to: .couldNotConfirm, now: now)
+                    }
+                    return
+                }
             }
             record.apply(answer, now: now, fromStates: false)
         }
@@ -821,8 +880,15 @@ nonisolated extension StravaRideUploadRecord {
         case .tooOldToSendUnasked:
             move(to: .failed, reason: .waitedLongerThan90Days, now: now)
         case .needsRiderOK:
-            move(to: .heldForRider, now: now)
+            // Held, not settled: what the rider asked for stands for when it goes.
+            keepingRequest { $0.move(to: .heldForRider, now: now) }
         }
+    }
+
+    /// Held for the rider's answer to the question about the account
+    /// connected now, which covers every such ride at once.
+    fileprivate func isHeld(from currentAuthorizationID: String?) -> Bool {
+        state == .heldForRider && authorizationID != currentAuthorizationID && !earlierSendStarted
     }
 
     private static func claim(_ claim: StravaRideServerClaim, receivedAt: Date) -> StravaRideClaim {
@@ -884,7 +950,7 @@ nonisolated extension StravaRideUploadRecord {
         case .waitingForPermission:
             actions = [.reconnect]
         case .heldForRider:
-            actions = [.chooseAccount]
+            actions = [earlierSendStarted ? .sendAgain : .chooseAccount]
         case .done:
             // After its claim ran out it reads "Uploaded" and offers no send.
             break
@@ -894,8 +960,11 @@ nonisolated extension StravaRideUploadRecord {
             actions = [.sendAgain]
         case .failed:
             switch reason {
-            case .nothingToSend, .workoutNotInHealth, .fileTooLarge: break
-            case .waitedLongerThan90Days, .riderDeclinedAccount, .limitWaitedTooLong: actions = [.upload]
+            case .workoutNotInHealth, .fileTooLarge: break
+            case .nothingToSend, .waitedLongerThan90Days, .riderDeclinedAccount, .limitWaitedTooLong:
+                // Samples can reach Health late. A ride that may be on
+                // Strava already asks with the duplicate warning instead.
+                actions = [earlierSendStarted ? .sendAgain : .upload]
             default: actions = [.sendAgain]
             }
         case .skipped:
