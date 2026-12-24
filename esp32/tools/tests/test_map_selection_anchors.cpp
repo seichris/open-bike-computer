@@ -522,6 +522,213 @@ void testWriteFailureKeepsCallErrorsOnly() {
   }
 }
 
+// A rider may remove any map but the shown one. The recovery records drop the
+// removed map before its files go, and every other kept map stays a fallback.
+struct RetainedLibrary {
+  std::string root = tempRoot();
+  std::vector<map_transfer::InstalledMap> maps;
+  RetainedLibrary(std::initializer_list<const char *> sessions, const std::string &device = "") {
+    MapTransferInstaller installer(root); installer.setOperationDeviceID(device);
+    for (const auto *session : sessions) {
+      prepareReadyRoot(root, session); assert(installer.activateReadyStreamMap(session).ok);
+      maps.emplace_back(); assert(installer.readInstalledMap(session, maps.back()).ok);
+    }
+  }
+  ~RetainedLibrary() { std::filesystem::remove_all(root); }
+  const map_transfer::InstalledMap &map(const std::string &session) const {
+    for (const auto &map : maps) if (map.sessionId == session) return map;
+    assert(!"unknown map"); return maps.front();
+  }
+  map_transfer::InstallStatus remove(const MapTransferInstaller &installer,
+                                     const std::string &session) const {
+    return installer.removeInstalledMap(session, map(session).manifestReceipt, maps.back().root);
+  }
+};
+
+// The selection and its fallback, written "current<previous".
+std::string selectionNames(const std::string &json) {
+  const auto root = tempRoot();
+  assert(::system(("mkdir -p " + root + "/VECTMAP").c_str()) == 0);
+  writeFile(root + "/VECTMAP/active-map.json", json);
+  ActiveMapSelection selection;
+  assert(MapTransferInstaller(root).readActiveMap(selection).ok);
+  std::filesystem::remove_all(root);
+  return selection.sessionId + "<" + selection.previousSessionId;
+}
+std::string anchorNames(const std::string &root, unsigned slot) {
+  anchor::Record record;
+  assert(anchor::decode(readFile(root + "/VECTMAP/.selection-anchor-" + std::to_string(slot)), record) ==
+         anchor::Decode::Valid);
+  return selectionNames(record.selection);
+}
+
+void testRemovingKeptMapsPromotesTheNextFallback() {
+  const RetainedLibrary library{"one", "two", "three", "four"};
+  const auto &root = library.root;
+  const auto pointer = root + "/VECTMAP/active-map.json";
+  MapTransferInstaller installer(root);
+  assert(selectionNames(readFile(pointer)) == "four<three");
+  // Newest anchor in slot 0. The shown map itself is never removable.
+  assert(anchorNames(root, 0) == "three<two" && anchorNames(root, 1) == "two<one");
+  assert(library.remove(installer, "four").code == "library_in_use");
+
+  const auto recoversShownMap = [&](const std::string &names) {
+    const auto saved = readFile(pointer);
+    assert(selectionNames(saved) == names);
+    assert(::unlink(pointer.c_str()) == 0);
+    assert(installer.recoverInterruptedActivation().code == "recovered_anchor");
+    assert(readFile(pointer) == saved);
+  };
+  assert(library.remove(installer, "three").ok);
+  assert(!exists(root + "/VECTMAP/.maps/three") && !exists(root + "/VECTMAP/.maps/.removing-three"));
+  assert(anchorNames(root, 1) == "four<two" && anchorNames(root, 0) == "two<one");
+  recoversShownMap("four<two");
+  assert(library.remove(installer, "two").ok);
+  recoversShownMap("four<one");
+  // The last fallback goes only because the rider asked for exactly that.
+  assert(library.remove(installer, "one").ok);
+  assert(anchorNames(root, 0) == "four<" && anchorNames(root, 1) == "four<");
+  recoversShownMap("four<");
+  // A read error then has no other map to return to, but loses nothing.
+  assert(installer.rollbackActiveMap("four").code == "active_cleared" && !exists(pointer));
+  assert(installer.recoverInterruptedActivation().code == "recovered_anchor");
+  assert(selectionNames(readFile(pointer)) == "four<");
+  assert(readFile(root + library.map("four").root + "/+0000+0000/0.fmb") == kPayload0);
+
+  // Later installs build their recovery on the rewritten records.
+  prepareReadyRoot(root, "five"); assert(installer.activateReadyStreamMap("five").ok);
+  assert(selectionNames(readFile(pointer)) == "five<four");
+  assert(installer.rollbackActiveMap("five").ok);
+  assert(selectionNames(readFile(pointer)) == "four<");
+}
+
+void testRemovalKeepsTheFallbackWhileItIsNeeded() {
+  const RetainedLibrary library{"one", "two", "three"};
+  const auto &root = library.root;
+  const auto pointer = root + "/VECTMAP/active-map.json";
+  const auto before = readFile(pointer);
+  const auto slot0 = readFile(root + "/VECTMAP/.selection-anchor-0");
+  const auto slot1 = readFile(root + "/VECTMAP/.selection-anchor-1");
+  const auto refused = [&](const map_transfer::InstallStatus &status, const char *code) {
+    assert(!status.ok && status.code == code);
+    assert(readFile(pointer) == before && readFile(root + "/VECTMAP/.selection-anchor-0") == slot0 &&
+           readFile(root + "/VECTMAP/.selection-anchor-1") == slot1);
+    for (const auto &map : library.maps) assert(exists(root + map.root + "/+0000+0000/0.fmb"));
+  };
+  MapTransferInstaller installer(root);
+  // No map is shown, or another one than the selection names.
+  for (const auto *session : {"one", "two"}) {
+    const auto &receipt = library.map(session).manifestReceipt;
+    refused(installer.removeInstalledMap(session, receipt), "library_in_use");
+    refused(installer.removeInstalledMap(session, receipt, library.map("one").root), "library_in_use");
+  }
+  // An open activation may still need its predecessor.
+  const auto journal = root + "/VECTMAP/.activation-transaction.json";
+  writeFile(journal, "{");
+  refused(library.remove(installer, "two"), "library_busy");
+  assert(::unlink(journal.c_str()) == 0);
+  // Evidence this firmware cannot read is never rewritten.
+  auto future = slot1; future[future.find("/1") + 1] = '2';
+  writeFile(root + "/VECTMAP/.selection-anchor-1", future);
+  assert(library.remove(installer, "two").code == "library_in_use");
+  assert(readFile(pointer) == before && readFile(root + "/VECTMAP/.selection-anchor-1") == future);
+  writeFile(root + "/VECTMAP/.selection-anchor-1", slot1);
+  // The selected map lost a file: its fallback is about to be needed.
+  const auto payload = root + library.map("three").root + "/+0000+0000/0.fmb";
+  writeFile(payload, "damaged");
+  refused(library.remove(installer, "two"), "library_in_use");
+  writeFile(payload, kPayload0);
+  assert(library.remove(installer, "two").ok);
+}
+
+void testRemovalSkipsDamagedFallbacks() {
+  const RetainedLibrary library{"one", "two", "three", "four"};
+  writeFile(library.root + library.map("two").root + "/+0000+0000/0.fmb", "damaged");
+  MapTransferInstaller installer(library.root);
+  assert(library.remove(installer, "three").ok);
+  assert(selectionNames(readFile(library.root + "/VECTMAP/active-map.json")) == "four<one");
+  // The damaged map no longer backs anything up, so it can go as well.
+  assert(library.remove(installer, "two").ok);
+  assert(library.remove(installer, "one").ok);
+}
+
+// Another board's anchors keep nothing and are replaced one slot at a time.
+void testRemovalOnMovedCard() {
+  const std::string deviceA(32, 'a'), deviceB(32, 'b');
+  const RetainedLibrary library({"one", "two", "three"}, deviceA);
+  MapTransferInstaller boardB(library.root); boardB.setOperationDeviceID(deviceB);
+  // The card's pointer names "two"; both anchors belong to board A.
+  assert(library.remove(boardB, "two").ok);
+  const auto pointer = library.root + "/VECTMAP/active-map.json";
+  const auto saved = readFile(pointer);
+  assert(selectionNames(saved) == "three<");
+  assert(::unlink(pointer.c_str()) == 0);
+  assert(boardB.recoverInterruptedActivation().code == "recovered_anchor");
+  assert(readFile(pointer) == saved);
+}
+
+// Power can go at every write of the records and of the files. The shown map
+// stays selected, no record that recovery reads needs the removed files, and
+// the same removal then completes.
+void testRemovalPowerCuts() {
+  size_t total = 0;
+  for (const bool rejectReplace : {false, true})
+  for (const bool pair : {false, true}) {
+    const auto baseline = pair ? std::unique_ptr<RetainedLibrary>(new RetainedLibrary{"three", "four"})
+        : std::unique_ptr<RetainedLibrary>(new RetainedLibrary{"one", "two", "three", "four"});
+    const auto clone = [&]() {
+      const auto root = tempRoot();
+      std::filesystem::copy(baseline->root, root, std::filesystem::copy_options::recursive |
+                            std::filesystem::copy_options::overwrite_existing);
+      return root;
+    };
+    for (const auto &target : baseline->maps) {
+      if (target.sessionId == "four") continue;
+      const auto probeRoot = clone(); MutationCrashInstaller probe(probeRoot, SIZE_MAX, rejectReplace);
+      assert(baseline->remove(probe, target.sessionId).ok);
+      total += probe.mutations;
+      for (size_t cut = 0; cut < probe.mutations; ++cut) {
+        const auto root = clone(); MutationCrashInstaller interrupted(root, cut, rejectReplace);
+        bool reached = false;
+        try { (void)baseline->remove(interrupted, target.sessionId); }
+        catch (const SimulatedInstallerPowerCut &) { interrupted.restoreCutImage(); reached = true; }
+        assert(reached);
+        // Power can also go again during the recovery that follows.
+        for (size_t pass = 0; pass < 3; ++pass) {
+          MutationCrashInstaller recovery(root, pass, rejectReplace);
+          try { (void)recovery.recoverInterruptedActivation(); }
+          catch (const SimulatedInstallerPowerCut &) { recovery.restoreCutImage(); }
+        }
+        MapTransferInstaller installer(root);
+        const auto pointer = root + "/VECTMAP/active-map.json";
+        const auto intact = [&]() {
+          assert(installer.recoverInterruptedActivation().ok);
+          ActiveMapSelection active; assert(installer.readActiveMap(active).ok);
+          assert(active.sessionId == "four");
+          assert(readFile(root + active.root + "/+0000+0000/0.fmb") == kPayload0);
+          assert(active.previousRoot.empty() || exists(root + active.previousRoot + "/+0000+0000/0.fmb"));
+        };
+        intact();
+        const bool filesPresent = exists(root + target.root);
+        if (!filesPresent) {
+          // The files went, so both ways to recover work without them.
+          assert(::unlink(pointer.c_str()) == 0);
+          intact();
+        }
+        assert(installer.pruneObsoleteInstalledMaps());
+        if (filesPresent) assert(baseline->remove(installer, target.sessionId).ok);
+        intact();
+        assert(!exists(root + target.root) && !exists(root + "/VECTMAP/.maps/.removing-" + target.sessionId));
+        for (const auto &map : baseline->maps)
+          assert(map.sessionId == target.sessionId || exists(root + map.root + "/+0000+0000/0.fmb"));
+        std::filesystem::remove_all(root);
+      }
+      std::filesystem::remove_all(probeRoot);
+    }
+  }
+  std::cout << "kept-map removal cuts=" << total << "\n";
+}
+
 }
 int main() {
   testInvalidJournalAndMissingSelectionRecoverWithoutRecursion();
@@ -536,5 +743,10 @@ int main() {
   testMetadataAvoidsDirectSectorWrites();
   testSavedMapSelectionVerifiesRollbackBeforeSwitching();
   testWriteFailureKeepsCallErrorsOnly();
+  testRemovingKeptMapsPromotesTheNextFallback();
+  testRemovalKeepsTheFallbackWhileItIsNeeded();
+  testRemovalSkipsDamagedFallbacks();
+  testRemovalOnMovedCard();
+  testRemovalPowerCuts();
   std::cout << "selection anchor validation/recovery tests passed\n";
 }

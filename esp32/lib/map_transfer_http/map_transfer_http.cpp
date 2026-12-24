@@ -891,11 +891,19 @@ void MapTransferHttpServer::executeLibraryTask() try {
     if (!settled.ok && policyError.empty()) policyError = settled.code;
   }
   if (result.ok && action == "remove") {
+    // A map kept for recovery can go once the renderer shows the selected map.
+    std::string shownRoot;
     { StateGuard guard(*this);
       if (selectionHealth_.root == "/VECTMAP/.maps/" + session)
         result = {false, "library_in_use", "live renderer still uses this map"};
+      else if (selectionHealth_.state == "ready" && !pendingRendererAcknowledgement_)
+        shownRoot = selectionHealth_.root;
     }
-    if (result.ok) result = installer_.removeInstalledMap(session, receipt);
+    if (result.ok) {
+      installer_.clearStorageWriteFailure();
+      result = installer_.removeInstalledMap(session, receipt, shownRoot);
+      recordStorageWriteFailure(result.ok ? "library_removed" : result.code.c_str());
+    }
   }
   std::vector<InstalledMap> maps, known;
   InstallStatus inventory{true, "ok", ""};

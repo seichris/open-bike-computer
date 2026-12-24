@@ -4246,7 +4246,8 @@ InstallStatus MapTransferInstaller::selectInstalledMap(
 }
 
 InstallStatus MapTransferInstaller::removeInstalledMap(
-    const std::string &sessionId, const std::string &receipt) const {
+    const std::string &sessionId, const std::string &receipt,
+    const std::string &shownRoot) const {
   if (hasInterruptedActivation()) return fail("library_busy", "map activation needs recovery");
   // Removal needs the exact identity, not the payload: a damaged map goes too.
   InstalledMap map;
@@ -4255,8 +4256,13 @@ InstallStatus MapTransferInstaller::removeInstalledMap(
   if (receipt != map.manifestReceipt) return fail("library_identity", "map version changed");
   ActiveMapSelection selected; status = readActiveMap(selected);
   if (!status.ok && status.code != "active_missing") return status;
-  if (map.root == selected.root || map.root == selected.previousRoot || selectionAnchorProtectsRoot(map.root))
-    return fail("library_in_use", "map is selected or retained for recovery");
+  if (map.root == selected.root) return fail("library_in_use", "map is selected");
+  if (map.root == selected.previousRoot || selectionAnchorProtectsRoot(map.root)) {
+    if (selected.root.empty() || selected.root != shownRoot)
+      return fail("library_in_use", "map is retained until the selected map is shown");
+    status = releaseRetainedMap(map.root);
+    if (!status.ok) return status;
+  }
   const auto source = joinPath(storageRoot_, map.root);
   const auto tombstone = joinPath(storageRoot_, "/VECTMAP/.maps/.removing-" + sessionId);
   if (!removeTree(tombstone) || renameStoragePath(source.c_str(), tombstone.c_str()) != 0)
@@ -5164,12 +5170,45 @@ bool MapTransferInstaller::selectionAnchorProtectsRoot(const std::string &root) 
   return false;
 }
 
-bool MapTransferInstaller::persistPredecessorAnchor(const ActiveMapSelection &incoming) const {
-  // Same-root refreshes and rollback writes cannot bless a provisional map as
-  // a predecessor. Only preserve the canonical predecessor explicitly named
-  // by a replacement transaction; never scan ready roots to manufacture one.
-  uint64_t highest=0, foreign=0; unsigned newest=1;
-  std::string latest;
+// The canonical bytes of the pointer and of the selection inside an anchor.
+__attribute__((noinline)) static std::string activeMapText(const ActiveMapSelection &selection) {
+  std::string json = std::string("{\"mapId\":\"") +
+                     jsonEscape(selection.mapId) + "\",\"sessionId\":\"" +
+                     jsonEscape(selection.sessionId) + "\",\"root\":\"" +
+                     jsonEscape(selection.root) + "\"" +
+                     targetMetadataJson(selection.target, "");
+  if (!selection.previousRoot.empty()) {
+    json += ",\"previousMapId\":\"" + jsonEscape(selection.previousMapId) +
+            "\",\"previousSessionId\":\"" +
+            jsonEscape(selection.previousSessionId) + "\",\"previousRoot\":\"" +
+            jsonEscape(selection.previousRoot) + "\"" +
+            targetMetadataJson(selection.previousTarget, "previous");
+    if (!selection.previousManifestReceipt.empty()) {
+      json += ",\"previousManifestReceipt\":\"" +
+              selection.previousManifestReceipt +
+              "\",\"previousSignedManifestReceipt\":\"" +
+              selection.previousSignedManifestReceipt + "\"";
+    }
+  }
+  if (!selection.manifestReceipt.empty()) {
+    json += ",\"manifestReceipt\":\"" + selection.manifestReceipt +
+            "\",\"signedManifestReceipt\":\"" +
+            selection.signedManifestReceipt + "\"";
+  }
+  json += "}\n";
+  return json;
+}
+
+// What both anchor slots say to this board. Unreadable, newer-schema or
+// contradicting evidence fails the read; no caller may write over it.
+struct MapTransferInstaller::AnchorSlots {
+  uint64_t highest=0, foreign=0;
+  unsigned newest=1;
+  // This board's own selection text per slot, empty for any other content.
+  std::string selection[2];
+};
+
+bool MapTransferInstaller::readAnchorSlots(AnchorSlots &slots) const {
   for(unsigned slot=0;slot<2;++slot) {
     std::string bytes;
     const auto path=joinPath(storageRoot_,"/VECTMAP/.selection-anchor-"+std::to_string(slot));
@@ -5195,49 +5234,34 @@ bool MapTransferInstaller::persistPredecessorAnchor(const ActiveMapSelection &in
     // board's anchors replace them one slot at a time and are numbered above
     // them, so recovery uses this board's anchor from its first selection on.
     if(!record.device.empty() && record.device!=operationDeviceID_) {
-      foreign=std::max(foreign,record.sequence);
+      slots.foreign=std::max(slots.foreign,record.sequence);
       continue;
     }
-    if(record.sequence==highest && record.selection!=latest) {
+    if(record.sequence==slots.highest && record.selection!=slots.selection[slots.newest]) {
       noteStorageWriteFailure("anchor_slot_duplicate", 0);
       return false;
     }
-    if(record.sequence>highest) { highest=record.sequence; newest=slot; latest=record.selection; }
+    if(record.sequence>slots.highest) { slots.highest=record.sequence; slots.newest=slot; }
+    slots.selection[slot]=std::move(record.selection);
   }
-  if (incoming.previousRoot.empty() || incoming.previousRoot==incoming.root) return true;
-  struct Workspace { ActiveMapSelection prior; ReadyStreamMap ready; };
-  const auto workspace = makeActivationWorkspace<Workspace>();
-  auto &prior = workspace->prior;
-  if (!readActiveMap(prior).ok || prior.root!=incoming.previousRoot ||
-      prior.mapId!=incoming.previousMapId || prior.manifestReceipt!=incoming.previousManifestReceipt ||
-      prior.signedManifestReceipt!=incoming.previousSignedManifestReceipt) return true;
-  // Unsigned legacy /VECTMAP state is not invented into a verified anchor.
-  if (!anchorSelectionVerified(prior)) return true;
-  std::string selection;
-  errno=0;
-  if (!readTextFile(joinPath(storageRoot_,kActiveMapFile),selection,kActiveMapBytes)) {
-    noteStorageWriteFailure("anchor_active_read", errno);
-    return false;
+  return true;
+}
+
+// Overwrites one slot in place. No rename or backup deletion can destroy the
+// other verified record. Readback proves consistency, NOT SD persistence.
+bool MapTransferInstaller::writeSelectionAnchor(
+    unsigned slot, uint64_t sequence, const std::string &sessionId,
+    const std::string &selection) const {
+  std::string bytes;
+  {
+    const auto ready = makeActivationWorkspace<ReadyStreamMap>();
+    if (!readReadyStreamMap(sessionId,*ready).ok) {
+      noteStorageWriteFailure("anchor_ready", 0);
+      return false;
+    }
+    bytes=selection_anchor::encode({sequence,operationDeviceID_,ready->operationID,selection});
   }
-  // Anchors keep the size older firmware reads, or a downgrade would fail
-  // every activation. A larger predecessor keeps journal and backup recovery.
-  if (selection.size()>selection_anchor::kMaximumSelectionBytes) return true;
-  if (highest>foreign && latest==selection) return true;
-  const auto sequence=std::max(highest,foreign);
-  if (sequence==std::numeric_limits<uint64_t>::max()) {
-    noteStorageWriteFailure("anchor_sequence", 0);
-    return false;
-  }
-  auto &ready = workspace->ready;
-  if (!readReadyStreamMap(prior.sessionId,ready).ok) {
-    noteStorageWriteFailure("anchor_ready", 0);
-    return false;
-  }
-  selection_anchor::Record record{sequence+1,operationDeviceID_,ready.operationID,selection};
-  const auto bytes=selection_anchor::encode(record);
-  const auto path=joinPath(storageRoot_,"/VECTMAP/.selection-anchor-"+std::to_string(newest^1U));
-  // Write only the older/inactive slot. No rename/backup deletion can destroy
-  // the other verified record. Readback proves consistency, NOT SD persistence.
+  const auto path=joinPath(storageRoot_,"/VECTMAP/.selection-anchor-"+std::to_string(slot));
   if (bytes.empty()) {
     noteStorageWriteFailure("anchor_encode", 0);
     return false;
@@ -5257,6 +5281,126 @@ bool MapTransferInstaller::persistPredecessorAnchor(const ActiveMapSelection &in
       selection_anchor::decode(readback,decoded)==selection_anchor::Decode::Valid;
   if (!consistent) noteStorageWriteFailure("anchor_readback", 0);
   return consistent;
+}
+
+bool MapTransferInstaller::persistPredecessorAnchor(const ActiveMapSelection &incoming) const {
+  // Same-root refreshes and rollback writes cannot bless a provisional map as
+  // a predecessor. Only preserve the canonical predecessor explicitly named
+  // by a replacement transaction; never scan ready roots to manufacture one.
+  AnchorSlots slots;
+  if (!readAnchorSlots(slots)) return false;
+  if (incoming.previousRoot.empty() || incoming.previousRoot==incoming.root) return true;
+  const auto workspace = makeActivationWorkspace<ActiveMapSelection>();
+  auto &prior = *workspace;
+  if (!readActiveMap(prior).ok || prior.root!=incoming.previousRoot ||
+      prior.mapId!=incoming.previousMapId || prior.manifestReceipt!=incoming.previousManifestReceipt ||
+      prior.signedManifestReceipt!=incoming.previousSignedManifestReceipt) return true;
+  // Unsigned legacy /VECTMAP state is not invented into a verified anchor.
+  if (!anchorSelectionVerified(prior)) return true;
+  std::string selection;
+  errno=0;
+  if (!readTextFile(joinPath(storageRoot_,kActiveMapFile),selection,kActiveMapBytes)) {
+    noteStorageWriteFailure("anchor_active_read", errno);
+    return false;
+  }
+  // Anchors keep the size older firmware reads, or a downgrade would fail
+  // every activation. A larger predecessor keeps journal and backup recovery.
+  if (selection.size()>selection_anchor::kMaximumSelectionBytes) return true;
+  if (slots.highest>slots.foreign && slots.selection[slots.newest]==selection) return true;
+  const auto sequence=std::max(slots.highest,slots.foreign);
+  if (sequence==std::numeric_limits<uint64_t>::max()) {
+    noteStorageWriteFailure("anchor_sequence", 0);
+    return false;
+  }
+  return writeSelectionAnchor(slots.newest^1U,sequence+1,prior.sessionId,selection);
+}
+
+InstallStatus MapTransferInstaller::releaseRetainedMap(const std::string &root) const {
+  struct Workspace {
+    ActiveMapSelection active, record, candidate, older;
+    const ActiveMapSelection none;
+    std::vector<ActiveMapSelection> kept;
+    AnchorSlots slots;
+    std::string first, second;
+  };
+  const auto workspace = makeActivationWorkspace<Workspace>();
+  auto &active = workspace->active;
+  auto &kept = workspace->kept;
+  auto &slots = workspace->slots;
+  // The predecessor that a selection names, as a selection of its own.
+  const auto &none = workspace->none;
+  const auto predecessor = [&none](const ActiveMapSelection &selection, ActiveMapSelection &result) {
+    result = none;
+    result.mapId = selection.previousMapId; result.sessionId = selection.previousSessionId;
+    result.root = selection.previousRoot; result.target = selection.previousTarget;
+    result.manifestReceipt = selection.previousManifestReceipt;
+    result.signedManifestReceipt = selection.previousSignedManifestReceipt;
+  };
+  const auto setPredecessor = [](ActiveMapSelection &selection, const ActiveMapSelection &value) {
+    selection.previousMapId = value.mapId; selection.previousSessionId = value.sessionId;
+    selection.previousRoot = value.root; selection.previousTarget = value.target;
+    selection.previousManifestReceipt = value.manifestReceipt;
+    selection.previousSignedManifestReceipt = value.signedManifestReceipt;
+  };
+  const auto status = readActiveMap(active);
+  if (!status.ok) return status;
+  if (!readAnchorSlots(slots)) return fail("library_in_use", "recovery records are not readable");
+  const bool pointerNamesRoot = active.previousRoot == root;
+  auto &candidate = workspace->candidate;
+  predecessor(active, candidate);
+  setPredecessor(active, none);
+  // Without the removed map, recovery depends on the selected one.
+  if (!anchorSelectionVerified(active))
+    return fail("library_in_use", "selected map may still need its fallback");
+  // Newest first: the maps that stay kept. One that recovery could not use
+  // backs nothing up.
+  const auto keep = [&]() {
+    if (candidate.root.empty() || candidate.root == root || candidate.root == active.root) return;
+    for (const auto &map : kept) if (map.root == candidate.root) return;
+    if (anchorSelectionVerified(candidate)) kept.push_back(candidate);
+  };
+  auto &record = workspace->record;
+  keep();
+  bool namesRoot[2] = {};
+  for (const unsigned slot : {slots.newest, slots.newest ^ 1U}) {
+    if (slots.selection[slot].empty() || !parseActiveMapText(slots.selection[slot], record).ok) continue;
+    namesRoot[slot] = record.root == root || record.previousRoot == root;
+    predecessor(record, workspace->older);
+    candidate = record; setPredecessor(candidate, none);
+    keep();
+    candidate = workspace->older;
+    keep();
+  }
+  auto &first = workspace->first;
+  auto &second = workspace->second;
+  if (!kept.empty()) setPredecessor(active, kept[0]);
+  first = activeMapText(active);
+  if (kept.size() > 1) {
+    record = kept[0]; setPredecessor(record, kept[1]);
+    second = activeMapText(record);
+  } else {
+    second = first;
+  }
+  const auto sequence = std::max(slots.highest, slots.foreign);
+  if (first.size() > selection_anchor::kMaximumSelectionBytes ||
+      second.size() > selection_anchor::kMaximumSelectionBytes ||
+      sequence > std::numeric_limits<uint64_t>::max() - 2)
+    return fail("library_in_use", "recovery records cannot be rewritten");
+  // The newest record names the selected map itself, so that a pointer lost in
+  // any later step comes back unchanged. Until it is complete, the other slot
+  // and the pointer still name files that are all present.
+  const unsigned older = slots.newest ^ 1U;
+  if (!writeSelectionAnchor(older, sequence + 2, active.sessionId, first) ||
+      (namesRoot[slots.newest] &&
+       !writeSelectionAnchor(slots.newest, sequence + 1,
+                             kept.size() > 1 ? kept[0].sessionId : active.sessionId, second)))
+    return fail("library_remove", "could not release the map from recovery");
+  if (!pointerNamesRoot) return {true, "ok", ""};
+  if (writeActiveMap(active)) return {true, "ok", ""};
+  // A failed readback is ambiguous. The selection is the same either way, and
+  // the map's files stay until a retry has written every record.
+  const auto recovered = recoverActiveSelection();
+  return recovered.ok ? fail("library_remove", "could not release the map from the selection") : recovered;
 }
 
 InstallStatus MapTransferInstaller::recoverSelectionAnchor() const {
@@ -5350,30 +5494,7 @@ bool MapTransferInstaller::writeActiveMap(
 
 bool MapTransferInstaller::writeCanonicalActiveMap(
     const ActiveMapSelection &selection) const {
-  std::string json = std::string("{\"mapId\":\"") +
-                     jsonEscape(selection.mapId) + "\",\"sessionId\":\"" +
-                     jsonEscape(selection.sessionId) + "\",\"root\":\"" +
-                     jsonEscape(selection.root) + "\"" +
-                     targetMetadataJson(selection.target, "");
-  if (!selection.previousRoot.empty()) {
-    json += ",\"previousMapId\":\"" + jsonEscape(selection.previousMapId) +
-            "\",\"previousSessionId\":\"" +
-            jsonEscape(selection.previousSessionId) + "\",\"previousRoot\":\"" +
-            jsonEscape(selection.previousRoot) + "\"" +
-            targetMetadataJson(selection.previousTarget, "previous");
-    if (!selection.previousManifestReceipt.empty()) {
-      json += ",\"previousManifestReceipt\":\"" +
-              selection.previousManifestReceipt +
-              "\",\"previousSignedManifestReceipt\":\"" +
-              selection.previousSignedManifestReceipt + "\"";
-    }
-  }
-  if (!selection.manifestReceipt.empty()) {
-    json += ",\"manifestReceipt\":\"" + selection.manifestReceipt +
-            "\",\"signedManifestReceipt\":\"" +
-            selection.signedManifestReceipt + "\"";
-  }
-  json += "}\n";
+  const std::string json = activeMapText(selection);
   if (json.size() > kActiveMapBytes) {
     noteStorageWriteFailure("pointer_size", 0);
     return false;

@@ -2600,7 +2600,7 @@ The authenticated `2A6E` framed command channel carries these control commands:
 | `MTRN` | iOS -> ESP32 | `library-page\|offset` | Read four cached entries at offsets 0, 4, 8, ... without filesystem access. |
 | `MTRN` | iOS -> ESP32 | `library-auto` / `library-manual` | Legacy automatic/manual policy commands; current GPS updates only suggest maps. |
 | `MTRN` | iOS -> ESP32 | `library-select\|sessionID\|manifestReceipt` | Verify and select an exact completed installation; disables automatic selection. |
-| `MTRN` | iOS -> ESP32 | `library-remove\|sessionID\|manifestReceipt` | Remove an exact unselected installation, subject to recovery protection. |
+| `MTRN` | iOS -> ESP32 | `library-remove\|sessionID\|manifestReceipt` | Remove an exact unselected installation. A map kept for recovery needs the selected map proven first. |
 | `MSTS` | iOS -> ESP32 | empty | Request current map-transfer status. |
 | `MSTC` | ESP32 -> iOS | Framed UTF-8 JSON chunk | Current map-transfer status notification. |
 | `DTRN` | iOS -> ESP32 | `enter\|map` | Preferred atomic map-mode entry; publishes both map status and generic device-transfer status. |
@@ -3807,8 +3807,13 @@ activation still block it. Selection retains the prior
 map, rechecks file checksums and reader contracts, and uses the existing canonical
 pointer/readback/recovery mechanism. The renderer must acknowledge the new root
 before `selectedSessionID` identifies it as in use. Selection does not issue or
-rewrite an upload operation's Installed receipt. Removal cannot delete selected,
-rollback, transaction, selection-anchor or live-renderer roots. Selection anchors
+rewrite an upload operation's Installed receipt. Removal cannot delete
+selected, transaction or live-renderer roots. A root that is only kept as the
+rollback or in a selection anchor can be removed while the renderer shows the
+selected map and that map's files are complete: firmware rewrites the anchors and
+the pointer without it before deleting its files (see
+[Device map library](device-map-library.md)). Otherwise the command returns
+`library_in_use` and changes nothing. Selection anchors
 and the operation ledger are bound to the device that wrote them. On a card moved
 from another Bike Computer, that board's anchors protect no root and block no
 selection. This board's anchors replace them one slot at a time and are
