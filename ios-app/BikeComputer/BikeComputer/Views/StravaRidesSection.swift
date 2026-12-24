@@ -5,15 +5,11 @@ struct StravaRidesSection: View {
     @EnvironmentObject private var strava: StravaIntegrationCoordinator
     @Environment(\.scenePhase) private var phase
     @State private var count = 10
-    @State private var sheet: Sheet?
+    let showOptions: () -> Void
+    let showConnection: () -> Void
     @State private var decision: Decision?
     @State private var requestingAccess = false
     @State private var healthNotice = false
-
-    enum Sheet: Int, Identifiable {
-        case connection, options
-        var id: Int { rawValue }
-    }
 
     struct Decision: Identifiable {
         let id = UUID()
@@ -45,7 +41,7 @@ struct StravaRidesSection: View {
             HStack {
                 Text("Rides")
                 Spacer()
-                Button { sheet = .options } label: {
+                Button { showOptions() } label: {
                     Image(systemName: "gearshape").font(.body).frame(minWidth: 44, minHeight: 44)
                 }
                 .buttonStyle(.borderless)
@@ -66,12 +62,6 @@ struct StravaRidesSection: View {
             guard phase == .active else { return }
             await uploads.refreshRides()
             uploads.onRequest(true)
-        }
-        .sheet(item: $sheet) { page in
-            switch page {
-            case .connection: StravaAccountSheet()
-            case .options: StravaOptionsSheet()
-            }
         }
         .alert(item: $decision) { item in
             Alert(title: Text(item.title), message: Text(item.message),
@@ -101,7 +91,7 @@ struct StravaRidesSection: View {
         if strava.disconnectPending {
             Button("Retry cleanup") { strava.disconnectAndDeleteData(confirmedTarget: nil) }
         } else if !uploads.connection.mayUpload {
-            Button { sheet = .connection } label: {
+            Button { showConnection() } label: {
                 Label {
                     Text(uploads.connection.connected ? "Reconnect Strava" : "Connect Strava")
                 } icon: { StravaMark() }
@@ -186,11 +176,11 @@ struct StravaRidesSection: View {
     private func handle(_ action: StravaRideUploadAction, ride: StravaRideUploadCandidate) {
         switch action {
         case .allowRouteAccess, .checkHealthAccess: askHealth(explain: action == .checkHealthAccess); return
-        case .reconnect: sheet = .connection; return
+        case .reconnect: showConnection(); return
         default: break
         }
         guard uploads.connection.mayUpload, let authorization = uploads.connection.authorizationID else {
-            sheet = .connection
+            showConnection()
             return
         }
         let withoutMap = action == .sendWithoutMap
@@ -206,7 +196,7 @@ struct StravaRidesSection: View {
             Task {
                 defer { requestingAccess = false }
                 do { try await uploads.requestHealthAccess() } catch { healthNotice = true; return }
-                guard authorization == uploads.connection.authorizationID else { sheet = .connection; return }
+                guard authorization == uploads.connection.authorizationID else { showConnection(); return }
                 uploads.requestSend(ride, withoutMap: withoutMap, accountChosen: different)
             }
         }
@@ -355,7 +345,7 @@ struct StravaProfileSection: View {
     }
 }
 
-private struct StravaOptionsSheet: View {
+struct StravaOptionsSheet: View {
     @EnvironmentObject private var uploads: StravaRideUploadService
     @Environment(\.dismiss) private var dismiss
     @State private var connect = false
