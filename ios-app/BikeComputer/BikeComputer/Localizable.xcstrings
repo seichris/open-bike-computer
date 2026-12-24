@@ -14766,6 +14766,46 @@
         }
       }
     },
+    "Checking the maps on your Bicino…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karten auf deinem Bicino werden geprüft …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comprobando los mapas de tu Bicino…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérification des cartes sur votre Bicino…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controllo delle mappe sul tuo Bicino…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查你的 Bicino 上的地图…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在檢查你的 Bicino 上的地圖⋯"
+          }
+        }
+      }
+    },
     "Checking whether this map is saved to your Bicino." : {
       "localizations" : {
         "de" : {

@@ -3727,6 +3727,7 @@ Authenticated `MSTS` and `GET /map-transfer/status` include `mapLibrary`:
   "schemaVersion": 1,
   "known": true,
   "automatic": true,
+  "filesChecked": true,
   "busy": false,
   "revision": 1,
   "error": "",
@@ -3777,6 +3778,17 @@ there remains a separate explicit authenticated action.
 journal already pins the manual choice. `selectedSessionID` names only the root
 the renderer acknowledged; after a failed library switch it keeps naming the
 renderer's previous live map.
+
+`filesChecked` is false while the device still compares the payload file sizes of
+the listed maps with their manifests. The list is complete and usable meanwhile:
+`busy` stays false, pages and commands are served, and every selection verifies
+the whole map again before the pointer moves. Until the check reaches a map, its
+`available` is the last known verdict, or `true` after a restart; it is not proof
+that the files are intact. The end of the check changes `filesChecked` without a
+new `revision`, so clients take it from the latest page and never page again for
+it. A map that turns out damaged, replaced or gone publishes a new `revision`. A
+missing field means that the files are checked. An explicit `library` refresh
+starts the check again for every map.
 
 `boundsE7` is optional. `payloadBytes` sums installed manifest payloads, excluding
 archive framing and filesystem allocation overhead. Inventory is boot/connection

@@ -14707,8 +14707,71 @@ extension NavigationProtocolTests {
                "a missing card is named with the way out")
         assert(noCardText != DeviceMapLibrary.errorDescription("unknown_code"),
                "a missing card is not the generic refresh advice")
-        let encoded = try! JSONEncoder().encode(library)
-        assertEqual(try! JSONDecoder().decode(DeviceMapLibrary.self, from: encoded), library, "inventory wire round trip")
+        // The list is usable while the Bicino still checks the files behind it.
+        var listed = library
+        listed.filesChecked = false
+        assert(listed.isComplete, "an unchecked list already enables Saved Maps")
+        assertEqual(listed.installed(mapID: "shanghai", manifestReceipt: receipt, signedManifestReceipt: signed), map,
+                    "a listed map is selected, not uploaded again; the selection verifies it")
+        pages = DeviceMapLibraryPages()
+        for offset in [0, 4, 8] {
+            var page = sdPage(offset); page.filesChecked = false
+            _ = pages.ingest(page)
+        }
+        var settledPage = sdPage(8); settledPage.filesChecked = true
+        let settledCheck = pages.ingest(settledPage)
+        assert(settledCheck.library?.isComplete == true && settledCheck.library?.filesChecked == true &&
+               settledCheck.library?.maps == nineMaps && settledCheck.nextOffset == nil,
+               "the end of the file check neither pages again nor disables the list")
+        assertEqual(pages.ingest(settledPage).library?.filesChecked, true, "the finished check is kept")
+
+        // Saved Maps explains every wait, and holds uploads until the list is known.
+        let unknown = DeviceMapLibrary(schemaVersion: 1, known: false, automatic: true, busy: true,
+            revision: 0, error: "", selectedSessionID: "", maps: [], offset: 0, total: 0)
+        let updating = DeviceMapLibrary(schemaVersion: 1, known: true, automatic: true, busy: true,
+            revision: 8, error: "", selectedSessionID: "", maps: [map])
+        let interrupted = DeviceMapLibrary(schemaVersion: 1, known: false, automatic: true, busy: false,
+            revision: 1, error: "", selectedSessionID: "", maps: [])
+        let listStates: [(DeviceMapLibrary?, Bool, Bool, DeviceMapListState, Bool)] = [
+            (nil, false, false, .none, true),
+            (nil, true, false, .checking, false),
+            (nil, true, true, .none, true),
+            (unknown, true, true, .checking, false),
+            (interrupted, true, true, .checking, false),
+            (updating, true, true, .updating, false),
+            (noCard, true, true, .failed, false),
+            (library, true, true, .ready, true),
+            (listed, true, true, .ready, true)
+        ]
+        for (index, entry) in listStates.enumerated() {
+            let state = DeviceMapListState.evaluate(library: entry.0, isConnected: entry.1, hasFreshStatus: entry.2)
+            assertEqual(state, entry.3, "Saved Maps list state \(index)")
+            assertEqual(state.allowsUpload, entry.4, "Saved Maps upload gate \(index)")
+        }
+        func copyState(_ installed: DeviceInstalledMap?, active: Bool = false,
+                       _ library: DeviceMapLibrary?, connected: Bool = true,
+                       fresh: Bool = true) -> DeviceMapCopyState {
+            DeviceMapCopyState.evaluate(installed: installed, isActive: active, library: library,
+                                        isConnected: connected, hasFreshStatus: fresh)
+        }
+        assertEqual(copyState(map, listed), .checking, "an unchecked copy is not called saved")
+        assertEqual(copyState(map, library), .saved, "a checked copy is saved")
+        assertEqual(copyState(map, updating), .saved, "an unrelated map action does not reset a checked copy")
+        assertEqual(copyState(map, active: true, listed), .saved, "the map on screen is saved")
+        assertEqual(copyState(damagedMap, active: true, damagedLibrary), .needsRepair, "damage comes first")
+        assertEqual(copyState(nil, library), .missing, "a complete list proves that a map is missing")
+        assertEqual(copyState(nil, unknown), .checking, "an unknown list proves nothing")
+        assertEqual(copyState(nil, updating), .checking, "a changing list proves nothing")
+        assertEqual(copyState(nil, nil, fresh: false), .checking, "a new connection proves nothing")
+        assertEqual(copyState(nil, noCard), .unknown, "without a card there is no check to wait for")
+        assertEqual(copyState(nil, nil), .unknown, "without a map library there is no check to wait for")
+        assertEqual(copyState(nil, nil, connected: false), .disconnected, "a disconnected Bicino cannot be checked")
+        for code in ["library_file", "library_integrity"] {
+            assert(DeviceMapLibrary.errorDescription(code).contains("needs repair"),
+                   "a refused damaged copy names the repair")
+        }
+        let encoded = try! JSONEncoder().encode(listed)
+        assertEqual(try! JSONDecoder().decode(DeviceMapLibrary.self, from: encoded), listed, "inventory wire round trip")
         let duplicate = DeviceMapLibrary(schemaVersion: 1, known: true, automatic: true, busy: false,
             revision: 8, error: "", selectedSessionID: "", maps: [map, map])
         assert(!duplicate.isValid, "duplicate installed identities cannot drive actions")

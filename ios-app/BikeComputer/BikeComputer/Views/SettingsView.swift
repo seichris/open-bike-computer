@@ -1318,10 +1318,14 @@ private struct SavedMapsDeviceControls: View {
     @EnvironmentObject private var bleManager: BLEManager
 
     var body: some View {
+        switch DeviceMapListState.evaluate(library: bleManager.deviceMapLibrary,
+            isConnected: bleManager.isNavigationReady,
+            hasFreshStatus: bleManager.hasFreshMapTransferStatus) {
+        case .checking: ProgressView("Checking the maps on your Bicino…")
+        case .updating: ProgressView("Updating saved maps…")
+        case .none, .failed, .ready: EmptyView()
+        }
         if let library = bleManager.deviceMapLibrary {
-            if library.busy {
-                ProgressView("Updating saved maps…")
-            }
             if !library.error.isEmpty {
                 Text(DeviceMapLibrary.errorDescription(library.error))
                     .font(.caption).foregroundColor(.secondary)
@@ -2030,7 +2034,9 @@ private struct SavedMapRow: View {
                                 isPausedUpload: isPausedUpload,
                                 isNavigationReady: bleManager.isNavigationReady
                             ) || installedDeviceMap?.isAvailable == false ||
-                                (bleManager.deviceMapLibrary != nil && bleManager.deviceMapLibrary?.isComplete != true)
+                                !DeviceMapListState.evaluate(library: bleManager.deviceMapLibrary,
+                                    isConnected: bleManager.isNavigationReady,
+                                    hasFreshStatus: bleManager.hasFreshMapTransferStatus).allowsUpload
                         )
                         .accessibilityLabel(
                             isPausedUpload
@@ -2302,22 +2308,31 @@ private struct SavedMapPreviewSheet: View {
                             }
                     }
 
-                    if currentItem?.installedDeviceMap?.isAvailable == false {
+                    switch DeviceMapCopyState.evaluate(
+                        installed: currentItem?.installedDeviceMap,
+                        isActive: currentItem?.isActiveOnDevice == true,
+                        library: bleManager.deviceMapLibrary,
+                        isConnected: bleManager.isNavigationReady,
+                        hasFreshStatus: bleManager.hasFreshMapTransferStatus
+                    ) {
+                    case .needsRepair:
                         Label("This map's copy on your Bicino needs repair.", systemImage: "exclamationmark.triangle")
                             .foregroundColor(.secondary)
-                    } else if currentItem?.isActiveOnDevice == true || currentItem?.installedDeviceMap?.isAvailable == true {
+                    case .saved:
                         Label("This map is saved to your Bicino.", systemImage: "checkmark.circle.fill")
                             .foregroundColor(.green)
-                    } else if preview.item.isOnIPhone {
-                        Label(
-                            bleManager.isNavigationReady && bleManager.deviceMapLibrary?.isComplete == true
-                                ? "This map is saved to your iPhone, but not your Bicino yet."
-                                : (bleManager.isNavigationReady
-                                    ? "Checking whether this map is saved to your Bicino."
-                                    : "This map is saved to your iPhone. Connect to your Bicino to check its copy."),
-                            systemImage: "arrow.up.circle"
-                        )
-                        .foregroundColor(.secondary)
+                    case .checking where preview.item.isOnIPhone || currentItem?.installedDeviceMap != nil:
+                        Label("Checking whether this map is saved to your Bicino.", systemImage: "arrow.up.circle")
+                            .foregroundColor(.secondary)
+                    case .missing where preview.item.isOnIPhone:
+                        Label("This map is saved to your iPhone, but not your Bicino yet.", systemImage: "arrow.up.circle")
+                            .foregroundColor(.secondary)
+                    case .disconnected where preview.item.isOnIPhone:
+                        Label("This map is saved to your iPhone. Connect to your Bicino to check its copy.",
+                              systemImage: "arrow.up.circle")
+                            .foregroundColor(.secondary)
+                    case .missing, .disconnected, .checking, .unknown:
+                        EmptyView()
                     }
 
                     if let packURL = preview.item.packURL, manager.savedMapLacksDurableContract(packURL) {
