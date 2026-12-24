@@ -92,6 +92,9 @@ struct SettingsView: View {
     @Environment(\.savedRouteMapAction) private var savedRouteMapAction
     @State private var presentedSheet: SettingsSheetDestination?
     @State private var routeImportFeedback: String?
+    // Form scrolls to the first row. Leave room for its section header
+    // and controls, including the upload settings button in Rides.
+    private let sectionAnchor = UnitPoint(x: 0.5, y: 0.12)
     @State private var showsAccount = false
     @State private var bikeRouteElevationCredits: [String] = []
     let locationAuthorizationStatus: CLAuthorizationStatus
@@ -361,7 +364,7 @@ struct SettingsView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if focusedSavedMapFilename == nil {
                     SettingsJumpBar { destination in
-                        withAnimation { proxy.scrollTo(destination.id, anchor: .top) }
+                        withAnimation { proxy.scrollTo(destination.id, anchor: sectionAnchor) }
                     }
                 }
             }
@@ -369,7 +372,7 @@ struct SettingsView: View {
             .task {
                 guard opensSavedMaps else { return }
                 await Task.yield()
-                proxy.scrollTo("saved-maps", anchor: .top)
+                proxy.scrollTo(SettingsDestination.maps.id, anchor: sectionAnchor)
             }
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(isPresented: $showsAccount) {
