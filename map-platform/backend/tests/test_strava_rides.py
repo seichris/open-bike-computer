@@ -192,6 +192,7 @@ class StravaRideTests(unittest.TestCase):
             connection.execute("DROP INDEX strava_send_request")
             connection.execute("ALTER TABLE strava_ride_sends DROP COLUMN request_id")
             connection.execute("ALTER TABLE strava_ride_sends DROP COLUMN origin_workout_id")
+            connection.execute("ALTER TABLE strava_ride_sends DROP COLUMN earlier_send_started")
             connection.execute("ALTER TABLE strava_rides DROP COLUMN confirmed_send_id")
         StravaIntegrationStore(self.store.path, key_ring=self.ring, clock=self.clock)
         self.assertEqual(self.ask(PHONE, authorization, request_id=WORKOUT)["answer"], "beingSent")
@@ -223,6 +224,34 @@ class StravaRideTests(unittest.TestCase):
         second = self.ask(PHONE, authorization, request_id=OTHER_WORKOUT)
         self.assertEqual(second["attempt"], 2)
         self.assertEqual(self.rides.send_request(PHONE, request)["answer"], "beingSent")
+
+    def test_a_lost_answer_to_send_again_recovers_its_grant(self):
+        authorization = self.connect(PHONE)
+        self.report(PHONE, self.ask(PHONE, authorization), "unclear")
+        with sqlite3.connect(self.store.path) as connection:
+            connection.execute("UPDATE strava_rides SET state = 'couldNotConfirm'")
+        # The record already shows the earlier send when the rider asks again.
+        request = self.request(authorization, request_id=WORKOUT, earlier_send_started=True, rider_asked=True)
+        grant = self.rides.send_request(PHONE, request)
+        self.assertEqual((grant["answer"], grant["attempt"]), ("grant", 2))
+        self.rides = StravaRideService(integration=self.integration)
+        self.assertEqual(self.rides.send_request(PHONE, request), grant)
+        # A request that says something else of earlier sends is not that one.
+        changed = replace(request, earlier_send_started=False)
+        self.assertEqual(self.rides.send_request(PHONE, changed)["answer"], "beingSent")
+        self.assertEqual(self.report(PHONE, grant, "beingConfirmed", upload_id="5")["answer"], "beingConfirmed")
+        self.assertEqual(self.rides.send_request(PHONE, request)["answer"], "beingConfirmed")
+
+    def test_a_grant_from_before_the_flag_was_kept_is_not_replayed_to_a_started_send(self):
+        authorization = self.connect(PHONE)
+        request = self.request(authorization, request_id=WORKOUT)
+        grant = self.rides.send_request(PHONE, request)
+        with sqlite3.connect(self.store.path) as connection:
+            connection.execute("ALTER TABLE strava_ride_sends DROP COLUMN earlier_send_started")
+        StravaIntegrationStore(self.store.path, key_ring=self.ring, clock=self.clock)
+        self.assertEqual(self.rides.send_request(PHONE, request), grant)
+        started = replace(request, earlier_send_started=True)
+        self.assertEqual(self.rides.send_request(PHONE, started)["answer"], "beingSent")
 
     def test_a_success_superseded_by_a_legacy_server_survives_a_later_non_send(self):
         authorization = self.connect(PHONE)
@@ -309,6 +338,16 @@ class StravaRideTests(unittest.TestCase):
         granted = self.ask(PHONE, changed, earlier_send_started=True,
                            rider_asked=True, rider_chose_account=True)
         self.assertEqual((granted["answer"], granted["accessToken"]), ("grant", "token-55"))
+
+    def test_a_ride_the_chosen_account_already_settled_needs_its_own_request(self):
+        authorization = self.connect(PHONE)
+        self.connect(OTHER_PHONE)
+        grant = self.ask(OTHER_PHONE, authorization, record=OTHER_RECORD)
+        self.report(OTHER_PHONE, grant, "deletedOnStrava", record=OTHER_RECORD)
+        # The rider's answer for every waiting ride, which names no ride.
+        self.assertEqual(self.ask(PHONE, authorization, rider_chose_account=True)["answer"], "deletedOnStrava")
+        asked = self.ask(PHONE, authorization, rider_chose_account=True, rider_asked=True)
+        self.assertEqual(asked["answer"], "grant")
 
     def test_a_ride_strava_did_not_take_goes_to_the_account_the_rider_chose(self):
         authorization = self.connect(PHONE)

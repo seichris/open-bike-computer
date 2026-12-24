@@ -444,7 +444,10 @@ current on that phone.
     sent can appear on Strava twice." **Send** binds them to the new
     authorization. **Don't send** leaves them "Not sent". A ride that may
     already be on Strava is not part of this question: its own row offers
-    **Send again**, with the duplicate warning.
+    **Send again**, with the duplicate warning. **Send** chooses the account
+    and is no request for a single ride, also where the rider had asked for
+    that ride under the earlier authorization. A ride the server already
+    settled under the new one needs its own **Send again**.
   - **Upload** and **Send again** on a single ride that is bound to another
     authorization ask the same way, for that ride.
   - The request carries the ID of the authorization the rider chose.
@@ -487,7 +490,9 @@ current on that phone.
      The phone stores a fresh `requestId` UUID before asking and uses it
      again if the answer is lost. An identical request can recover the same
      open send ID and attempt under the same authorization and token revision,
-     until the phone marks the send started. A closed key cannot create a
+     until the phone marks the send started. That includes **Send again**: the
+     server keeps what the request said of earlier sends, and a request that
+     says something else is not identical. A closed key cannot create a
      second send. Older clients without request IDs wait for a report or
      settlement if an open grant exists. Deploy the server first.
    - If the record shows an earlier send and the server has no row for the

@@ -509,6 +509,8 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
 
     /// The rider's answer for every held ride: **Send** binds them to the
     /// authorization connected now, **Don't send** leaves them "Not sent".
+    /// It chooses the account and asks for no single ride: one the server
+    /// already settled under that account still needs its own **Send again**.
     @discardableResult
     mutating func answerHeldRides(send: Bool, authorizationID: String, now: Date) -> Bool {
         var changed = false
@@ -518,6 +520,8 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
                 records[index].authorizationID = authorizationID
                 records[index].move(to: .pending, now: now)
                 records[index].riderChoseAccount = true
+                // A request for this ride was made for the other account.
+                records[index].riderAsked = false
                 // A wait belonged to the other account.
                 records[index].nextAttemptAt = nil
             } else {

@@ -436,10 +436,12 @@ struct StravaRideUploadTests {
         testEarlyEmptyRideRecheckedOnce()
         await testG1ALostGrantAnswerSurvivesFullPasses()
         await testG1AManualRetryAfterSettlementAsksAnew()
+        await testG1ALostAnswerToSendAgainRepeatsTheRequest()
         await testG2ReportsAndStatesNeedNoTimeForAFile()
         testG2WhatABackgroundWakeReports()
         await testG3AReportFromTheEarlierAccountKeepsItsEvidence()
         await testG3AnUncertainRideAsksForItself()
+        await testN1TheAnswerForAllRidesIsNoRequestForOne()
         await testG4AMismatchStopsThePassAndKeepsTheRequest()
         await testG4AStaleReportDoesNotFreeHeldRides()
         testG5ADismissedEndingStaysAway()
@@ -1787,6 +1789,44 @@ struct StravaRideUploadTests {
         expectEqual(waiting.ledger[rideID]?.requestID, open, "a tap on a waiting ride keeps the way to its grant")
     }
 
+    /// G1: the answer to Send again is lost. The record already showed an
+    /// earlier send, so the repeated request has to say exactly the same for
+    /// the server to know it and give the open grant again.
+    static func testG1ALostAnswerToSendAgainRepeatsTheRequest() async {
+        var state = stateWithRide()
+        state.ledger.update(rideID) {
+            $0.earlierSendStarted = true
+            $0.move(to: .couldNotConfirm, now: at(600))
+        }
+        expectEqual(state.ledger.requestByRider(rideCandidate, authorizationID: authA, now: at(650)), .queued, "Send again")
+        let (first, store, folder) = keeperWith(state)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let world = UploadWorld()
+        world.statesResponder = { body in
+            .success(StravaRideStatesAnswer(authorizationID: authA, rides: body.rides.map {
+                (UUID(uuidString: $0.workoutId)!, serverAnswer(.beingSent, at: world.now))
+            }))
+        }
+        world.onSend(.failure(.unavailable))
+        expectEqual(await first.runPass(connection: connectedA, look: false, environment: world.environment()),
+                    .waiting, "the answer is lost")
+
+        let keeper = StravaRideUploadRecordKeeper(store: store)
+        try? keeper.load(now: world.now)
+        world.now = at(1_600)
+        world.onSend(.success(grantAnswer(sendTwo, attempt: 2, at: world.now)))
+        world.onPost(201, #"{"id":5,"error":null}"#)
+        world.onReport(.success(serverAnswer(.beingConfirmed, at: world.now)))
+        expectEqual(await keeper.runPass(connection: connectedA, look: true, environment: world.environment()),
+                    nil, "the next full pass goes through")
+        expectEqual(world.sendRequests.count, 2, "asked twice")
+        expectEqual(world.sendRequests.first, world.sendRequests.last, "with the very same request")
+        expectEqual(world.sendRequests.last?.earlierSendStarted, true, "which tells of the earlier send")
+        expectEqual(world.sendRequests.last?.riderAsked, true, "and that the rider asked")
+        expectEqual(world.posts.count, 1, "one file")
+        expectEqual(keeper.state.ledger[rideID]?.state, .confirming, "and it is on its way")
+    }
+
     /// G2: a wake too short for a file still delivers what is due and learns
     /// the rides' states, and asks for no grant it would have to hand back.
     static func testG2ReportsAndStatesNeedNoTimeForAFile() async {
@@ -1900,6 +1940,51 @@ struct StravaRideUploadTests {
                 record.earlierSendStarted = earlier
                 record.move(to: .failed, reason: reason, now: at(700))
                 expectEqual(record.row(at: at(700)).actions, [earlier ? .sendAgain : .upload], "\(reason) \(earlier)")
+            }
+        }
+    }
+
+    /// N1: the rider tapped Send without map under A and the ride was held
+    /// before it went. "Send" for every held ride chooses account B; it does
+    /// not ask for this ride where B already settled it.
+    static func testN1TheAnswerForAllRidesIsNoRequestForOne() async {
+        func held() -> StravaRideUploadStoredState {
+            var state = stateWithRide()
+            state.ledger.requestByRider(rideCandidate, authorizationID: authA, withoutMap: true, now: at(400))
+            state.reconcile(with: connectedB, now: at(600))
+            return state
+        }
+        var back = held()
+        back.reconcile(with: connectedA, now: at(650))
+        expectEqual(back.ledger[rideID]?.riderAsked, true, "back under A the rider's request still stands")
+
+        var state = held()
+        expectEqual(state.ledger.heldRides(currentAuthorizationID: authB).count, 1, "the question covers it")
+        state.ledger.answerHeldRides(send: true, authorizationID: authB, now: at(650))
+        expectEqual(state.ledger[rideID]?.riderAsked, false, "the request was made for A")
+        expectEqual(state.ledger[rideID]?.riderChoseAccount, true, "B is the rider's choice")
+        expectEqual(state.ledger[rideID]?.sendWithoutMap, true, "and it still goes without its map")
+
+        // B's own word on the ride, from the list or from the request.
+        for settled in [StravaRideServerAnswer.Kind.couldNotConfirm, .deletedOnStrava] {
+            for listed in [true, false] {
+                let (keeper, _, folder) = keeperWith(state)
+                defer { try? FileManager.default.removeItem(at: folder) }
+                let world = UploadWorld()
+                world.statesResponder = { body in
+                    .success(StravaRideStatesAnswer(authorizationID: authB, rides: listed ? body.rides.map {
+                        (UUID(uuidString: $0.workoutId)!, serverAnswer(settled, at: world.now))
+                    } : []))
+                }
+                world.onSend(.success(serverAnswer(settled, at: world.now)))
+                _ = await keeper.runPass(connection: connectedB, look: false, environment: world.environment())
+                let label = "\(settled), \(listed ? "listed" : "asked")"
+                expectEqual(world.sendRequests.count, listed ? 0 : 1, "\(label): a listed ride is not asked for")
+                expect(world.sendRequests.allSatisfy { !$0.riderAsked && $0.riderChoseAccount },
+                       "\(label): the server hears of the account alone")
+                expectEqual(world.posts.count, 0, "\(label): no file leaves")
+                expectEqual(keeper.state.ledger[rideID]?.row(at: world.now).actions, [.sendAgain],
+                            "\(label): its row asks, with the warning")
             }
         }
     }

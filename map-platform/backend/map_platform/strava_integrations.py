@@ -1740,6 +1740,9 @@ class StravaIntegrationStore:
                 for column, definition in (
                     ("request_id", "TEXT"),
                     ("origin_workout_id", "TEXT"),
+                    # What the request said of earlier sends. None on a send
+                    # from before the column.
+                    ("earlier_send_started", "INTEGER CHECK (earlier_send_started IN (0, 1))"),
                     ("status_reads", "INTEGER NOT NULL DEFAULT 0"),
                     ("list_reads", "INTEGER NOT NULL DEFAULT 0"),
                     ("status_gone", "INTEGER NOT NULL DEFAULT 0 CHECK (status_gone IN (0, 1))"),
