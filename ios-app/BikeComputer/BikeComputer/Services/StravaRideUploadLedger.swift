@@ -322,7 +322,7 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
 
     // MARK: Taking rides
 
-    /// Adds rides Health lists that are not known yet, while the switch is on.
+    /// Adds new Health rides and rechecks an early empty export once after sync.
     /// A ride that ended before the switch was last turned on is not taken
     /// (forward only), nor one from the time whose records were forgotten.
     /// Returns true when anything changed.
@@ -337,8 +337,24 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
         var changed = false
         for candidate in candidates.sorted(by: { $0.endDate < $1.endDate }) {
             guard candidate.endDate >= enabledSince, candidate.endDate <= now,
-                  !endedInForgottenTime(candidate.endDate),
-                  self[candidate.workoutID] == nil else { continue }
+                  !endedInForgottenTime(candidate.endDate) else { continue }
+            if let index = index(of: candidate.workoutID) {
+                // A Watch delivery can precede usable track points. Recheck
+                // only first-minute failures, once, within the normal sample
+                // wait window. Never reopen a grant or an attempted POST.
+                let old = records[index]
+                let cutoff = old.endDate.addingTimeInterval(60)
+                guard old.state == .failed, old.reason == .nothingToSend,
+                      old.authorizationID == authorizationID, old.endDate >= enabledSince,
+                      !old.earlierSendStarted, old.send == nil, old.requestID == nil,
+                      old.stateChangedAt < cutoff, now >= cutoff,
+                      now.timeIntervalSince(old.endDate) < StravaRidePieces.heartRateWaitSeconds,
+                      candidate.activeDuration >= settings.minimumDurationSeconds,
+                      (candidate.distanceMeters ?? 0) >= settings.minimumDistanceMeters else { continue }
+                records[index].move(to: .pending, now: now)
+                changed = true
+                continue
+            }
             var record = StravaRideUploadRecord(
                 workoutID: candidate.workoutID,
                 startDate: candidate.startDate,

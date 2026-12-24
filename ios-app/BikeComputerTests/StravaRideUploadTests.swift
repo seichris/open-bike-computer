@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(HealthKit)
+import HealthKit
+#endif
 
 private var failures = 0
 
@@ -402,6 +405,7 @@ struct StravaRideUploadTests {
         testTheSwitchFollowsTheConnection()
         testRiderActionsAndRows()
         testLedgerOnlyTakesRidesAfterTheSwitchWasTurnedOn()
+        testEarlyEmptyRideRecheckedOnce()
         testRetentionAndForgottenRides()
         testStoreCarriesOverTheOldFormatWithoutItsText()
         testStoreKeepsItsOwnRecordID()
@@ -1634,6 +1638,36 @@ struct StravaRideUploadTests {
         expect(!ledger.note([later], settings: settings, now: at(1_400)), "the switch off takes nothing")
     }
 
+    static func testEarlyEmptyRideRecheckedOnce() {
+        let candidate = StravaRideUploadCandidate(workoutID: rideID, startDate: at(0), endDate: at(120),
+                                                  activeDuration: 120, distanceMeters: 80)
+        var settings = StravaRideUploadSettings()
+        settings.turnOn(authorizationID: authA, now: at(-1))
+        var ledger = StravaRideUploadLedger()
+        ledger.note([candidate], settings: settings, now: at(121))
+        ledger.update(rideID) { $0.move(to: .failed, reason: .nothingToSend, now: at(123)) }
+        func rechecks(_ source: StravaRideUploadLedger, at time: Date = at(300)) -> Bool {
+            var copy = source
+            return copy.note([candidate], settings: settings, now: time)
+        }
+        expect(!rechecks(ledger, at: at(140)), "no immediate loop on an empty export")
+        expect(!rechecks(ledger, at: at(2000)), "no old failures")
+        var attempted = ledger
+        attempted.update(rideID) { $0.earlierSendStarted = true }
+        expect(!rechecks(attempted), "never retry an attempted post")
+        var other = ledger
+        other.update(rideID) { $0.authorizationID = authB }
+        expect(!rechecks(other), "never rebind to another athlete")
+        settings.minimumDistanceMeters = 500
+        expect(!rechecks(ledger), "honor current minimums")
+        settings.minimumDistanceMeters = 0
+        expect(ledger.note([candidate], settings: settings, now: at(300)), "one fresh read after sync")
+        expectEqual(ledger[rideID]?.state, .pending, "queued for a new Health read")
+        expectEqual(ledger[rideID]?.riderAsked, false, "still automatic")
+        ledger.update(rideID) { $0.move(to: .failed, reason: .nothingToSend, now: at(302)) }
+        expect(!rechecks(ledger, at: at(400)), "a second empty export stays failed")
+    }
+
     static func testRetentionAndForgottenRides() {
         var ledger = StravaRideUploadLedger()
         var settings = StravaRideUploadSettings()
@@ -1938,6 +1972,18 @@ struct StravaRideUploadTests {
 
     static func testPausesFromWorkoutEvents() {
         typealias Ride = StravaRideUploadRide
+        #if canImport(HealthKit)
+        if #available(macOS 13, *) {
+            var ride = sampleRide()
+            ride.pauses = Ride.workoutPauses(from: [(at(0), .motionPaused)], end: ride.endDate)
+            expectEqual(StravaRideFileWriter.segments(for: ride).first?.count, ride.locations.count,
+                        "a stationary Watch ride keeps all its points")
+            ride.pauses = Ride.workoutPauses(from: [
+                (at(0), .motionPaused), (at(40), .pause), (at(50), .motionResumed), (at(70), .resume)
+            ], end: ride.endDate)
+            expectEqual(ride.pauses, sampleRide().pauses, "only actual workout transitions cut the track")
+        }
+        #endif
         expectEqual(Ride.pauses(from: [], end: at(100)), [], "no events, no pauses")
         expectEqual(
             Ride.pauses(from: [(at(50), false), (at(10), true), (at(20), true), (at(80), true)], end: at(100)),

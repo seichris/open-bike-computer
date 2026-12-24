@@ -1,5 +1,8 @@
 import Foundation
 import zlib
+#if canImport(HealthKit)
+import HealthKit
+#endif
 
 /// One finished ride as read from Apple Health, ready to be written as a file
 /// for Strava. Health stays the only copy of the ride; this value lives just
@@ -40,6 +43,21 @@ nonisolated struct StravaRideUploadRide: Equatable, Sendable {
     var routeIsComplete = true
     var heartRates: [HeartRate] = []
     var distances: [Distance] = []
+
+    #if canImport(HealthKit)
+    /// The Watch can report motionPaused while the workout clock keeps
+    /// running. Only actual session transitions delimit the recorded tracks.
+    @available(macOS 13, *)
+    static func workoutPauses(from events: [(Date, HKWorkoutEventType)], end: Date) -> [DateInterval] {
+        pauses(from: events.compactMap { time, type in
+            switch type {
+            case .pause: (time, true)
+            case .resume: (time, false)
+            default: nil
+            }
+        }, end: end)
+    }
+    #endif
 
     /// Pairs each pause with the next resume. A pause never resumed lasts to
     /// the end of the ride.

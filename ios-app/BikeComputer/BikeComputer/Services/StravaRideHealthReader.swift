@@ -190,14 +190,8 @@ nonisolated struct StravaRideHealthReader: Sendable {
 
     /// Pauses from the workout's own pause and resume events.
     static func pauses(in workout: HKWorkout) -> [DateInterval] {
-        StravaRideUploadRide.pauses(
-            from: (workout.workoutEvents ?? []).compactMap { event in
-                switch event.type {
-                case .pause, .motionPaused: (event.dateInterval.start, true)
-                case .resume, .motionResumed: (event.dateInterval.start, false)
-                default: nil
-                }
-            },
+        StravaRideUploadRide.workoutPauses(
+            from: (workout.workoutEvents ?? []).map { ($0.dateInterval.start, $0.type) },
             end: workout.endDate
         )
     }
