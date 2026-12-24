@@ -478,7 +478,12 @@ private:
   __attribute__((noinline)) InstallStatus releaseRetainedMap(const std::string &root) const;
   InstallStatus recoverSelectionAnchor() const;
   bool selectionAnchorProtectsRoot(const std::string &root) const;
-  __attribute__((noinline)) bool anchorSelectionVerified(const ActiveMapSelection &selection) const;
+  // Whether recovery could restore this selection with its predecessor. Sizes
+  // skips reading the payload, for maps whose contents were proven on selection.
+  enum class AnchorPayload { Contents, Sizes };
+  __attribute__((noinline)) bool anchorSelectionVerified(
+      const ActiveMapSelection &selection,
+      AnchorPayload payload = AnchorPayload::Contents) const;
   __attribute__((noinline)) InstallStatus
   recoverStreamActivationTransaction(const std::string &transaction) const;
   __attribute__((noinline)) InstallStatus recoverLegacyActivationTransaction(

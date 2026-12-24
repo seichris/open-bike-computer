@@ -177,8 +177,9 @@ records, one at a time and each with a readback, and only then removes the files
 
 1. The older anchor slot becomes the newest anchor. It names the selected map
    itself, with the newest remaining kept map as its fallback.
-2. The other slot is rewritten if it names the removed map. It then holds the
-   remaining kept maps, or the selected map alone if there are none.
+2. The other slot is rewritten if it names the removed map. It then holds only
+   the remaining kept maps, so it still works if the selected map is damaged, or
+   the selected map if no other is kept.
 3. The pointer is rewritten if the removed map was its previous selection.
 4. The map directory is renamed to its tombstone and deleted.
 
@@ -189,6 +190,14 @@ missing files is skipped as a fallback, because recovery could not use it.
 What the rider gives up is the way back to the removed map. After the last kept
 map is removed, a selected map that is damaged later has no replacement until
 another map is installed or selected.
+
+The checks compare receipts and file sizes. They do not read the maps in full,
+which would take minutes for a large city: selecting a map proved its contents,
+and recovery proves them again before it restores one.
+
+If every map that the anchors name is damaged, the card has no selection
+(`selection_anchor_unusable`). That does not block installing or selecting
+another map. The damaged map can be removed, even while nothing is selected.
 
 The selected map itself is never removable. Completed
 versions persist until explicitly removed; an update does not destroy its older

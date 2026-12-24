@@ -3155,7 +3155,8 @@ InstallStatus MapTransferInstaller::recoverActiveSelection() const {
         removeTree(activePath);
       }
       const auto anchor = recoverSelectionAnchor();
-      if (anchor.code != "selection_anchor_none") return anchor;
+      if (anchor.code != "selection_anchor_none" && anchor.code != "selection_anchor_unusable")
+        return anchor;
       removeTree(activeBackup);
       removeTree(activePath + ".tmp");
       return {true, "recovered_rollback",
@@ -4258,10 +4259,21 @@ InstallStatus MapTransferInstaller::removeInstalledMap(
   if (!status.ok && status.code != "active_missing") return status;
   if (map.root == selected.root) return fail("library_in_use", "map is selected");
   if (map.root == selected.previousRoot || selectionAnchorProtectsRoot(map.root)) {
-    if (selected.root.empty() || selected.root != shownRoot)
-      return fail("library_in_use", "map is retained until the selected map is shown");
-    status = releaseRetainedMap(map.root);
-    if (!status.ok) return status;
+    if (selected.root.empty()) {
+      // Nothing is selected, so recovery found no usable record. A damaged map
+      // backs nothing up; a good one is what the rider would select next.
+      const auto own = makeActivationWorkspace<ActiveMapSelection>();
+      own->root = map.root; own->mapId = map.mapId;
+      own->manifestReceipt = map.manifestReceipt;
+      own->signedManifestReceipt = map.signedManifestReceipt;
+      if (anchorSelectionVerified(*own))
+        return fail("library_in_use", "map is retained until a map is selected");
+    } else {
+      if (selected.root != shownRoot)
+        return fail("library_in_use", "map is retained until the selected map is shown");
+      status = releaseRetainedMap(map.root);
+      if (!status.ok) return status;
+    }
   }
   const auto source = joinPath(storageRoot_, map.root);
   const auto tombstone = joinPath(storageRoot_, "/VECTMAP/.maps/.removing-" + sessionId);
@@ -5126,7 +5138,8 @@ bool MapTransferInstaller::installedMapContentsMatch(
   return true;
 }
 
-bool MapTransferInstaller::anchorSelectionVerified(const ActiveMapSelection &selection) const {
+bool MapTransferInstaller::anchorSelectionVerified(const ActiveMapSelection &selection,
+                                                   AnchorPayload payload) const {
   const auto verified = [&](const std::string &root, const std::string &mapId,
                             const std::string &receipt, const std::string &signedReceipt,
                             const MapTargetMetadata &target) {
@@ -5141,7 +5154,11 @@ bool MapTransferInstaller::anchorSelectionVerified(const ActiveMapSelection &sel
     auto &manifest = workspace->manifest;
     if (!readInstalledManifest(root,manifest,&receipt).ok || manifest.mapId!=mapId ||
         (!targetMetadataEmpty(target) && !targetMetadataMatches(target,targetMetadata(manifest)))) return false;
-    return streamPayloadMatches(root, manifest);
+    if (payload == AnchorPayload::Contents) return streamPayloadMatches(root, manifest);
+    const auto map = makeActivationWorkspace<InstalledMap>();
+    map->root = root;
+    size_t nextFile = 0;
+    return finishInstalledMapAvailability(*map, manifest, nextFile, nullptr) && map->available;
   };
   return verified(selection.root,selection.mapId,selection.manifestReceipt,
                   selection.signedManifestReceipt,selection.target) &&
@@ -5349,15 +5366,17 @@ InstallStatus MapTransferInstaller::releaseRetainedMap(const std::string &root) 
   auto &candidate = workspace->candidate;
   predecessor(active, candidate);
   setPredecessor(active, none);
-  // Without the removed map, recovery depends on the selected one.
-  if (!anchorSelectionVerified(active))
+  // Without the removed map, recovery depends on the selected one. The contents
+  // of every map here were proven when it was selected, and recovery proves them
+  // again, so the rider does not wait for that now.
+  if (!anchorSelectionVerified(active, AnchorPayload::Sizes))
     return fail("library_in_use", "selected map may still need its fallback");
   // Newest first: the maps that stay kept. One that recovery could not use
   // backs nothing up.
   const auto keep = [&]() {
     if (candidate.root.empty() || candidate.root == root || candidate.root == active.root) return;
     for (const auto &map : kept) if (map.root == candidate.root) return;
-    if (anchorSelectionVerified(candidate)) kept.push_back(candidate);
+    if (anchorSelectionVerified(candidate, AnchorPayload::Sizes)) kept.push_back(candidate);
   };
   auto &record = workspace->record;
   keep();
@@ -5375,12 +5394,11 @@ InstallStatus MapTransferInstaller::releaseRetainedMap(const std::string &root) 
   auto &second = workspace->second;
   if (!kept.empty()) setPredecessor(active, kept[0]);
   first = activeMapText(active);
-  if (kept.size() > 1) {
-    record = kept[0]; setPredecessor(record, kept[1]);
-    second = activeMapText(record);
-  } else {
-    second = first;
-  }
+  // The other record works without the selected map wherever another map is
+  // left, because a record counts only while every map it names is intact.
+  record = kept.empty() ? active : kept[0];
+  if (kept.size() > 1) setPredecessor(record, kept[1]);
+  second = activeMapText(record);
   const auto sequence = std::max(slots.highest, slots.foreign);
   if (first.size() > selection_anchor::kMaximumSelectionBytes ||
       second.size() > selection_anchor::kMaximumSelectionBytes ||
@@ -5392,8 +5410,7 @@ InstallStatus MapTransferInstaller::releaseRetainedMap(const std::string &root) 
   const unsigned older = slots.newest ^ 1U;
   if (!writeSelectionAnchor(older, sequence + 2, active.sessionId, first) ||
       (namesRoot[slots.newest] &&
-       !writeSelectionAnchor(slots.newest, sequence + 1,
-                             kept.size() > 1 ? kept[0].sessionId : active.sessionId, second)))
+       !writeSelectionAnchor(slots.newest, sequence + 1, record.sessionId, second)))
     return fail("library_remove", "could not release the map from recovery");
   if (!pointerNamesRoot) return {true, "ok", ""};
   if (writeActiveMap(active)) return {true, "ok", ""};
@@ -5439,8 +5456,11 @@ InstallStatus MapTransferInstaller::recoverSelectionAnchor() const {
   }
   if(anotherBoard && foreign>=own)
     return fail("selection_anchor_device","selection anchor belongs to another device");
+  // Anchors whose maps are all damaged restore nothing, but they must not keep
+  // the rider from installing or selecting another map. They stay on the card:
+  // a later start tries them again, and later selections replace them.
   if(highest==0)
-    return present ? fail("selection_anchor_invalid","no exact verified predecessor anchor remains")
+    return present ? InstallStatus{true,"selection_anchor_unusable","no recorded map can be restored"}
                    : InstallStatus{true,"selection_anchor_none",""};
   const auto activePath=joinPath(storageRoot_,kActiveMapFile);
   if(!writeTextFileAtomic(activePath,selectedText))

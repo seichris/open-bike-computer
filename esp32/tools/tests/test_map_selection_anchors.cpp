@@ -189,10 +189,13 @@ void testAnchorsRestoreOnlyExactVerifiedPredecessors() {
 
   // A checksum authenticates metadata consistency, not map bytes. Rehash the
   // exact referenced payload; never restore a corrupt root just because the
-  // marker/receipt files and unrelated ready candidates look plausible.
+  // marker/receipt files and unrelated ready candidates look plausible. The
+  // card then has no selection, which must not block the next one.
   writeFile(slot1,anchor::encode(first));
   writeFile(root+"/VECTMAP/.maps/previous/+0000+0000/0.fmb","damaged");
-  assert(installer.recoverInterruptedActivation().code=="selection_anchor_invalid");
+  const auto unusable=installer.recoverInterruptedActivation();
+  assert(unusable.ok && unusable.code=="selection_anchor_unusable");
+  assert(readFile(slot1)==anchor::encode(first)); // Kept for a later attempt.
   assert(!exists(active));
   std::filesystem::remove_all(root);
 }
@@ -585,6 +588,7 @@ void testRemovingKeptMapsPromotesTheNextFallback() {
   recoversShownMap("four<two");
   assert(library.remove(installer, "two").ok);
   recoversShownMap("four<one");
+  assert(anchorNames(root, 0) == "four<one" && anchorNames(root, 1) == "one<");
   // The last fallback goes only because the rider asked for exactly that.
   assert(library.remove(installer, "one").ok);
   assert(anchorNames(root, 0) == "four<" && anchorNames(root, 1) == "four<");
@@ -650,6 +654,74 @@ void testRemovalSkipsDamagedFallbacks() {
   // The damaged map no longer backs anything up, so it can go as well.
   assert(library.remove(installer, "two").ok);
   assert(library.remove(installer, "one").ok);
+}
+
+// The one map left is damaged after its last fallback went. The card must take
+// a new map, the same one again, and the removal of the damaged one.
+void testDamageAfterTheLastFallbackWentStaysRepairable() {
+  for (const bool sameSize : {false, true})
+  for (const bool removeFirst : {false, true}) {
+    const RetainedLibrary library{"one", "two"};
+    const auto &root = library.root;
+    const auto &two = library.map("two");
+    MapTransferInstaller installer(root);
+    assert(library.remove(installer, "one").ok);
+    writeFile(root + two.root + "/+0000+0000/0.fmb",
+              sameSize ? std::string(kPayload0.size(), 'x') : "damaged");
+    assert(installer.rollbackActiveMap("two").code == "active_cleared");
+    const auto recovered = installer.recoverInterruptedActivation();
+    assert(recovered.ok && recovered.code == "selection_anchor_unusable");
+    assert(!exists(root + "/VECTMAP/active-map.json"));
+    ActiveMapSelection active;
+    if (removeFirst) {
+      assert(installer.removeInstalledMap("two", two.manifestReceipt).ok);
+      assert(!exists(root + two.root));
+      prepareReadyRoot(root, "two");
+      assert(installer.activateReadyStreamMap("two").ok);
+      assert(installer.readActiveMap(active).ok && active.sessionId == "two");
+    } else {
+      prepareReadyRoot(root, "fresh");
+      assert(installer.activateReadyStreamMap("fresh").ok);
+      assert(installer.readActiveMap(active).ok && active.sessionId == "fresh");
+      assert(installer.removeInstalledMap("two", two.manifestReceipt, active.root).ok);
+    }
+    const auto selected = active.sessionId;
+    assert(MapTransferInstaller(root).recoverInterruptedActivation().ok);
+    assert(installer.readActiveMap(active).ok && active.sessionId == selected);
+  }
+  // With nothing selected, a good kept map is the way back and stays.
+  const RetainedLibrary library{"one", "two"};
+  MapTransferInstaller installer(library.root);
+  writeFile(library.root + library.map("two").root + "/+0000+0000/0.fmb", "damaged");
+  assert(::unlink((library.root + "/VECTMAP/active-map.json").c_str()) == 0);
+  assert(installer.removeInstalledMap("one", library.map("one").manifestReceipt).code == "library_in_use");
+}
+
+// The selected map fails after a removal, and power goes while the pointer
+// moves to the one fallback that is left.
+void testRollbackPowerCutsAfterARemoval() {
+  const RetainedLibrary library{"one", "two", "three"};
+  { MapTransferInstaller installer(library.root); assert(library.remove(installer, "one").ok); }
+  writeFile(library.root + library.map("three").root + "/+0000+0000/0.fmb", "damaged");
+  const auto clone = [&]() {
+    const auto root = tempRoot();
+    std::filesystem::copy(library.root, root, std::filesystem::copy_options::recursive |
+                          std::filesystem::copy_options::overwrite_existing);
+    return root;
+  };
+  const auto probeRoot = clone(); MutationCrashInstaller probe(probeRoot);
+  assert(probe.rollbackActiveMap("three").ok && probe.mutations > 0);
+  for (size_t cut = 0; cut < probe.mutations; ++cut) {
+    const auto root = clone(); MutationCrashInstaller interrupted(root, cut);
+    try { (void)interrupted.rollbackActiveMap("three"); assert(!"no cut"); }
+    catch (const SimulatedInstallerPowerCut &) { interrupted.restoreCutImage(); }
+    MapTransferInstaller installer(root);
+    assert(installer.recoverInterruptedActivation().ok);
+    ActiveMapSelection active; assert(installer.readActiveMap(active).ok);
+    assert(active.sessionId == "two" || (active.sessionId == "three" && active.previousSessionId == "two"));
+    std::filesystem::remove_all(root);
+  }
+  std::filesystem::remove_all(probeRoot);
 }
 
 // Another board's anchors keep nothing and are replaced one slot at a time.
@@ -746,6 +818,8 @@ int main() {
   testRemovingKeptMapsPromotesTheNextFallback();
   testRemovalKeepsTheFallbackWhileItIsNeeded();
   testRemovalSkipsDamagedFallbacks();
+  testDamageAfterTheLastFallbackWentStaysRepairable();
+  testRollbackPowerCutsAfterARemoval();
   testRemovalOnMovedCard();
   testRemovalPowerCuts();
   std::cout << "selection anchor validation/recovery tests passed\n";
