@@ -155,18 +155,20 @@ private:
   std::string libraryCoveringSession_, libraryCoverageSelection_;
   size_t libraryPageOffset_ = 0;
   int32_t libraryLatitudeE7_ = 0, libraryLongitudeE7_ = 0;
-  // These three require the state lock.
+  // These require the state lock.
   bool libraryActionSubmittedLocked() const {
     return librarySubmitted_ && !libraryFileCheckSubmitted_;
   }
   bool libraryFilesUncheckedLocked() const;
   bool libraryWorkQueuedLocked() const;
+  void dropLibraryFileCheckLocked();
+  void recheckLibraryMapLocked(const std::string &session);
   void submitLibraryTask();
   static void libraryTask(void *context);
   static void ownedLibraryTask(void *context, const char *, bool);
   void executeLibraryTask();
   void executeLibraryFileCheck();
-  void finishLibraryFileCheck(const std::string &session, const InstalledMap *found);
+  void finishLibraryFileCheck(const std::string &session, InstalledMap *found);
   std::vector<InstalledMap> knownLibraryMaps(bool *saved = nullptr) const;
   void recoverLibraryTask(const char *code);
   std::string selectionOperationID(const ActiveMapSelection &selected) const;
@@ -268,6 +270,7 @@ private:
   // is submitted it holds librarySubmitted_ too, but no action waits for it.
   std::unique_ptr<MapTransferInstaller::LibraryFileCheck> libraryFileCheck_;
   bool libraryFileCheckSubmitted_ = false;
+  bool libraryFileCheckStale_ = false; // Its slice must drop what it has read.
   bool libraryRefreshInterrupted_ = false;
   bool libraryIndexSaved_ = false; // Storage worker only.
   std::string libraryScanPolicyError_;

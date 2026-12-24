@@ -101,8 +101,11 @@ separate:
 2. **Check.** Afterwards the storage worker reads each listed map's manifest and
    markers again and compares the size of every payload file, in slices of
    about 250 ms at most that end as soon as a map frame waits. Commands, transfers and
-   page requests do not wait for the check; it continues after them. Only a
-   difference publishes a new revision.
+   page requests do not wait for the check; it continues after them. A refresh,
+   a selection, a removal and a transfer drop what the check has read of its
+   current map, so that map starts over and its manifest does not take memory
+   from them. An upload into the folder of a listed map has that map checked
+   again. Only a difference publishes a new revision.
 
 The index only spares reads; it is never evidence. Selection and removal read the
 map on the card, not the index: selection still rehashes all payloads and
@@ -219,7 +222,7 @@ allocation recovery and maximal BLE inventory page size. Review follow-ups add:
 - renderer health after failed manual and automatic switches, including rollback failure;
 - the manual-Use journal at every pointer/policy crash boundary, policy-write failure and renderer rollback;
 - listing from the saved index, a damaged index, a power cut at every index write step, and the background
-  file check giving way to commands and transfers and correcting the list.
+  file check giving way to commands and transfers, starting over after them and correcting the list.
 
 Physical acceptance remains required separately for the 1.75 and 2.06 boards:
 

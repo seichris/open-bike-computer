@@ -266,8 +266,11 @@ bool MapTransferHttpServer::setEnabled(bool enabled) {
         pendingRendererAcknowledgement_ ||
         (libraryActionSubmittedLocked() && !libraryNeedsNextSlice_) ||
         (!libraryAction_.empty() && libraryAction_ != "refresh");
-    if (!blocked)
+    if (!blocked) {
       discardIdleLibraryRefreshLocked("library_busy");
+      // Wi-Fi and TLS need the memory of a parked check, so not on the next tick.
+      dropLibraryFileCheckLocked();
+    }
   }
   if (blocked) {
     setLastError("library_busy", "device map selection is still finishing; try again shortly");
@@ -382,8 +385,10 @@ bool MapTransferHttpServer::requestMapLibrary(const std::string &action,
   }
   // An explicit refresh compares every map with the card again. The verdicts
   // stay on show until then, so nothing flickers when nothing changed.
-  if (action == "refresh")
+  if (action == "refresh") {
     for (auto &map : libraryMaps_) map.filesChecked = false;
+    dropLibraryFileCheckLocked();
+  }
   librarySelectionStarted_ = false;
   libraryAction_ = action; librarySession_ = session; libraryReceipt_ = receipt; libraryRequestID_ = requestID;
   libraryError_.clear(); libraryRejectedSessions_.clear(); libraryAutomaticBlockKnown_ = false; libraryCoverageKnown_ = false;
@@ -518,6 +523,19 @@ bool MapTransferHttpServer::libraryFilesUncheckedLocked() const {
                      [](const InstalledMap &map) { return !map.filesChecked; });
 }
 
+// Forgets what the check has read so far. A submitted slice uses the check
+// without the lock, so it drops it itself before its next read.
+void MapTransferHttpServer::dropLibraryFileCheckLocked() {
+  if (librarySubmitted_) libraryFileCheckStale_ = true;
+  else libraryFileCheck_.reset();
+}
+
+// The card may no longer hold this listed map as published.
+void MapTransferHttpServer::recheckLibraryMapLocked(const std::string &session) {
+  for (auto &map : libraryMaps_)
+    if (map.sessionId == session) map.filesChecked = false;
+}
+
 // Work for the storage worker: a queued action first, then the payload files
 // of listed maps that nobody has compared with their manifests yet.
 bool MapTransferHttpServer::libraryWorkQueuedLocked() const {
@@ -527,7 +545,8 @@ bool MapTransferHttpServer::libraryWorkQueuedLocked() const {
 
 void MapTransferHttpServer::submitLibraryTask() {
   if (transferServer_->status().enabled) {
-    // The transfer needs the memory; the check starts that map again later.
+    // Any transfer needs the memory, a firmware update too. The check starts
+    // that map again later.
     StateGuard guard(*this);
     if (!librarySubmitted_) libraryFileCheck_.reset();
     return;
@@ -535,9 +554,9 @@ void MapTransferHttpServer::submitLibraryTask() {
   std::function<bool()> probe;
   {
     StateGuard guard(*this);
-    if (libraryRefreshInterrupted_ && !libraryShuttingDown_) {
+    if (libraryRefreshInterrupted_ && !libraryShuttingDown_ && libraryAction_.empty()) {
       libraryRefreshInterrupted_ = false;
-      if (libraryAction_.empty()) libraryAction_ = "refresh";
+      libraryAction_ = "refresh";
     }
     if (!libraryWorkQueuedLocked()) return;
     probe = streamStorageProbe_;
@@ -626,8 +645,8 @@ void MapTransferHttpServer::ownedLibraryTask(void *context, const char *, bool) 
 }
 
 namespace {
-// Even without a map to draw, a slice ends soon: commands, transfers and
-// nearby searches use the same worker.
+// Even without a map to draw, a slice ends soon: nearby searches use the same
+// worker.
 constexpr uint32_t kLibraryFileCheckSliceMs = 250U;
 }
 
@@ -636,8 +655,11 @@ constexpr uint32_t kLibraryFileCheckSliceMs = 250U;
 void MapTransferHttpServer::executeLibraryFileCheck() {
   const uint32_t startedAtMs = millis();
   const MapTransferInstaller::InventoryYield shouldYield = [this, startedAtMs] {
-    return millis() - startedAtMs >= kLibraryFileCheckSliceMs ||
-        (inventoryYield_ && inventoryYield_());
+    if (millis() - startedAtMs >= kLibraryFileCheckSliceMs ||
+        (inventoryYield_ && inventoryYield_()))
+      return true;
+    StateGuard guard(*this);
+    return libraryShuttingDown_ || libraryFileCheckStale_ || !libraryAction_.empty();
   };
   bool failed = false;
   try {
@@ -646,7 +668,7 @@ void MapTransferHttpServer::executeLibraryFileCheck() {
         StateGuard guard(*this);
         const auto next = std::find_if(libraryMaps_.begin(), libraryMaps_.end(),
             [](const InstalledMap &map) { return !map.filesChecked; });
-        if (libraryShuttingDown_ || !libraryAction_.empty() || next == libraryMaps_.end()) break;
+        if (next == libraryMaps_.end()) break;
         libraryFileCheck_ = std::make_unique<MapTransferInstaller::LibraryFileCheck>();
         libraryFileCheck_->sessionId = next->sessionId;
       }
@@ -659,33 +681,31 @@ void MapTransferHttpServer::executeLibraryFileCheck() {
     failed = true;
   }
   StateGuard guard(*this);
-  if (failed) {
-    libraryFileCheck_.reset();
-    if (libraryAction_.empty()) scheduleLibraryRetry(5000U);
-  }
-  librarySubmitted_ = libraryFileCheckSubmitted_ = false;
+  if (failed || libraryFileCheckStale_) libraryFileCheck_.reset();
+  if (failed && libraryAction_.empty()) scheduleLibraryRetry(5000U);
+  librarySubmitted_ = libraryFileCheckSubmitted_ = libraryFileCheckStale_ = false;
 }
 
 // `found` is what the card holds for this listed map, or null when it is no
 // installed map any more. Only a difference changes the published list.
 void MapTransferHttpServer::finishLibraryFileCheck(const std::string &session,
-                                                   const InstalledMap *found) {
+                                                   InstalledMap *found) {
   std::vector<InstalledMap> maps;
   bool relisted = false;
   {
     StateGuard guard(*this);
+    if (libraryFileCheckStale_) return;
     const auto listed = std::find_if(libraryMaps_.begin(), libraryMaps_.end(),
         [&](const InstalledMap &map) { return map.sessionId == session; });
     if (listed == libraryMaps_.end()) return;
     relisted = !found || !listed->sameInstallation(*found);
     const bool changed = relisted || listed->available != found->available;
     if (!found) libraryMaps_.erase(listed);
-    else *listed = *found;
+    else *listed = std::move(*found);
     if (changed) {
       ++libraryRevision_; libraryPageOffset_ = 0;
       libraryAutomaticBlockKnown_ = false; libraryCoverageKnown_ = false;
     }
-    if (relisted) maps = libraryMaps_;
     if (changed || !libraryFilesUncheckedLocked()) {
       libraryRetryStreak_ = 0;
       operationStatusNotification_ = true;
@@ -693,6 +713,12 @@ void MapTransferHttpServer::finishLibraryFileCheck(const std::string &session,
       Serial.printf("COLDLIBRARY checked revision=%u complete=%d t=%lu\n", unsigned(libraryRevision_),
                     !libraryFilesUncheckedLocked(), (unsigned long)millis());
 #endif
+    }
+    if (relisted) {
+      // Memory can run out from here on. The list is published already, and
+      // the next refresh writes an index that is not saved.
+      libraryIndexSaved_ = false;
+      maps = libraryMaps_;
     }
   }
   if (relisted) libraryIndexSaved_ = installer_.writeLibraryIndex(maps);
@@ -724,6 +750,12 @@ void MapTransferHttpServer::executeLibraryTask() try {
       return;
     }
     action = libraryAction_; session = librarySession_; receipt = libraryReceipt_; requestID = libraryRequestID_;
+    // These read or change whole maps: a parked check would be outdated
+    // afterwards, and hold a second manifest in memory meanwhile.
+    if (action == "refresh" || action == "select" || action == "automatic-select" || action == "remove") {
+      libraryFileCheck_.reset();
+      libraryFileCheckStale_ = false;
+    }
   }
 #if DEVICE_REMOTE_DEBUG
   Serial.printf("COLDLIBRARY action=%s t=%lu\n", action.c_str(), (unsigned long)millis());
@@ -933,9 +965,7 @@ void MapTransferHttpServer::executeLibraryTask() try {
         result.code == "library_missing" || result.code == "library_identity" || result.code == "library_uncommitted" ||
         result.code.compare(0, 6, "label_") == 0;
     // The card contradicted the list. Read that map again in the background.
-    if (invalidCandidate)
-      for (auto &map : libraryMaps_)
-        if (map.sessionId == session) map.filesChecked = false;
+    if (invalidCandidate) recheckLibraryMapLocked(session);
     if (!result.ok && action == "automatic-select" && librarySelectionStarted_ && invalidCandidate &&
         libraryRejectedSessions_.size() < kMaximumLibraryMaps) libraryRejectedSessions_.push_back(session);
     const bool transientProbeFailure = (action == "automatic-select" || action == "suggest") && !result.ok && !invalidCandidate;
@@ -1861,7 +1891,8 @@ bool MapTransferHttpServer::handleInstallStream(
   // attempts and after a reboot released its grant.
   const bool acceptsUploads = pendingCommitGrant_ == 0 && !commitRecovery_.pending() &&
                               activationState_.acceptsUploads() &&
-                              rollbackKind_ == RollbackKind::None && !librarySubmitted_;
+                              rollbackKind_ == RollbackKind::None &&
+                              !libraryActionSubmittedLocked();
   MapStreamTrustStore trustStore = streamTrustStore_;
   unlockState();
   if (!acceptsUploads) {
@@ -1974,6 +2005,11 @@ bool MapTransferHttpServer::handleInstallStream(
     return true;
   }
   receiver->setFreeSpaceProbe(streamStorageSpaceProbe_);
+  {
+    // The upload may write into the folder of a listed map.
+    StateGuard guard(*this);
+    recheckLibraryMapLocked(sessionId);
+  }
   updateStreamInstallState(receiver->snapshot(), true);
   std::array<uint8_t, 1024> buffer = {};
   Sha256Hasher operationHasher;

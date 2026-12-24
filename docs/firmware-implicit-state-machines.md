@@ -490,8 +490,9 @@ SelectionStarted / RetryBackoff / WaitingRenderer. "Busy" is computed by four di
 predicates (`:262`, `:307`, `:361`, `:407`, `:1557`). Since 2026-12-24 the file check behind a
 published list is a second kind of slice on the same worker: `libraryFileCheckSubmitted_` marks
 it, `libraryActionSubmittedLocked()` leaves it out of "busy", and per-map
-`InstalledMap::filesChecked` says what is left. `libraryRefreshInterrupted_` queues a refresh
-again that transfer mode discarded.
+`InstalledMap::filesChecked` says what is left. `libraryFileCheckStale_` tells a submitted slice
+to drop what it has read. `libraryRefreshInterrupted_` queues a refresh again that transfer mode
+discarded, once no other action is queued.
 
 **MT-8 Deferred activation + commit grant** — `deferredActivation_` (pending iff session
 non-empty), `pendingCommitGrant_` (0 = none), `activationState_.running`. The grant has no

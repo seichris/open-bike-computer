@@ -2259,7 +2259,8 @@ private struct SavedMapPreviewSheet: View {
                         installed: currentItem?.installedDeviceMap,
                         isActive: currentItem?.isActiveOnDevice == true,
                         library: bleManager.deviceMapLibrary,
-                        isConnected: bleManager.isNavigationReady
+                        isConnected: bleManager.isNavigationReady,
+                        hasFreshStatus: bleManager.hasFreshMapTransferStatus
                     ) {
                     case .needsRepair:
                         Label("This map's copy on your Bicino needs repair.", systemImage: "exclamationmark.triangle")
@@ -2267,7 +2268,7 @@ private struct SavedMapPreviewSheet: View {
                     case .saved:
                         Label("This map is saved to your Bicino.", systemImage: "checkmark.circle.fill")
                             .foregroundColor(.green)
-                    case .checking:
+                    case .checking where preview.item.isOnIPhone || currentItem?.installedDeviceMap != nil:
                         Label("Checking whether this map is saved to your Bicino.", systemImage: "arrow.up.circle")
                             .foregroundColor(.secondary)
                     case .missing where preview.item.isOnIPhone:
@@ -2277,7 +2278,7 @@ private struct SavedMapPreviewSheet: View {
                         Label("This map is saved to your iPhone. Connect to your Bicino to check its copy.",
                               systemImage: "arrow.up.circle")
                             .foregroundColor(.secondary)
-                    case .missing, .disconnected:
+                    case .missing, .disconnected, .checking, .unknown:
                         EmptyView()
                     }
 

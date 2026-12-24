@@ -2036,15 +2036,22 @@ nonisolated enum DeviceMapListState: Equatable {
 /// What a map's preview says about its copy on the Bicino.
 nonisolated enum DeviceMapCopyState: Equatable {
     case needsRepair, saved, missing, checking, disconnected
+    /// The Bicino has no list and none is coming, for example without a card.
+    case unknown
 
-    static func evaluate(installed: DeviceInstalledMap?, isActive: Bool,
-                         library: DeviceMapLibrary?, isConnected: Bool) -> Self {
+    static func evaluate(installed: DeviceInstalledMap?, isActive: Bool, library: DeviceMapLibrary?,
+                         isConnected: Bool, hasFreshStatus: Bool) -> Self {
         if installed?.isAvailable == false { return .needsRepair }
         if isActive { return .saved }
         guard isConnected else { return .disconnected }
         // A listed map stays listed while the list changes around it.
         if installed != nil { return library?.filesChecked == false ? .checking : .saved }
-        return library?.isComplete == true ? .missing : .checking
+        switch DeviceMapListState.evaluate(library: library, isConnected: isConnected,
+                                           hasFreshStatus: hasFreshStatus) {
+        case .ready: return .missing
+        case .checking, .updating: return .checking
+        case .none, .failed: return .unknown
+        }
     }
 }
 

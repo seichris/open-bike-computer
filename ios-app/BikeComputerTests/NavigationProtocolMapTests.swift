@@ -14735,8 +14735,10 @@ extension NavigationProtocolTests {
             assertEqual(state.allowsUpload, entry.4, "Saved Maps upload gate \(index)")
         }
         func copyState(_ installed: DeviceInstalledMap?, active: Bool = false,
-                       _ library: DeviceMapLibrary?, connected: Bool = true) -> DeviceMapCopyState {
-            DeviceMapCopyState.evaluate(installed: installed, isActive: active, library: library, isConnected: connected)
+                       _ library: DeviceMapLibrary?, connected: Bool = true,
+                       fresh: Bool = true) -> DeviceMapCopyState {
+            DeviceMapCopyState.evaluate(installed: installed, isActive: active, library: library,
+                                        isConnected: connected, hasFreshStatus: fresh)
         }
         assertEqual(copyState(map, listed), .checking, "an unchecked copy is not called saved")
         assertEqual(copyState(map, library), .saved, "a checked copy is saved")
@@ -14745,7 +14747,10 @@ extension NavigationProtocolTests {
         assertEqual(copyState(damagedMap, active: true, damagedLibrary), .needsRepair, "damage comes first")
         assertEqual(copyState(nil, library), .missing, "a complete list proves that a map is missing")
         assertEqual(copyState(nil, unknown), .checking, "an unknown list proves nothing")
-        assertEqual(copyState(nil, nil), .checking, "a new connection proves nothing")
+        assertEqual(copyState(nil, updating), .checking, "a changing list proves nothing")
+        assertEqual(copyState(nil, nil, fresh: false), .checking, "a new connection proves nothing")
+        assertEqual(copyState(nil, noCard), .unknown, "without a card there is no check to wait for")
+        assertEqual(copyState(nil, nil), .unknown, "without a map library there is no check to wait for")
         assertEqual(copyState(nil, nil, connected: false), .disconnected, "a disconnected Bicino cannot be checked")
         for code in ["library_file", "library_integrity"] {
             assert(DeviceMapLibrary.errorDescription(code).contains("needs repair"),
