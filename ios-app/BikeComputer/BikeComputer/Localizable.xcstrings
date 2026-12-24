@@ -1,6 +1,46 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Connecting. If your iPhone asks to join your Bicino's Wi-Fi, allow it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verbindung wird hergestellt. Wenn dein iPhone fragt, ob es dem WLAN deines Bicino beitreten darf, erlaube es."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectando. Si tu iPhone pregunta si quieres unirte a la red Wi-Fi de tu Bicino, permítelo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connexion. Si votre iPhone demande à rejoindre le réseau Wi-Fi de votre Bicino, acceptez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connessione in corso. Se il tuo iPhone chiede di accedere al Wi-Fi del tuo Bicino, consenti."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在连接。如果 iPhone 询问是否加入 Bicino 的无线局域网，请允许。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在連線。如果 iPhone 詢問是否加入 Bicino 的 Wi-Fi，請允許。"
+          }
+        }
+      }
+    },
     "Finish the Watch ride before changing this setting." : {
       "localizations" : {
         "de" : {
@@ -53525,6 +53565,46 @@
         }
       }
     },
+    "Removing this map from your Bicino" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Karte wird von deinem Bicino entfernt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eliminando este mapa de tu Bicino"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suppression de cette carte de votre Bicino"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rimozione di questa mappa dal tuo Bicino"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在从你的 Bicino 移除此地图"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在從你的 Bicino 移除此地圖"
+          }
+        }
+      }
+    },
     "Rename %@" : {
       "localizations" : {
         "de" : {
@@ -66666,6 +66746,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "要切換 Bicino 地圖嗎？"
+          }
+        }
+      }
+    },
+    "Switching to this map" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wechsel zu dieser Karte"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambiando a este mapa"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passage à cette carte"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passaggio a questa mappa"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在切换到此地图"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在切換到此地圖"
           }
         }
       }
@@ -81502,6 +81622,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的 Bicino 帳號已刪除。"
+          }
+        }
+      }
+    },
+    "Your Bicino checks the whole map first. This can take a few minutes." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Bicino prüft zuerst die ganze Karte. Das kann ein paar Minuten dauern."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu Bicino comprueba primero todo el mapa. Esto puede tardar unos minutos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre Bicino vérifie d’abord toute la carte. Cela peut prendre quelques minutes."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il tuo Bicino controlla prima l’intera mappa. Potrebbero volerci alcuni minuti."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Bicino 会先检查整张地图。这可能需要几分钟。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Bicino 會先檢查整張地圖。這可能需要幾分鐘。"
           }
         }
       }

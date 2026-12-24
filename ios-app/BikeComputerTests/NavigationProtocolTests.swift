@@ -1269,6 +1269,7 @@ struct NavigationProtocolTests {
         await testMapActivationConfirmationOrchestration()
         await testMapActivationConfirmationFollowsDeviceRetries()
         testDeviceMapLibrary()
+        testDeviceMapRowActivityBelongsToOneRow()
         await testDeviceMapLibraryCommandDelivery()
         testMapTransferDeviceStatusDecodesActivationFailure()
         testFirmwareManifestDecodingAndHash()

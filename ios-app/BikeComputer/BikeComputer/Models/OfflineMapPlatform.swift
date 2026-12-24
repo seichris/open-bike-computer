@@ -1841,6 +1841,21 @@ nonisolated struct DeviceMapCoverage: Codable, Equatable, Sendable {
     }
 }
 
+/// The map action the rider just started, so that its row can show it at once.
+/// The upload's own progress takes over as soon as there is some.
+nonisolated struct DeviceMapRowActivity: Equatable, Sendable {
+    enum Kind: Equatable, Sendable { case uploading, switching, removing }
+
+    var kind: Kind
+    var artifactFilename: String?
+    var sessionID: String?
+
+    func concerns(artifactFilename: String?, sessionID: String?) -> Bool {
+        if let own = self.artifactFilename { return own == artifactFilename }
+        return self.sessionID != nil && self.sessionID == sessionID
+    }
+}
+
 nonisolated struct DeviceMapLibrary: Codable, Equatable, Sendable {
     let schemaVersion: Int
     let known: Bool

@@ -2733,6 +2733,7 @@ final class OfflineMapManager: ObservableObject {
     @Published private(set) var downloadProgress: Double = 0
     @Published private(set) var downloadByteProgress: OfflineMapByteProgress?
     @Published private(set) var transferProgress: Double = 0
+    @Published private(set) var deviceMapRowActivity: DeviceMapRowActivity?
     @Published private(set) var isBusy = false
     @Published private(set) var isMapJobProcessing = false
     /// True while work on a download only waits: for a map server it cannot
@@ -3462,7 +3463,9 @@ final class OfflineMapManager: ObservableObject {
     }
 
     func transferDownloadedPack(bleManager: BLEManager) {
-        startDeviceTransfer { manager in
+        startDeviceTransfer(showing: downloadedPackURL.map {
+            rowActivity(forCachedPack: $0, resumePausedUpload: false, bleManager: bleManager)
+        }) { manager in
             guard let packURL = manager.downloadedPackURL else {
                 throw OfflineMapPlatformError.missingDownloadURL
             }
@@ -3491,7 +3494,9 @@ final class OfflineMapManager: ObservableObject {
     ) {
         let deviceID = bleManager.activeDeviceID
         let epoch = bleManager.transferConnectionEpoch
-        startDeviceTransfer { manager in
+        startDeviceTransfer(showing: DeviceMapRowActivity(
+            kind: action == "remove" ? .removing : .switching, sessionID: map.sessionID
+        )) { manager in
             try await manager.performInstalledMapAction(action, map: map, bleManager: bleManager,
                 deviceID: deviceID, connectionEpoch: epoch)
         }
@@ -3635,13 +3640,27 @@ final class OfflineMapManager: ObservableObject {
         bleManager: BLEManager,
         resumePausedUpload: Bool
     ) {
-        startDeviceTransfer { manager in
+        startDeviceTransfer(showing: rowActivity(
+            forCachedPack: packURL, resumePausedUpload: resumePausedUpload, bleManager: bleManager
+        )) { manager in
             try await manager.transferPack(
                 at: packURL,
                 bleManager: bleManager,
                 resumePausedUpload: resumePausedUpload
             )
         }
+    }
+
+    private func rowActivity(
+        forCachedPack packURL: URL, resumePausedUpload: Bool, bleManager: BLEManager
+    ) -> DeviceMapRowActivity {
+        let isInstalled = cachedMapRecords.first { $0.packURL == packURL }.map {
+            installedDeviceMap(for: $0, library: bleManager.deviceMapLibrary) != nil
+        } ?? false
+        return DeviceMapRowActivity(
+            kind: isInstalled && !resumePausedUpload && !needsMapInstallationRetry(packURL)
+                ? .switching : .uploading,
+            artifactFilename: packURL.lastPathComponent)
     }
 
     func deleteCachedPack(at packURL: URL) {
@@ -7296,13 +7315,18 @@ final class OfflineMapManager: ObservableObject {
     }
 
     private func startDeviceTransfer(
+        showing activity: DeviceMapRowActivity? = nil,
         _ operation: @MainActor @escaping (OfflineMapManager) async throws -> Void
     ) {
         guard !isDeviceTransferBusy else { return }
         isDeviceTransferBusy = true
+        deviceMapRowActivity = activity
         Task { [weak self] in
             guard let self else { return }
-            defer { self.isDeviceTransferBusy = false }
+            defer {
+                self.isDeviceTransferBusy = false
+                self.deviceMapRowActivity = nil
+            }
             await self.runBusy {
                 try await operation(self)
             }
@@ -7512,12 +7536,14 @@ final class OfflineMapManager: ObservableObject {
             if let installed = library.installed(mapID: prepared.mapID,
                 manifestReceipt: prepared.artifact.manifestReceipt,
                 signedManifestReceipt: prepared.artifact.signedManifestReceipt) {
+                deviceMapRowActivity?.kind = .switching
                 try await performInstalledMapAction("select", map: installed, bleManager: bleManager,
                     deviceID: transferDeviceID, connectionEpoch: transferEpoch)
                 return
             }
         }
 
+        deviceMapRowActivity?.kind = .uploading
         var deviceOperation: DeviceMapOperationRecord?
         if let deviceID = bleManager.activeDeviceID, !deviceID.hasPrefix("legacy:") {
             let existing = try self.deviceMapOperationStore.records().first {

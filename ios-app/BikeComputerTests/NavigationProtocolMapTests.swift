@@ -14367,6 +14367,20 @@ extension NavigationProtocolTests {
                "ending freshness loss uses the priority lane")
     }
 
+    static func testDeviceMapRowActivityBelongsToOneRow() {
+        let pack = DeviceMapRowActivity(kind: .uploading, artifactFilename: "a.bmap")
+        assert(pack.concerns(artifactFilename: "a.bmap", sessionID: nil))
+        assert(pack.concerns(artifactFilename: "a.bmap", sessionID: "s1"))
+        assert(!pack.concerns(artifactFilename: "b.bmap", sessionID: nil))
+        assert(!pack.concerns(artifactFilename: nil, sessionID: "s1"),
+               "a map only on the Bicino has no file to match")
+        let installed = DeviceMapRowActivity(kind: .switching, sessionID: "s1")
+        assert(installed.concerns(artifactFilename: nil, sessionID: "s1"))
+        assert(installed.concerns(artifactFilename: "a.bmap", sessionID: "s1"))
+        assert(!installed.concerns(artifactFilename: "a.bmap", sessionID: "s2"))
+        assert(!installed.concerns(artifactFilename: "a.bmap", sessionID: nil))
+    }
+
     static func testDeviceMapLibraryCommandDelivery() async {
         let map = DeviceInstalledMap(sessionID: "saved-map", mapID: "shanghai",
             manifestReceipt: String(repeating: "a", count: 64),

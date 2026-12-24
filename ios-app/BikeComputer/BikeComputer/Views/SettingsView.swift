@@ -1763,6 +1763,21 @@ private struct OfflineMapProgressRow: View {
     }
 }
 
+/// For work on the Bicino that reports no percentage.
+private struct SavedMapActivityLabel: View {
+    let title: LocalizedStringKey
+    let detail: LocalizedStringKey?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+            if let detail { Text(detail).foregroundStyle(.secondary) }
+        }
+        .font(.caption)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 private struct DevelopmentMapsSettingsView: View {
     @ObservedObject var manager: OfflineMapManager
     @FocusState private var focusedPackFilename: String?
@@ -1851,6 +1866,10 @@ private struct SavedMapRow: View {
         let activationProgress = item.localRecord?.mapID == manager.lastTransferMapId
             ? manager.activationProgress
             : nil
+        let activity = manager.deviceMapRowActivity.flatMap {
+            $0.concerns(artifactFilename: packURL?.lastPathComponent,
+                        sessionID: installedDeviceMap?.sessionID) ? $0 : nil
+        }
 
         let rowLayout = layout == .grid
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
@@ -1950,7 +1969,11 @@ private struct SavedMapRow: View {
                 }
 
                 HStack(spacing: 12) {
-                    if item.isActiveOnDevice {
+                    if activity != nil {
+                        ProgressView()
+                            .frame(width: 32, height: 32)
+                            .accessibilityHidden(true)
+                    } else if item.isActiveOnDevice {
                         Button {
                             finishRenaming()
                             focusedPackFilename = nil
@@ -2087,7 +2110,14 @@ private struct SavedMapRow: View {
                 }
             }
 
-            if let activationProgress {
+            if activity?.kind == .switching {
+                SavedMapActivityLabel(
+                    title: "Switching to this map",
+                    detail: "Your Bicino checks the whole map first. This can take a few minutes."
+                )
+            } else if activity?.kind == .removing {
+                SavedMapActivityLabel(title: "Removing this map from your Bicino", detail: nil)
+            } else if let activationProgress {
                 OfflineMapProgressRow(
                     title: manager.lastTransferOutcome == "uploading"
                         ? String(localized: "Uploading to your Bicino")
@@ -2102,6 +2132,13 @@ private struct SavedMapRow: View {
                     percentage: Int((uploadProgress * 100).rounded()),
                     fraction: uploadProgress,
                     detail: nil
+                )
+            } else if activity != nil {
+                OfflineMapProgressRow(
+                    title: String(localized: "Uploading to your Bicino"),
+                    percentage: 0,
+                    fraction: 0,
+                    detail: String(localized: "Connecting. If your iPhone asks to join your Bicino's Wi-Fi, allow it.")
                 )
             }
 
