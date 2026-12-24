@@ -2069,8 +2069,10 @@ void testDamagedLibraryVersionRepairRequiresRemoval() {
     const auto victim = payloadFile(root, session);
     if (missing) std::filesystem::remove(victim); else std::filesystem::resize_file(victim, 1);
     MapTransferInstaller installer(root);
-    map_transfer::InstalledMap damaged;
-    assert(installer.readInstalledMap(session, damaged, false).ok && !damaged.available);
+    MapTransferInstaller::LibraryFileCheck check;
+    check.sessionId = session;
+    assert(installer.resumeInstalledMapCheck(check, nullptr).ok && !check.map.available);
+    const auto &damaged = check.map;
     MapStreamReceiver repair(trust, root, session, stream.size(), "9.0.0", 1024 * 1024);
     assert(!repair.feed(stream.data(), stream.size()));
     const auto refused = repair.abort();
@@ -2091,9 +2093,9 @@ void testDamagedLibraryVersionRepairRequiresRemoval() {
     const auto refused = repair.abort();
     assert(!refused.ok && refused.httpStatus == 409 && refused.code == "stream_session_conflict");
     MapTransferInstaller installer(root);
-    map_transfer::InstalledMap selected;
-    assert(installer.readInstalledMap(session, selected, false).ok);
-    assert(installer.removeInstalledMap(session, selected.manifestReceipt).code == "library_in_use");
+    std::vector<map_transfer::InstalledMap> listed;
+    assert(installer.readMapLibrary(listed).ok && listed.size() == 1);
+    assert(installer.removeInstalledMap(session, listed[0].manifestReceipt).code == "library_in_use");
   }
 }
 
