@@ -1192,7 +1192,8 @@ flag/stage invariant in `isValid`); `durable_operation::Phase` (`transition()` t
 `BootButtonExitState`; `disconnected_shutdown_policy::Tracker`;
 `route_elevation::ProfileState` (phone-owned); `workout_telemetry::SessionState` (reduced
 in `applyFrame`); stream validators (`MapStreamIncrementalParser::Stage`,
-`mapBlockFormat` Binary/V3/Ascii/Coordinate states, `mapContourFormat::State`,
+`mapBlockFormat` Binary/V3/Ascii/Coordinate states, `mapBuildingFormat::State`,
+`mapContourFormat::State`,
 `mapFontAssetFormat::State`, `position_source::NmeaLineValidator`);
 `position_source::BaudProbe` (clean but unreachable, POS-2);
 `epaper_navigation_policy::DispositionLedger` and its `Disposition` outcome (guarded,

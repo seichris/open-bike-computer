@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstdlib>
 #include <memory>
 #include <new>
 #include <utility>
@@ -20,7 +19,7 @@ struct ActivationWorkspaceDeleter {
 #if defined(ARDUINO) && defined(BOARD_HAS_PSRAM)
     heap_caps_free(value);
 #else
-    std::free(value);
+    ::operator delete(value);
 #endif
   }
 };
@@ -30,7 +29,8 @@ std::unique_ptr<T, ActivationWorkspaceDeleter> makeActivationWorkspace(Args &&..
 #if defined(ARDUINO) && defined(BOARD_HAS_PSRAM)
   void *memory = heap_caps_malloc(sizeof(T), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 #else
-  void *memory = std::malloc(sizeof(T));
+  // Host tests count and limit activation memory through operator new.
+  void *memory = ::operator new(sizeof(T));
 #endif
   if (!memory) throw std::bad_alloc();
   try {
@@ -40,7 +40,7 @@ std::unique_ptr<T, ActivationWorkspaceDeleter> makeActivationWorkspace(Args &&..
 #if defined(ARDUINO) && defined(BOARD_HAS_PSRAM)
     heap_caps_free(memory);
 #else
-    std::free(memory);
+    ::operator delete(memory);
 #endif
     throw;
   }

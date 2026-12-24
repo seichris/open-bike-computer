@@ -1,9 +1,11 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include "mapBuildingFormat.hpp"
 #include "mapContourFormat.hpp"
 
 namespace map_block_format {
@@ -24,7 +26,6 @@ constexpr uint8_t kMaximumLabelVariants = 8;
 constexpr uint8_t kMaximumGlyphsPerRun = 192;
 constexpr uint32_t kMaximumBuildings = 12288;
 constexpr uint32_t kMaximumDenseFmb4Buildings = 20480;
-constexpr uint32_t kMaximumBuildingRings = 32;
 constexpr uint32_t kMaximumBuildingPoints = 131072;
 constexpr uint32_t kMaximumDenseFmb4BuildingPoints = 147456;
 // Expanded tiles travel only through the development map signing channel.
@@ -86,9 +87,39 @@ private:
   const uint8_t *bytes_[kSections] = {};
 };
 
+// The label facts of one block that a check against its font needs, gathered
+// while the block streams past. The run table is what proves that a label
+// variant names runs of its own text and size; it has the format's fixed limit.
+struct LabelReferences {
+  uint32_t profileFingerprint = 0;
+  uint16_t highestGlyphId = 0;
+  uint8_t highestLanguageId = 0;
+  std::array<uint16_t, kMaximumLabelRuns> runs{};
+
+  // Readies the table for another block. The runs stay: a block fills every
+  // entry its labels may name before they name it.
+  void reset() {
+    profileFingerprint = 0;
+    highestGlyphId = 0;
+    highestLanguageId = 0;
+  }
+  static constexpr uint16_t run(uint16_t stringId, uint8_t sizeId) {
+    return static_cast<uint16_t>((stringId << 2U) | sizeId);
+  }
+  bool resolve(uint16_t fontGlyphCount, uint8_t fontLanguageCount) const {
+    return highestGlyphId <= fontGlyphCount &&
+           highestLanguageId <= fontLanguageCount;
+  }
+};
+static_assert(((kMaximumLabelStrings << 2U) | 3U) <= UINT16_MAX,
+              "a run entry must hold every string and size");
+
 class StreamValidator {
 public:
-  explicit StreamValidator(const std::string &path);
+  // With `references`, the walk also fills them and refuses a label variant
+  // whose runs belong to another text or size, as map_label_block::decode does.
+  explicit StreamValidator(const std::string &path,
+                           LabelReferences *references = nullptr);
   bool feed(const uint8_t *data, size_t size);
   bool finish();
   bool failed() const { return failed_; }
@@ -97,6 +128,11 @@ public:
   size_t extensionStart() const { return v3DirectoryStart_; }
   // Zero length until the whole directory was accepted.
   Section section(SectionType type) const;
+  // Totals of the sections, complete once finish() accepted the file.
+  uint8_t version() const { return binaryVersion_; }
+  const map_building_format::Validator &buildings() const { return buildingValidator_; }
+  const map_contour_format::Validator &contours() const { return contourValidator_; }
+  const std::array<uint16_t, 5> &poiCategories() const { return poiCategories_; }
 
 private:
   friend class ValidatedBlock;
@@ -128,11 +164,6 @@ private:
     LabelFixed,
     LabelVariant,
     LabelCandidate,
-    BuildingHeader,
-    BuildingFixed,
-    BuildingRingHeader,
-    BuildingRingPoints,
-    BuildingWallMask,
     PoiHeader,
     PoiRecord,
     Complete,
@@ -179,7 +210,9 @@ private:
     uint32_t crc32 = 0;
   };
   V3Section v3Sections_[6] = {};
+  map_building_format::Validator buildingValidator_;
   map_contour_format::Validator contourValidator_;
+  LabelReferences *references_ = nullptr;
   uint8_t v3Directory_[16] = {};
   size_t v3DirectorySize_ = 0;
   uint8_t v3SectionCount_ = 0;
@@ -202,18 +235,8 @@ private:
   uint8_t v3Utf8Remaining_ = 0;
   uint32_t v3Utf8Codepoint_ = 0;
   uint32_t v3Utf8Minimum_ = 0;
-  uint32_t v4DeclaredBuildingPoints_ = 0;
-  uint32_t v4BuildingPointsSeen_ = 0;
-  uint16_t v4RingsRemaining_ = 0;
-  uint16_t v4RingPointCount_ = 0;
-  uint16_t v4RingPointsRemaining_ = 0;
-  uint16_t v4WallBytesRemaining_ = 0;
-  uint16_t v4CurrentRingIndex_ = 0;
-  uint8_t v4CurrentBuildingFlags_ = 0;
-  int16_t v4DeclaredBounds_[4] = {};
-  int16_t v4ActualBounds_[4] = {};
   uint32_t v6DeclaredCategoryMask_ = 0;
-  uint32_t v6ActualCategoryMask_ = 0;
+  std::array<uint16_t, 5> poiCategories_{};
   bool v6HasPreviousPoi_ = false;
   int16_t v6PreviousPoiX_ = 0;
   int16_t v6PreviousPoiY_ = 0;

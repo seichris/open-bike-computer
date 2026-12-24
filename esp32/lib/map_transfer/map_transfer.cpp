@@ -7,11 +7,7 @@
 #include "../maps/src/mapRendererFileValidator.hpp"
 #include "../maps/src/mapFontAsset.hpp"
 #include "../maps/src/mapBlockFormat.hpp"
-#include "../maps/src/mapBuildingBlock.hpp"
-#include "../maps/src/mapLabelBlock.hpp"
-#include "../maps/src/mapPoiBlock.hpp"
 #include "../maps/src/mapPoiIndex.hpp"
-#include "../maps/src/mapContourBlock.hpp"
 
 #include <algorithm>
 #include <array>
@@ -25,6 +21,7 @@
 #include <fcntl.h>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -41,6 +38,16 @@ struct ActivationOperationWorkspace {
   operation::Store store;
   ActivationOperationWorkspace(const std::string &root, const std::string &device)
       : storage(root), store(storage, device) {}
+};
+
+// Everything validateLabelContracts keeps while it reads a map's blocks,
+// building pages and indexes. Its size is fixed, whatever the map holds.
+struct LabelContractWorkspace {
+  std::array<uint8_t, 16U * 1024U> buffer;
+  map_block_format::LabelReferences references;
+  std::optional<map_font_asset_format::StreamValidator> font;
+  std::optional<map_block_format::StreamValidator> block;
+  std::optional<map_building_pages::StreamValidator> pages;
 };
 
 constexpr const char *kVectMapPrefix = "VECTMAP/";
@@ -4813,14 +4820,18 @@ InstallStatus MapTransferInstaller::validateLabelContracts(
   }
   if (fontFile == nullptr)
     return fail("label_font_missing", "label-aware map has no FMA1 asset");
-  map_font_asset::Asset font;
-  if (!font.open(resolvedPath(*fontFile)))
+  const auto workspace = makeActivationWorkspace<LabelContractWorkspace>();
+  auto &buffer = workspace->buffer;
+  auto &fontValidator = workspace->font.emplace();
+  if (!map_font_asset::validateFile(resolvedPath(*fontFile), buffer.data(),
+                                    buffer.size(), fontValidator))
     return fail("label_font_invalid", "label-aware FMA1 asset is invalid");
-  if (font.languageCount() != manifest.labelLanguages.size())
+  const auto font = fontValidator.metadata();
+  if (font.languageCount != manifest.labelLanguages.size() ||
+      !std::equal(manifest.labelLanguages.begin(), manifest.labelLanguages.end(),
+                  fontValidator.languages().begin()))
     return fail("label_languages", "FMA1 languages do not match manifest");
-  for (uint8_t index = 0; index < font.languageCount(); ++index)
-    if (font.language(index) != manifest.labelLanguages[index])
-      return fail("label_languages", "FMA1 languages do not match manifest");
+  workspace->font.reset();
 
   uint64_t buildingRecords = 0;
   std::array<uint64_t, 5> buildingProvenance = {};
@@ -4842,6 +4853,36 @@ InstallStatus MapTransferInstaller::validateLabelContracts(
   for (const ManifestFile &file : manifest.files)
     if (file.path.size() >= 4 && file.path.compare(file.path.size() - 4, 4, ".fmb") == 0)
       ++blocks;
+  const auto heartbeat = [&] {
+    if (storageProgressCallback_) storageProgressCallback_(storageProgressContext_);
+  };
+  // Feeds `size` bytes to a validator through the workspace buffer. A block or
+  // page file is never held in memory: the renderer may be showing a map that
+  // leaves less free than one dense block needs.
+  enum class Streamed { Ok, ReadFailed, Rejected };
+  const auto stream = [&](int input, uint64_t size, auto &validator) {
+    size_t unreported = 0;
+    while (size != 0) {
+      const size_t count =
+          static_cast<size_t>(std::min<uint64_t>(size, buffer.size()));
+      if (!descriptor_file::readExact(input, buffer.data(), count))
+        return Streamed::ReadFailed;
+      if (!validator.feed(buffer.data(), count))
+        return Streamed::Rejected;
+      size -= count;
+      unreported += count;
+      if (size != 0 && unreported >= 64U * 1024U) {
+        heartbeat();
+        unreported = 0;
+      }
+    }
+    return validator.finish() ? Streamed::Ok : Streamed::Rejected;
+  };
+#if MAP_POIS_RUNTIME_ENABLED
+  if (manifest.formatVersion == 5)
+    expectedPoiIndex.reserve(static_cast<size_t>(
+        std::min<uint64_t>(blocks, map_poi_index::kMaximumEntries)));
+#endif
 
   for (const ManifestFile &file : manifest.files) {
 #if MAP_POIS_RUNTIME_ENABLED
@@ -4867,38 +4908,20 @@ InstallStatus MapTransferInstaller::validateLabelContracts(
       FileHandle input(path.c_str(), O_RDONLY);
       if (!input)
         return fail("building_pages_open", "could not read building pages");
-      std::vector<uint8_t> directory(map_building_pages::kHeaderBytes);
-      if (!descriptor_file::readExact(input.get(), directory.data(), directory.size()))
-        return fail("building_pages_contract", "building pages are truncated");
-      const uint16_t pageCount = map_building_pages::pageCount(
-          directory.data(), directory.size(), static_cast<size_t>(size));
-      if (pageCount == 0)
-        return fail("building_pages_contract", "building pages header is invalid");
-      directory.resize(map_building_pages::kHeaderBytes +
-                       map_building_pages::kEntryBytes * pageCount);
-      map_building_pages::Directory pages;
-      if (!descriptor_file::readExact(input.get(),
-                                      directory.data() + map_building_pages::kHeaderBytes,
-                                      directory.size() - map_building_pages::kHeaderBytes) ||
-          !map_building_pages::parseDirectory(directory.data(), directory.size(),
-                                              static_cast<size_t>(size), pages))
-        return fail("building_pages_contract", "building pages directory is invalid");
-      std::vector<uint8_t> section;
-      uint64_t points = 0;
-      for (const auto &entry : pages.pages) {
-        section.resize(entry.length);
-        if (!descriptor_file::readExact(input.get(), section.data(), section.size()) ||
-            !map_building_pages::validatePage(section.data(), section.size(), entry,
-                                              buildingProvenance.data()))
-          return fail("building_pages_contract", "building page is invalid");
-        points += static_cast<uint32_t>(section[4]) |
-                  (static_cast<uint32_t>(section[5]) << 8U) |
-                  (static_cast<uint32_t>(section[6]) << 16U) |
-                  (static_cast<uint32_t>(section[7]) << 24U);
+      auto &pages = workspace->pages.emplace();
+      switch (stream(input.get(), size, pages)) {
+      case Streamed::ReadFailed:
+        return fail("building_pages_open", "could not read building pages");
+      case Streamed::Rejected:
+        return fail("building_pages_contract", "building pages are invalid");
+      case Streamed::Ok:
+        break;
       }
-      if (points != pages.points)
-        return fail("building_pages_contract", "building pages totals are invalid");
-      buildingRecords += pages.records;
+      buildingRecords += pages.records();
+      for (size_t index = 0; index < buildingProvenance.size(); ++index)
+        buildingProvenance[index] += pages.provenance()[index];
+      workspace->pages.reset();
+      heartbeat();
       lastBlockPath.clear();
       continue;
     }
@@ -4915,35 +4938,35 @@ InstallStatus MapTransferInstaller::validateLabelContracts(
     FileHandle input(path.c_str(), O_RDONLY);
     if (!input)
       return fail("label_block_open", "could not read label-aware FMB block");
-    std::vector<uint8_t> bytes(static_cast<size_t>(size));
-    const bool readOk = descriptor_file::readExact(input.get(), bytes.data(), bytes.size());
     const uint8_t expectedBlockVersion =
         manifest.formatVersion == 5
             ? 6
             : (manifest.formatVersion == 4
             ? 5
             : (manifest.formatVersion == 3 ? 4 : 3));
-    if (!readOk || bytes.size() < 4 || bytes[3] != expectedBlockVersion)
+    // Read the version by itself first: a block of another version is a
+    // different error from a damaged one.
+    std::array<uint8_t, 4> magic{};
+    if (size < magic.size() ||
+        !descriptor_file::readExact(input.get(), magic.data(), magic.size()) ||
+        ::lseek(input.get(), 0, SEEK_SET) != 0 || magic[3] != expectedBlockVersion)
       return fail("label_block_version",
                   "map block version does not match renderer target");
-    const auto block = map_block_format::ValidatedBlock::parse(bytes.data(), bytes.size());
-    map_label_block::Block labels;
-    std::string error;
-    if (!block || !map_label_block::decode(*block, std::numeric_limits<uint16_t>::max(),
-                                          labels, &error) ||
-        labels.profileFingerprint != font.profileFingerprint() ||
-        !labels.referencesResolve(font.glyphCount(), font.languageCount())) {
+    workspace->references.reset();
+    auto &block = workspace->block.emplace("block.fmb", &workspace->references);
+    const Streamed streamed = stream(input.get(), size, block);
+    if (streamed == Streamed::ReadFailed)
+      return fail("label_block_open", "could not read label-aware FMB block");
+    if (streamed != Streamed::Ok ||
+        workspace->references.profileFingerprint != font.profileFingerprint ||
+        !workspace->references.resolve(font.distinctGlyphCount, font.languageCount))
       return fail("label_block_contract",
                   "FMB label references do not match FMA1");
-    }
     if (manifest.formatVersion >= 3) {
-      map_building_block::Block buildings;
-      if (!map_building_block::decode(*block, buildings, &error))
-        return fail("building_block_contract", "FMB building section is invalid");
-      buildingRecords += buildings.stats.records;
+      buildingRecords += block.buildings().records();
       for (size_t index = 0; index < buildingProvenance.size(); ++index)
-        buildingProvenance[index] += buildings.stats.provenance[index];
-      lastBlockBuildings = buildings.stats.records;
+        buildingProvenance[index] += block.buildings().provenance()[index];
+      lastBlockBuildings = block.buildings().records();
     }
     lastBlockPath = file.path;
 #if MAP_POIS_RUNTIME_ENABLED
@@ -4952,47 +4975,42 @@ InstallStatus MapTransferInstaller::validateLabelContracts(
       if (!map_poi_index::blockFromPath(manifest.mapId, file.path,
                                          blockX, blockY))
         return fail("poi_index_contract", "bad POI block path");
-      map_poi_block::Block pois;
-      if (!map_poi_block::decode(*block, pois, &error))
-        return fail("poi_block_contract", "invalid FMB POIs");
-      poiRecords += pois.stats.records;
-      for (size_t index = 0; index < poiCategories.size(); ++index)
-        poiCategories[index] += pois.stats.categories[index];
-      if (pois.stats.records != 0) {
+      map_poi_index::Entry entry;
+      entry.categoryCounts = block.poiCategories();
+      for (size_t category = 0; category < entry.categoryCounts.size(); ++category) {
+        const uint16_t count = entry.categoryCounts[category];
+        poiRecords += count;
+        poiCategories[category] += count;
+        if (count != 0)
+          entry.categoryMask |= 1U << category;
+      }
+      if (entry.categoryMask != 0) {
         if (expectedPoiIndex.size() >= map_poi_index::kMaximumEntries)
           return fail("poi_index_contract", "index entry limit exceeded");
-        map_poi_index::Entry entry;
+        const auto section = block.section(map_block_format::SectionType::Pois);
         entry.blockX = blockX;
         entry.blockY = blockY;
-        entry.sectionOffset = pois.stats.sectionOffset;
-        entry.sectionBytes = pois.stats.sectionBytes;
-        for (size_t category = 0; category < 5; ++category) {
-          entry.categoryCounts[category] =
-              static_cast<uint16_t>(pois.stats.categories[category]);
-          if (entry.categoryCounts[category] != 0)
-            entry.categoryMask |= 1U << category;
-        }
+        entry.sectionOffset = section.offset;
+        entry.sectionBytes = section.length;
         expectedPoiIndex.push_back(entry);
       }
     }
 #endif
     if (manifest.formatVersion >= 4) {
-      map_contour_block::Block contours;
-      if (!map_contour_block::decode(*block, contours))
-        return fail("contour_block_contract", "FMB contour section is invalid");
+      const auto &contours = block.contours();
       if (manifest.formatVersion == 5 && !manifest.contoursIncluded) {
-        if (!contours.records.empty() || !contours.points.empty() ||
-            contours.minorIntervalM != 20 || contours.indexIntervalM != 100)
+        if (contours.records() != 0 || contours.points() != 0 ||
+            contours.minorInterval() != 20 || contours.indexInterval() != 100)
           return fail("contour_block_contract", "map without elevation has contours");
-      } else if (contours.minorIntervalM != manifest.contourMinorIntervalM ||
-                 contours.indexIntervalM != manifest.contourIndexIntervalM) {
+      } else if (contours.minorInterval() != manifest.contourMinorIntervalM ||
+                 contours.indexInterval() != manifest.contourIndexIntervalM) {
         return fail("contour_block_contract", "contour intervals do not match manifest");
       }
-      contourRecords += contours.records.size();
-      contourPoints += contours.points.size();
+      contourRecords += contours.records();
+      contourPoints += contours.points();
     }
     ++validated;
-    if (storageProgressCallback_) storageProgressCallback_(storageProgressContext_);
+    heartbeat();
     if (onProgress && validated * 100 / blocks != reportedPercent) {
       reportedPercent = validated * 100 / blocks;
       onProgress({1, 1, validated, blocks});
@@ -5048,11 +5066,10 @@ InstallStatus MapTransferInstaller::validateLabelContracts(
              actual.sectionBytes == expected.sectionBytes;
     };
     map_poi_index::StreamValidator validator(compare, &context);
-    std::array<uint8_t, 4096> chunk{};
     for (size_t remaining = indexBytes; remaining != 0;) {
-      const size_t size = std::min(remaining, chunk.size());
-      input.read(reinterpret_cast<char *>(chunk.data()), size);
-      if (!input || !validator.feed(chunk.data(), size))
+      const size_t size = std::min(remaining, buffer.size());
+      input.read(reinterpret_cast<char *>(buffer.data()), size);
+      if (!input || !validator.feed(buffer.data(), size))
         return fail("poi_index_contract", "index does not match blocks");
       remaining -= size;
     }
