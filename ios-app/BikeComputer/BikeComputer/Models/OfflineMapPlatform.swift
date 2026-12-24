@@ -1855,9 +1855,9 @@ nonisolated struct DeviceMapLibrary: Codable, Equatable, Sendable {
     var commandID: String? = nil
     var commandError: String? = nil
     var coverage: DeviceMapCoverage? = nil
-    /// False while the Bicino still compares the files of the listed maps with
-    /// their manifests. The list is usable meanwhile: the Bicino verifies every
-    /// file of a map again before it uses that map.
+    /// False while the Bicino still compares the file sizes of the listed maps
+    /// with their manifests. The list is usable meanwhile: the Bicino checks a
+    /// map again when it is selected and reads it in full afterwards.
     var filesChecked: Bool? = nil
     var isComplete: Bool { known && !busy && isValid && (offset ?? 0) == 0 && maps.count == (total ?? maps.count) }
     var isValid: Bool {

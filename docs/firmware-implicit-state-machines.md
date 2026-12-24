@@ -415,7 +415,8 @@ rendered/painted diff caches (caches, not phases).
 
 **MT-1 On-SD map-root lifecycle (marker files)** — state is the *presence* of
 `.installing`, `.stream-checkpoint`, `.ready`, `.operation-prepared`, `.operation-ready`,
-`.activation-consumed`, `.library-retained`, `.removing-<session>` tombstones, plus
+`.activation-consumed`, `.library-retained`, `.contents-check`, `.removing-<session>`
+tombstones, plus
 `/VECTMAP/.pending-stream-activation.json` and `.activation-transaction.json`
 (`map_transfer.cpp:45-69`).
 Staging → LegacyReady | OperationPrepared → OperationReady → Installed → Removing → Gone.
@@ -492,7 +493,11 @@ published list is a second kind of slice on the same worker: `libraryFileCheckSu
 it, `libraryActionSubmittedLocked()` leaves it out of "busy", and per-map
 `InstalledMap::filesChecked` says what is left. `libraryFileCheckStale_` tells a submitted slice
 to drop what it has read. `libraryRefreshInterrupted_` queues a refresh again that transfer mode
-discarded, once no other action is queued.
+discarded, once no other action is queued. The full read of the shown map is a third slice,
+due only after all file sizes: `InstalledMap::contents` (Settled / Proven / Pending / Damaged)
+mirrors the marker `.contents-check` (absent / `pending` / `damaged`), and Proven exists in RAM
+only. Damage queues the internal action `fallback`, an ordinary library switch to the previous map;
+`libraryNoFallbackSession_` keeps it from being tried again until the next handoff.
 
 **MT-8 Deferred activation + commit grant** — `deferredActivation_` (pending iff session
 non-empty), `pendingCommitGrant_` (0 = none), `activationState_.running`. The grant has no

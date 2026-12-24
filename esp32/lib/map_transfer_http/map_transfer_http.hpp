@@ -161,6 +161,13 @@ private:
   }
   bool libraryFilesUncheckedLocked() const;
   bool libraryWorkQueuedLocked() const;
+  const InstalledMap *shownLibraryMapLocked() const;
+  bool libraryContentsDueLocked() const;
+  bool libraryFallbackDueLocked() const;
+  void handOffLibrarySelectionLocked(const ActiveMapSelection &selected,
+                                     bool contentsPending, const std::string &commandID);
+  void clearLibraryHandoffLocked();
+  void releaseLibraryChecks();
   void dropLibraryFileCheckLocked();
   void recheckLibraryMapLocked(const std::string &session);
   void submitLibraryTask();
@@ -169,6 +176,8 @@ private:
   void executeLibraryTask();
   void executeLibraryFileCheck();
   void finishLibraryFileCheck(const std::string &session, InstalledMap *found);
+  void resumeLibraryContentsCheck(const MapTransferInstaller::InventoryYield &shouldYield);
+  void executeLibraryFallback();
   std::vector<InstalledMap> knownLibraryMaps(bool *saved = nullptr) const;
   void recoverLibraryTask(const char *code);
   std::string selectionOperationID(const ActiveMapSelection &selected) const;
@@ -269,6 +278,10 @@ private:
   // The payload-file check behind an already published list. While its slice
   // is submitted it holds librarySubmitted_ too, but no action waits for it.
   std::unique_ptr<MapTransferInstaller::LibraryFileCheck> libraryFileCheck_;
+  // The full read of the shown map, in the same slices after the size check.
+  std::unique_ptr<MapTransferInstaller::ContentsCheck> libraryContentsCheck_;
+  // A damaged map that stays selected because nothing intact came before it.
+  std::string libraryNoFallbackSession_;
   bool libraryFileCheckSubmitted_ = false;
   bool libraryFileCheckStale_ = false; // Its slice must drop what it has read.
   bool libraryRefreshInterrupted_ = false;

@@ -2628,6 +2628,9 @@ InstallStatus MapTransferInstaller::selectReadyStreamMap(
       joinPath(storageRoot_, ready.root), readyManifest, false, scanProgress);
   if (!labelStatus.ok)
     return labelStatus;
+  // The payload was just read in full, which settles an earlier verdict on it.
+  if (!clearContentsMarker(ready.root))
+    return fail("stream_contents_marker", "could not settle the map contents record");
   workspace->target = targetMetadata(readyManifest);
   const auto &selectedTarget = workspace->target;
   auto &previous = workspace->previous;
@@ -3921,12 +3924,18 @@ const InstalledMap *coveringLibraryMap(const std::vector<InstalledMap> &maps,
 
 InstallStatus MapTransferInstaller::readInstalledMap(
     const std::string &sessionId, InstalledMap &map) const {
-  const auto manifest = makeActivationWorkspace<MapManifest>();
-  const auto metadata = readInstalledMapMetadata(sessionId, map, *manifest);
+  return readCompleteMap(sessionId, map, *makeActivationWorkspace<MapManifest>());
+}
+
+InstallStatus MapTransferInstaller::readCompleteMap(
+    const std::string &sessionId, InstalledMap &map, MapManifest &manifest) const {
+  const auto metadata = readInstalledMapMetadata(sessionId, map, manifest);
   if (!metadata.ok)
     return metadata;
+  if (map.contents == root_state::ContentsState::Damaged)
+    return fail("library_integrity", "installed map contents are damaged");
   size_t nextFile = 0;
-  finishInstalledMapAvailability(map, *manifest, nextFile, nullptr);
+  finishInstalledMapAvailability(map, manifest, nextFile, nullptr);
   if (!map.available)
     return fail("library_file", "installed map file is missing or truncated");
   return metadata;
@@ -3941,6 +3950,7 @@ InstallStatus MapTransferInstaller::readInstalledMapMetadata(
   map.presentation.displayName.clear(); map.presentation.boundsE7.fill(0);
   map.presentation.hasBoundsE7 = false; map.payloadBytes = 0;
   map.available = true; map.filesChecked = false;
+  map.contents = root_state::ContentsState::Settled;
   if (!safeId(sessionId)) return fail("library_identity", "invalid map session");
   const auto root = std::string("/VECTMAP/.maps/") + sessionId;
   const auto path = joinPath(storageRoot_, root);
@@ -3997,6 +4007,8 @@ InstallStatus MapTransferInstaller::readInstalledMapMetadata(
   map.presentation.boundsE7 = manifest.boundsE7;
   map.presentation.hasBoundsE7 = manifest.hasBoundsE7;
   for (const auto &file : manifest.files) map.payloadBytes += file.bytes;
+  map.contents = contentsState(root);
+  map.available = map.contents != root_state::ContentsState::Damaged;
   return {true, "library_installed", ""};
 }
 
@@ -4035,6 +4047,136 @@ InstallStatus MapTransferInstaller::resumeInstalledMapCheck(
                                       shouldYield))
     return fail("library_deferred", "");
   return {true, "library_checked", ""};
+}
+
+root_state::ContentsState MapTransferInstaller::contentsState(const std::string &root) const {
+  const auto path = joinPath(storageRoot_, root);
+  if (!rootMarkerPresent(path, root_state::Marker::ContentsCheck))
+    return root_state::ContentsState::Settled;
+  const auto marker = root_state::markerPath(path, root_state::Marker::ContentsCheck);
+  std::string text;
+  if (!readTextFile(marker, text, 16) && !fileExists(marker))
+    readTextFile(marker + ".bak", text, 16);
+  return root_state::parseContentsMarker(text);
+}
+
+bool MapTransferInstaller::writeContentsMarker(const std::string &root, const char *text) const {
+  return writeTextFileAtomic(root_state::markerPath(joinPath(storageRoot_, root),
+                                                    root_state::Marker::ContentsCheck), text);
+}
+
+bool MapTransferInstaller::clearContentsMarker(const std::string &root) const {
+  const auto path = joinPath(storageRoot_, root);
+  if (!rootMarkerPresent(path, root_state::Marker::ContentsCheck)) return true;
+  const auto marker = root_state::markerPath(path, root_state::Marker::ContentsCheck);
+  // The backup goes first: alone it would stand for an older state.
+  return removeTree(marker + ".bak") && removeTree(marker);
+}
+
+void MapTransferInstaller::ContentsCheck::park() {
+  opened = secondRead = false;
+  std::vector<File>().swap(files);
+  std::string().swap(text);
+  offset = 0;
+  sha = {};
+}
+
+InstallStatus MapTransferInstaller::openContentsCheck(ContentsCheck &check) const {
+  struct Workspace { InstalledMap map; MapManifest manifest; };
+  const auto w = makeActivationWorkspace<Workspace>();
+  auto status = readInstalledMapMetadata(check.sessionId, w->map, w->manifest);
+  if (!status.ok) return status;
+  if (check.receipt != w->map.manifestReceipt) check.nextFile = 0;
+  check.receipt = w->map.manifestReceipt;
+  check.root = w->map.root;
+  const size_t prefix = std::strlen(kVectMapPrefix);
+  size_t characters = 0;
+  for (const auto &file : w->manifest.files) {
+    if (!startsWith(file.publishPath, kVectMapPrefix))
+      return fail("library_manifest", "installed map metadata is invalid");
+    characters += file.publishPath.size() - prefix + file.sha256.size() + 2;
+  }
+  check.files.clear(); check.files.reserve(w->manifest.files.size());
+  check.text.clear(); check.text.reserve(characters);
+  for (const auto &file : w->manifest.files) {
+    check.files.push_back({static_cast<uint32_t>(check.text.size()), file.bytes});
+    check.text.append(file.publishPath, prefix, std::string::npos).push_back('\0');
+    check.text.append(file.sha256).push_back('\0');
+  }
+  check.opened = true;
+  return status;
+}
+
+MapTransferInstaller::FileContents MapTransferInstaller::readFileContents(
+    ContentsCheck &check, const InventoryYield &shouldYield) const {
+  constexpr size_t kStepBytes = 4096, kHeartbeatBytes = 64U * 1024U;
+  const auto &file = check.files[check.nextFile];
+  const char *name = check.text.c_str() + file.text;
+  const char *digest = name + std::strlen(name) + 1;
+  const auto path = joinPath(joinPath(storageRoot_, check.root), name);
+  uint64_t bytes = 0;
+  if (!fileSize(path, bytes) || bytes != file.bytes) return FileContents::Differs;
+  // Opened again for every slice: no file stays open while other work runs.
+  MapReadFile input(path);
+  if (check.offset != 0) input.seek(static_cast<off_t>(check.offset));
+  if (!input) return FileContents::Differs;
+  struct Buffer { std::array<char, kStepBytes> bytes; };
+  const auto buffer = makeActivationWorkspace<Buffer>();
+  size_t sinceHeartbeat = 0;
+  while (check.offset < file.bytes) {
+    if (shouldYield && shouldYield()) return FileContents::Deferred;
+    const auto count = static_cast<size_t>(
+        std::min<uint64_t>(kStepBytes, file.bytes - check.offset));
+    input.read(buffer->bytes.data(), count);
+    if (!input) return FileContents::Differs;
+    check.sha.update(reinterpret_cast<const uint8_t *>(buffer->bytes.data()), count);
+    check.offset += count;
+    sinceHeartbeat += count;
+    if (storageProgressCallback_ && sinceHeartbeat >= kHeartbeatBytes) {
+      storageProgressCallback_(storageProgressContext_);
+      sinceHeartbeat = 0;
+    }
+  }
+  if (storageProgressCallback_) storageProgressCallback_(storageProgressContext_);
+  return check.sha.finalHex() == digest ? FileContents::Match : FileContents::Differs;
+}
+
+InstallStatus MapTransferInstaller::resumeContentsCheck(
+    ContentsCheck &check, const InventoryYield &shouldYield) const {
+  if (!check.opened) {
+    if (shouldYield && shouldYield()) return fail("library_deferred", "");
+    const auto opened = openContentsCheck(check);
+    if (!opened.ok) return opened;
+  }
+  while (check.nextFile < check.files.size()) {
+    // Asks shouldYield once before every read, so each call can get further.
+    const auto contents = readFileContents(check, shouldYield);
+    if (contents == FileContents::Deferred) return fail("library_deferred", "");
+    check.offset = 0;
+    check.sha = {};
+    if (contents == FileContents::Match) {
+      ++check.nextFile;
+      check.secondRead = false;
+      continue;
+    }
+    if (!check.secondRead) {
+      check.secondRead = true;
+      continue;
+    }
+    // A card that answers nothing at all says nothing about this file.
+    const std::string receipt = check.receipt;
+    check.park();
+    if (!openContentsCheck(check).ok || check.receipt != receipt) {
+      check.park();
+      return fail("library_contents_read", "map contents could not be read");
+    }
+    // Without its marker the verdict holds for this boot, and the pending
+    // marker has the map read again after a restart.
+    (void)writeContentsMarker(check.root, root_state::kContentsDamaged);
+    return {true, "library_contents_damaged", ""};
+  }
+  (void)clearContentsMarker(check.root);
+  return {true, "library_contents_proven", ""};
 }
 
 InstallStatus MapTransferInstaller::readMapLibrary(
@@ -4196,41 +4338,93 @@ bool MapTransferInstaller::mapRootHasBlock(const std::string &root,
   return fileExists(base + ".fmb") || fileExists(base + ".fmp");
 }
 
+// The map that a damaged one would give way to. Its own contents may still be
+// unread: then the check goes on with it once it is selected again.
+bool MapTransferInstaller::canReturnTo(const ActiveMapSelection &selection) const {
+  return !selection.sessionId.empty() &&
+      selection.root == std::string("/VECTMAP/.maps/") + selection.sessionId &&
+      rollbackRootMatches(selection.root, selection.mapId, selection.manifestReceipt,
+                          selection.signedManifestReceipt) &&
+      contentsState(selection.root) != root_state::ContentsState::Damaged;
+}
+
 InstallStatus MapTransferInstaller::selectInstalledMap(
-    const std::string &sessionId, const std::string &receipt) const {
+    const std::string &sessionId, const std::string &receipt, bool contentsProven) const {
   if (hasInterruptedActivation()) return fail("library_busy", "map activation needs recovery");
-  struct Workspace { InstalledMap map; ActiveMapSelection previous, next, actual; MapManifest manifest; };
+  struct Workspace { InstalledMap map; ActiveMapSelection previous; MapManifest manifest; };
   const auto w = makeActivationWorkspace<Workspace>();
-  auto status = readInstalledMap(sessionId, w->map);
+  auto status = readCompleteMap(sessionId, w->map, w->manifest);
   if (!status.ok) return status;
   if (receipt != w->map.manifestReceipt) return fail("library_identity", "map version changed");
   status = readActiveMap(w->previous);
   if (!status.ok && status.code != "active_missing") return status;
   if (w->previous.root == w->map.root) return {true, "selected", ""};
-  status = readInstalledManifest(w->map.root, w->manifest);
-  if (!status.ok) return status;
-  // Size-only upload resume checks are not integrity evidence for reuse.
-  for (const auto &file : w->manifest.files) {
-    std::string actual;
-    const auto path = joinPath(joinPath(storageRoot_, w->map.root),
-        file.publishPath.substr(std::strlen(kVectMapPrefix)));
-    if (!fileSha256Hex(path, actual, HashSource::Payload) || actual != file.sha256)
+  if (!contentsProven && !canReturnTo(w->previous)) {
+    // Damage found later would leave the rider with this map: the selected map
+    // can neither be removed nor installed again.
+    const auto check = makeActivationWorkspace<ContentsCheck>();
+    check->sessionId = sessionId;
+    status = resumeContentsCheck(*check, nullptr);
+    if (!status.ok) return status;
+    if (status.code != "library_contents_proven")
       return fail("library_integrity", "installed map checksum does not match");
-    if (storageProgressCallback_) storageProgressCallback_(storageProgressContext_);
+    contentsProven = true;
   }
-  status = validateLabelContracts(joinPath(storageRoot_, w->map.root), w->manifest, false);
+  // Before the pointer moves, so that no power cut can lose what is owed.
+  if (contentsProven ? !clearContentsMarker(w->map.root)
+                     : w->map.contents != root_state::ContentsState::Pending &&
+                           !writeContentsMarker(w->map.root, root_state::kContentsPending)) {
+    noteStorageWriteFailure("contents_marker", 0);
+    return fail("library_selection", "map selection could not be recorded");
+  }
+  return switchToInstalledMap(w->map, targetMetadata(w->manifest), w->previous);
+}
+
+InstallStatus MapTransferInstaller::leaveDamagedMap(
+    const std::string &sessionId, ActiveMapSelection &shown) const {
+  if (hasInterruptedActivation()) return fail("library_busy", "map activation needs recovery");
+  auto status = readActiveMap(shown);
   if (!status.ok) return status;
-  auto &next = w->next;
-  next.mapId = w->map.mapId; next.sessionId = sessionId; next.root = w->map.root;
-  next.target = targetMetadata(w->manifest);
-  if (!w->map.signedManifestReceipt.empty()) {
-    next.manifestReceipt = receipt; next.signedManifestReceipt = w->map.signedManifestReceipt;
+  // An earlier attempt moved the pointer but could not report it.
+  if (shown.sessionId != sessionId) return {true, "selected", ""};
+  struct Workspace { InstalledMap map; ActiveMapSelection target; MapManifest manifest; };
+  const auto w = makeActivationWorkspace<Workspace>();
+  auto &target = w->target;
+  target.mapId = shown.previousMapId; target.sessionId = shown.previousSessionId;
+  target.root = shown.previousRoot; target.target = shown.previousTarget;
+  target.manifestReceipt = shown.previousManifestReceipt;
+  target.signedManifestReceipt = shown.previousSignedManifestReceipt;
+  if (!canReturnTo(target) || !readCompleteMap(target.sessionId, w->map, w->manifest).ok ||
+      w->map.mapId != target.mapId)
+    return fail("library_no_fallback", "no intact map to go back to");
+  if (w->map.contents != root_state::ContentsState::Pending &&
+      !writeContentsMarker(w->map.root, root_state::kContentsPending)) {
+    noteStorageWriteFailure("contents_marker", 0);
+    return fail("library_selection", "map selection could not be recorded");
   }
-  if (status.ok && !w->previous.root.empty()) {
-    next.previousMapId = w->previous.mapId; next.previousSessionId = w->previous.sessionId;
-    next.previousRoot = w->previous.root; next.previousTarget = w->previous.target;
-    next.previousManifestReceipt = w->previous.manifestReceipt;
-    next.previousSignedManifestReceipt = w->previous.signedManifestReceipt;
+  // The damaged map becomes the previous one. If the renderer refuses the
+  // other map, its rollback names what is still on screen.
+  status = switchToInstalledMap(w->map, targetMetadata(w->manifest), shown);
+  if (!status.ok) return status;
+  return readActiveMap(shown);
+}
+
+InstallStatus MapTransferInstaller::switchToInstalledMap(
+    const InstalledMap &map, const MapTargetMetadata &target,
+    const ActiveMapSelection &previous) const {
+  struct Workspace { ActiveMapSelection next, actual; };
+  const auto w = makeActivationWorkspace<Workspace>();
+  auto &next = w->next;
+  next.mapId = map.mapId; next.sessionId = map.sessionId; next.root = map.root;
+  next.target = target;
+  if (!map.signedManifestReceipt.empty()) {
+    next.manifestReceipt = map.manifestReceipt; next.signedManifestReceipt = map.signedManifestReceipt;
+  }
+  if (!previous.root.empty()) {
+    next.previousMapId = previous.mapId; next.previousSessionId = previous.sessionId;
+    next.previousRoot = previous.root; next.previousTarget = previous.target;
+    next.previousManifestReceipt = previous.manifestReceipt;
+    next.previousSignedManifestReceipt = previous.signedManifestReceipt;
   }
   // Reuse the canonical selection's readback, atomic backup and predecessor
   // anchors. There is no file move and no new upload/installation receipt.
@@ -5154,6 +5348,7 @@ bool MapTransferInstaller::anchorSelectionVerified(const ActiveMapSelection &sel
     if (!readInstalledManifest(root,manifest,&receipt).ok || manifest.mapId!=mapId ||
         (!targetMetadataEmpty(target) && !targetMetadataMatches(target,targetMetadata(manifest)))) return false;
     if (payload == AnchorPayload::Contents) return streamPayloadMatches(root, manifest);
+    if (contentsState(root) == root_state::ContentsState::Damaged) return false;
     const auto map = makeActivationWorkspace<InstalledMap>();
     map->root = root;
     size_t nextFile = 0;
@@ -5321,11 +5516,24 @@ bool MapTransferInstaller::persistPredecessorAnchor(const ActiveMapSelection &in
       newest.previousRoot.empty() && newest.root==prior.root && newest.mapId==prior.mapId &&
       newest.manifestReceipt==prior.manifestReceipt &&
       newest.signedManifestReceipt==prior.signedManifestReceipt) return true;
+  // A map that still owes its full read takes no slot from another record of
+  // this board. A quick series of switches would otherwise replace both good
+  // records with maps nobody has read.
+  if (!slots.selection[slots.newest^1U].empty() &&
+      contentsState(prior.root) != root_state::ContentsState::Settled) return true;
+  const bool alone = !prior.previousRoot.empty() &&
+      contentsState(prior.previousRoot) != root_state::ContentsState::Settled;
+  if (alone) {
+    prior.previousMapId.clear(); prior.previousSessionId.clear(); prior.previousRoot.clear();
+    prior.previousTarget = {};
+    prior.previousManifestReceipt.clear(); prior.previousSignedManifestReceipt.clear();
+  }
   // Unsigned legacy /VECTMAP state is not invented into a verified anchor.
-  if (!anchorSelectionVerified(prior)) return true;
+  if (!anchorSelectionVerified(prior, AnchorPayload::Sizes)) return true;
   std::string selection;
   errno=0;
-  if (!readTextFile(joinPath(storageRoot_,kActiveMapFile),selection,kActiveMapBytes)) {
+  if (alone) selection=activeMapText(prior);
+  else if (!readTextFile(joinPath(storageRoot_,kActiveMapFile),selection,kActiveMapBytes)) {
     noteStorageWriteFailure("anchor_active_read", errno);
     return false;
   }
@@ -5369,8 +5577,9 @@ InstallStatus MapTransferInstaller::releaseRetainedMap(const std::string &root) 
     selection.previousManifestReceipt = value.manifestReceipt;
     selection.previousSignedManifestReceipt = value.signedManifestReceipt;
   };
-  // The contents of every map here were proven when it was selected, and
-  // recovery proves them again, so the rider does not wait for that now.
+  // Recovery reads the contents of a map before it restores one, so the rider
+  // does not wait for that now. The selected map may still owe its first full
+  // read; a map that is known to be damaged is not kept.
   const auto keep = [&]() {
     if (candidate.root.empty() || candidate.root == root) return;
     for (const auto &map : maps) if (map.root == candidate.root) return;
