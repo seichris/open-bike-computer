@@ -5809,8 +5809,15 @@ extension NavigationProtocolTests {
         }
     }
 
-    @MainActor
-    static func testUnknownInstalledMapRetryBypassesSelection() async {
+    private struct SavedGoldenMap {
+        let packURL: URL
+        let artifact: OfflineMapArtifact
+        let trustStore: BikeMapStreamTrustStore
+        let installed: DeviceInstalledMap
+    }
+
+    /// Saves the signed golden map, with its record, as a downloaded map.
+    private static func saveGoldenMap(in directory: URL, jobID: String? = nil) -> SavedGoldenMap {
         let signedFixtureURL = URL(
             fileURLWithPath: "map-platform/backend/tests/fixtures/map_stream_v1_golden.txt"
         )
@@ -5855,17 +5862,13 @@ extension NavigationProtocolTests {
             "map-test-2026-01": signedPublicKey,
         ])
 
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("unknown-map-retry-\(UUID().uuidString)", isDirectory: true)
-        try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
         let packURL = directory.appendingPathComponent(signedArtifact.filename)
         try! signedStream.write(to: packURL)
         try! SavedMapArtifactMetadataStore.save(SavedMapArtifactMetadata(
             schemaVersion: 1, mapID: "golden-map", displayName: "Golden map",
             localArtifactFilename: packURL.lastPathComponent,
             streamFormatVersion: 1, rendererFormatVersion: nil,
-            jobID: nil, serverURLString: nil, clientInstallationID: nil,
+            jobID: jobID, serverURLString: nil, clientInstallationID: nil,
             primaryArtifact: signedArtifact, legacyArtifact: nil,
             lastTransferProtocol: 2, lastTransferStreamFormat: 1,
             lastTransferSessionID: signedArtifact.signedManifestReceipt,
@@ -5878,6 +5881,19 @@ extension NavigationProtocolTests {
             manifestReceipt: signedArtifact.manifestReceipt!,
             signedManifestReceipt: signedArtifact.signedManifestReceipt!,
             displayName: "Golden map", payloadBytes: UInt64(signedStream.count), boundsE7: nil)
+        return SavedGoldenMap(packURL: packURL, artifact: signedArtifact,
+                              trustStore: signedTrustStore, installed: installed)
+    }
+
+    @MainActor
+    static func testUnknownInstalledMapRetryBypassesSelection() async {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("unknown-map-retry-\(UUID().uuidString)", isDirectory: true)
+        try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let golden = saveGoldenMap(in: directory)
+        let packURL = golden.packURL
+        let installed = golden.installed
 
         for outcome in ["installed", "unknown"] {
             let suite = "unknown-map-retry-\(UUID().uuidString)"
@@ -5888,7 +5904,7 @@ extension NavigationProtocolTests {
             defaults.set(packURL.lastPathComponent, forKey: "offlineMap.lastTransfer.artifactFilename")
             defaults.set(installed.sessionID, forKey: "offlineMap.lastTransfer.sessionId")
             let manager = OfflineMapManager(defaults: defaults, cacheDirectory: directory,
-                mapStreamTrustStore: signedTrustStore)
+                mapStreamTrustStore: golden.trustStore)
             let store = DeviceMapOperationStore(url: directory.appendingPathComponent(outcome + ".json"))
             manager.useMapOperationStoreForTesting(store)
             let ble = MapLibraryCommandTestBLEManager()
@@ -5916,6 +5932,182 @@ extension NavigationProtocolTests {
                        "a disconnected test device cannot manufacture installation proof")
             }
         }
+    }
+
+    /// A map transferred earlier, together with the summary of that transfer.
+    private static func saveEarlierInstalledMap(
+        in directory: URL, like golden: SavedGoldenMap, defaults: UserDefaults
+    ) -> URL {
+        let packURL = directory.appendingPathComponent("earlier-map.bmap")
+        try! Data("earlier map".utf8).write(to: packURL)
+        var metadata = SavedMapArtifactMetadataStore.load(for: golden.packURL)!
+        metadata = SavedMapArtifactMetadata(
+            schemaVersion: 1, mapID: "earlier-map", displayName: "Earlier map",
+            localArtifactFilename: packURL.lastPathComponent,
+            streamFormatVersion: 1, rendererFormatVersion: nil,
+            jobID: nil, serverURLString: nil, clientInstallationID: nil,
+            primaryArtifact: metadata.primaryArtifact, legacyArtifact: nil,
+            lastTransferProtocol: 2, lastTransferStreamFormat: 1,
+            lastTransferSessionID: "earlier-session",
+            lastBackgroundTaskID: nil, lastDeviceSequence: nil, lastDeviceState: nil,
+            lastDeviceStep: nil, lastDeviceStepCount: nil, lastDeviceProgress: nil,
+            expectedActiveMapID: "earlier-map", expectedActiveSessionID: "earlier-session",
+            lastTransferOutcome: "installed")
+        try! SavedMapArtifactMetadataStore.save(metadata, for: packURL)
+        defaults.set("earlier-map", forKey: "offlineMap.lastTransfer.mapId")
+        defaults.set("installed", forKey: "offlineMap.lastTransfer.outcome")
+        defaults.set(packURL.lastPathComponent, forKey: "offlineMap.lastTransfer.artifactFilename")
+        defaults.set("earlier-session", forKey: "offlineMap.lastTransfer.sessionId")
+        return packURL
+    }
+
+    @MainActor
+    static func testMapTransferOutcomeBelongsToItsOwnMap() async {
+        // "join-failed": the transfer ends before the upload.
+        // "newer-version": the earlier transfer sent an older version of this map.
+        // "refused": another transfer still owns the device, so none starts.
+        for scenario in ["join-failed", "newer-version", "refused"] {
+            let suite = "transfer-outcome-owner-\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent(suite, isDirectory: true)
+            try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let golden = saveGoldenMap(in: directory)
+            let earlierURL = saveEarlierInstalledMap(in: directory, like: golden, defaults: defaults)
+            let earlier = SavedMapArtifactMetadataStore.load(for: earlierURL)
+            if scenario == "newer-version" {
+                defaults.set("golden-map", forKey: "offlineMap.lastTransfer.mapId")
+                defaults.set(golden.packURL.lastPathComponent, forKey: "offlineMap.lastTransfer.artifactFilename")
+                defaults.set("older-version-session", forKey: "offlineMap.lastTransfer.sessionId")
+            }
+            let manager = OfflineMapManager(defaults: defaults, cacheDirectory: directory,
+                                            mapStreamTrustStore: golden.trustStore)
+            let store = DeviceMapOperationStore(url: directory.appendingPathComponent("operations.json"))
+            manager.useMapOperationStoreForTesting(store)
+            let ble = MapLibraryCommandTestBLEManager()
+            if scenario == "refused" {
+                try! store.save(DeviceMapOperationRecord(
+                    schemaVersion: 1, deviceID: ble.activeDeviceID!, operationID: UUID(),
+                    sessionID: "third-session", mapID: "third-map",
+                    manifestReceipt: String(repeating: "b", count: 64),
+                    signedManifestReceipt: String(repeating: "c", count: 64),
+                    streamSHA256: String(repeating: "d", count: 64), streamBytes: 1,
+                    artifactFilename: "third-map.bmap", appNamespace: "other-app",
+                    createdAt: Date(), connectionEpoch: 1, observation: "in_progress",
+                    cleanup: "pending", usesDurableProtocol: true, lastReceipt: nil))
+            }
+
+            // The test device has no link, so entering transfer mode fails as a
+            // cancelled Wi-Fi join does: before any byte is uploaded.
+            manager.transferCachedPack(at: golden.packURL, bleManager: ble)
+            let deadline = Date().addingTimeInterval(3)
+            while manager.isDeviceTransferBusy && Date() < deadline {
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            assert(!manager.isDeviceTransferBusy && manager.errorMessage != nil,
+                   "\(scenario): the transfer reports why it did not start")
+            assertEqual(SavedMapArtifactMetadataStore.load(for: earlierURL), earlier,
+                        "\(scenario): another map's transfer never changes the earlier map's record")
+            let requested = SavedMapArtifactMetadataStore.load(for: golden.packURL)!
+            if scenario == "refused" {
+                assertEqual(manager.lastTransferMapId, "earlier-map",
+                            "a transfer that never started leaves the summary alone")
+                assertEqual(manager.lastTransferOutcome, "installed",
+                            "a transfer that never started has no outcome")
+                assertEqual(requested.lastTransferOutcome, nil,
+                            "a transfer that never started leaves its map's record alone")
+                continue
+            }
+            assertEqual(manager.lastTransferMapId, "golden-map", "\(scenario): the summary names the requested map")
+            assertEqual(manager.lastTransferOutcome, "failed", "\(scenario): the requested transfer failed")
+            assertEqual(defaults.string(forKey: "offlineMap.lastTransfer.artifactFilename"),
+                        golden.packURL.lastPathComponent, "\(scenario): the summary names the requested file")
+            assertEqual(defaults.string(forKey: "offlineMap.lastTransfer.sessionId"),
+                        golden.installed.sessionID, "\(scenario): the summary names the requested version")
+            assertEqual(requested.lastTransferOutcome, "failed", "\(scenario): the failure is on the requested map")
+            assertEqual(requested.lastTransferSessionID, golden.installed.sessionID,
+                        "\(scenario): the failure is on the requested version")
+            let operation = try! store.records().first!
+            assert(operation.isTerminal && !operation.blocksNewTransfer(
+                       connectionEpoch: ble.transferConnectionEpoch,
+                       processID: DeviceMapOperationStore.observationProcessID),
+                   "\(scenario): a transfer that ended before its upload does not block the next map")
+        }
+    }
+
+    @MainActor
+    static func testMapTransferBeforeUploadIsNotPendingAfterRestart() {
+        let suite = "transfer-preparing-restart-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("golden-map", forKey: "offlineMap.lastTransfer.mapId")
+        defaults.set("golden-session", forKey: "offlineMap.lastTransfer.sessionId")
+        defaults.set("preparing", forKey: "offlineMap.lastTransfer.outcome")
+        let manager = OfflineMapManager(defaults: defaults)
+        assertEqual(manager.lastTransferOutcome, "failed",
+                    "an app that stopped before the upload has no device result to wait for")
+        assert(!manager.hasPendingDeviceActivation, "no upload means no pending activation")
+    }
+
+    @MainActor
+    static func testRecoveredInstalledMapKeepsOtherMapsRecord() async {
+        let suite = "recovered-installed-map-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(suite, isDirectory: true)
+        try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let golden = saveGoldenMap(in: directory, jobID: "golden-job")
+        let earlierURL = saveEarlierInstalledMap(in: directory, like: golden, defaults: defaults)
+        var earlier = SavedMapArtifactMetadataStore.load(for: earlierURL)!
+        earlier.lastTransferOutcome = "failed"
+        try! SavedMapArtifactMetadataStore.save(earlier, for: earlierURL)
+        defaults.set("failed", forKey: "offlineMap.lastTransfer.outcome")
+
+        let ble = MapLibraryCommandTestBLEManager()
+        ble.setConnectedDeviceIDForTesting(ble.activeDeviceID)
+        ble.isConnected = true
+        ble.isNavigationReady = true
+        // The device already confirmed this download's installation, but the
+        // summary still describes the transfer of another map.
+        var operation = DeviceMapOperationRecord(
+            schemaVersion: 1, deviceID: ble.activeDeviceID!, operationID: UUID(),
+            sessionID: golden.installed.sessionID, mapID: "golden-map",
+            manifestReceipt: golden.artifact.manifestReceipt!,
+            signedManifestReceipt: golden.artifact.signedManifestReceipt!,
+            streamSHA256: golden.artifact.sha256, streamBytes: UInt64(golden.artifact.bytes),
+            artifactFilename: golden.packURL.lastPathComponent, appNamespace: "test-app",
+            createdAt: Date(), connectionEpoch: 1, observation: "installed_confirmed",
+            cleanup: "complete", usesDurableProtocol: true, lastReceipt: nil)
+        operation.lastReceipt = DeviceMapOperationReceipt(
+            schemaVersion: 1, deviceID: operation.deviceID, operationID: operation.wireOperationID,
+            sessionID: operation.sessionID, mapID: operation.mapID,
+            manifestReceipt: operation.manifestReceipt,
+            signedManifestReceipt: operation.signedManifestReceipt,
+            streamSHA256: operation.streamSHA256, streamBytes: operation.streamBytes,
+            phase: "installed", revision: 4, status: nil)
+        let store = DeviceMapOperationStore(url: directory.appendingPathComponent("operations.json"))
+        try! store.save(operation)
+        defaults.set(operation.operationID.uuidString, forKey: "offlineMap.deviceOperationID")
+        OfflineMapJobPersistence.save(jobId: "golden-job", installOnDevice: true,
+                                      targetDeviceID: ble.activeDeviceID, defaults: defaults)
+        OfflineMapJobPersistence.markPackDownloaded(jobId: "golden-job", mapId: "golden-map", defaults: defaults)
+
+        let manager = OfflineMapManager(defaults: defaults, cacheDirectory: directory,
+                                        mapStreamTrustStore: golden.trustStore)
+        manager.useMapOperationStoreForTesting(store)
+        do {
+            try await manager.recoverPendingMapJobForTesting(bleManager: ble)
+        } catch { assert(false, "a confirmed installation finishes its download: \(error)") }
+        assert(OfflineMapJobPersistence.activeJobId(defaults: defaults) == nil,
+               "the confirmed download is finished")
+        assertEqual(SavedMapArtifactMetadataStore.load(for: earlierURL), earlier,
+                    "one map's installation never marks another map as installed")
+        assertEqual(manager.lastTransferOutcome, "failed",
+                    "the summary keeps the outcome of the map it names")
     }
 
     @MainActor
