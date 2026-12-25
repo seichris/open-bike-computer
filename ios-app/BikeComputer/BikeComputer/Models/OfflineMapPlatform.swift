@@ -1454,8 +1454,9 @@ nonisolated enum OfflineMapPlatformError: LocalizedError {
                 String(localized: "Map activation failed: \(message)")
         case .deviceMapLibraryCommandFailed(let message):
             return message
-        case .transferWiFiJoinFailed(let ssid, let message):
-            return String(localized: "Could not join device Wi-Fi \(ssid): \(message)")
+        case .transferWiFiJoinFailed:
+            // The transfer diagnostics keep the platform error and its code.
+            return String(localized: "Your iPhone did not join Bicino’s Wi-Fi. Check that Wi-Fi is on and turn off Personal Hotspot. Then try again and tap Join when your iPhone asks.")
         case .transferServerProbeFailed:
             // The associated values are for the log: they name the network and
             // the transport error.

@@ -7444,7 +7444,7 @@ final class OfflineMapManager: ObservableObject {
                     ? .deviceReaderUnsupported : .deviceReaderUnknown
             )
         }
-        statusMessage = String(localized: "preparing transfer")
+        statusMessage = DeviceNetworkJoinPolicy.preparingText
         transferProgress = 0
         activationProgress = resumeProgressFloor > 0
             ? MapActivationProgressPresentation(
@@ -8007,6 +8007,9 @@ final class OfflineMapManager: ObservableObject {
                        : String(localized: "Map upload paused. Tap Upload to resume."))
                 if case OfflineMapPlatformError.mapStreamCompatibilityRejected = error {
                     errorMessage = riderMessage(for: error)
+                } else if case OfflineMapPlatformError.transferWiFiJoinFailed = error {
+                    // Resume fails the same way until the rider acts.
+                    errorMessage = error.localizedDescription
                 } else if DeviceMapLibrary.requiresLibraryAction(error) {
                     // A paused upload refused for SD space/content still needs
                     // the rider's library action before Resume can succeed.
@@ -8016,6 +8019,10 @@ final class OfflineMapManager: ObservableObject {
                 }
                 startActivationReconciliationMonitor(bleManager: bleManager)
                 return
+            }
+            if case OfflineMapPlatformError.transferWiFiJoinFailed = error {
+                // Do not leave "Tap Join" beside the failure.
+                statusMessage = ""
             }
             let riderError = MapTransferOutcomePolicy.riderError(
                 for: error,

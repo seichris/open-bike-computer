@@ -12369,6 +12369,83 @@ extension NavigationProtocolTests {
                 ) <= 5_000_000_000,
             "the join-once retry waits longer for the removal, still bounded"
         )
+        testDeviceNetworkJoinSpeedAndEvidence()
+    }
+
+    static func testDeviceNetworkJoinSpeedAndEvidence() {
+        typealias Policy = DeviceNetworkJoinPolicy
+        let ssid = "Bicino-Transfer"
+        assert(!Policy.clearsSavedConfiguration(
+            ssid: ssid, savedSSIDs: ["Another"], afterStaleAssociation: false
+        ), "with no saved Bicino network there is nothing to remove or wait for")
+        assert(Policy.clearsSavedConfiguration(
+            ssid: ssid, savedSSIDs: [ssid], afterStaleAssociation: false
+        ), "a saved network is removed first")
+        assert(Policy.clearsSavedConfiguration(
+            ssid: ssid, savedSSIDs: nil, afterStaleAssociation: false
+        ), "an unknown answer counts as saved")
+        assert(Policy.clearsSavedConfiguration(
+            ssid: ssid, savedSSIDs: [], afterStaleAssociation: true
+        ), "a stale association is always removed")
+        assertEqual(Policy.retrySettleDelayNanoseconds(afterAcceptedWithoutAssociation: false),
+                    500_000_000, "a removed network keeps its settle delay")
+
+        func quick(
+            accepted: Bool = true, resolution: Policy.ApplyResolution = .callback,
+            elapsed: TimeInterval = 0.2, promptShown: Bool = false
+        ) -> Bool {
+            Policy.isQuickAcceptance(accepted: accepted, resolution: resolution,
+                                     elapsed: elapsed, promptShown: promptShown)
+        }
+        assert(quick(), "an acceptance in 0.2 s without a question joined nothing yet")
+        assert(!quick(elapsed: 4.8), "a normal join takes seconds")
+        assert(!quick(promptShown: true), "a rider who tapped Join gets the full window")
+        assert(!quick(accepted: false), "a refusal is not an acceptance")
+        for resolution in Policy.ApplyResolution.allCases where resolution != .callback {
+            assert(!quick(resolution: resolution), "only iOS's own answer counts")
+        }
+        assertEqual(Policy.associationTimeout(quickAcceptance: false),
+                    Policy.associationObservationTimeout, "normal joins keep their window")
+        let confirmation = Policy.associationTimeout(quickAcceptance: true)
+        assert(confirmation >= 5 && confirmation < Policy.associationObservationTimeout,
+               "a quick acceptance is confirmed over several seconds")
+
+        func probe(_ code: Int) -> DeviceTransferServerProbeResult {
+            DeviceTransferServerProbeResult(
+                outcome: .transportError(domain: NSURLErrorDomain, code: code),
+                diagnostics: DeviceTransferPinnedSessionDiagnostics().snapshot()
+            )
+        }
+        let limit = Policy.quickAcceptanceNoRouteProbeLimit
+        assert(Policy.quickAcceptanceFailed(
+            quickAcceptance: true, observation: .unavailable, consecutiveNoRouteProbes: limit
+        ), "a network never seen and never reached ends the attempt")
+        assert(!Policy.quickAcceptanceFailed(
+            quickAcceptance: true, observation: .unavailable, consecutiveNoRouteProbes: limit - 1
+        ) && !Policy.quickAcceptanceFailed(
+            quickAcceptance: false, observation: .unavailable, consecutiveNoRouteProbes: limit
+        ) && !Policy.quickAcceptanceFailed(
+            quickAcceptance: true, observation: .target, consecutiveNoRouteProbes: limit
+        ), "a joined, slow or normal attempt keeps the full probe window")
+        assert(DeviceTransferServerProbePolicy.retryDelaysNanoseconds.prefix(limit).reduce(0, +) >=
+                   2_000_000_000, "those probes cover more than one moment")
+        assert(Policy.neverJoined(observation: .unavailable, probe: probe(NSURLErrorNotConnectedToInternet)),
+               "no network and no route is a failed join")
+        assert(!Policy.neverJoined(observation: .target, probe: probe(NSURLErrorNotConnectedToInternet)) &&
+                   !Policy.neverJoined(observation: .unavailable, probe: probe(NSURLErrorTimedOut)),
+               "a joined phone, or a server that did not answer, is a server failure")
+
+        var prompt = DeviceNetworkPromptTimeline()
+        assert(prompt.appBecameActive() == nil && !prompt.wasShown,
+               "becoming active alone is no question")
+        assertEqual(prompt.appBecameInactive(), .shown, "the question makes the app inactive")
+        assertEqual(prompt.appBecameInactive(), nil, "it is recorded once")
+        assertEqual(prompt.appBecameActive(), .closed, "the answer makes it active again")
+        assertEqual(prompt.appBecameActive(), nil, "and is recorded once")
+        assertEqual(prompt.appBecameInactive(), nil, "a later interruption is not a second question")
+        for field in ["phase", "attempt", "generation", "durationMs", "origin", "kind"] {
+            assert(RideDiagnosticsFieldPolicy.isAllowed(field), "\(field) is exportable")
+        }
     }
 
     @MainActor
