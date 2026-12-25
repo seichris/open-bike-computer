@@ -155,6 +155,28 @@ static void testGlyphIndexIsReadAcrossBatchBoundaries() {
     }
   }
 
+  // Validation alone reports the same profile through any buffer.
+  for (const size_t bytes : {size_t(7), size_t(4096)}) {
+    std::vector<uint8_t> buffer(bytes);
+    map_font_asset_format::StreamValidator validator;
+    assert(map_font_asset::validateFile(path, buffer.data(), buffer.size(), validator));
+    assert(validator.metadata().profileFingerprint == asset.profileFingerprint());
+    assert(validator.metadata().distinctGlyphCount == asset.glyphCount());
+    assert(validator.metadata().languageCount == asset.languageCount());
+    assert(validator.languages()[0] == asset.language(0));
+  }
+
+  // Released bitmaps are decoded again when they are next drawn.
+  assert(asset.cachedBytes() != 0);
+  asset.releaseBitmaps();
+  assert(asset.cachedBytes() == 0 && asset.isOpen());
+  {
+    map_font_asset::GlyphBitmap bitmap;
+    const uint32_t misses = asset.cacheMisses();
+    assert(asset.loadGlyph(1, 0, bitmap) && bitmap.fill[3] == 15);
+    assert(asset.cacheMisses() == misses + 1 && asset.cachedBytes() != 0);
+  }
+
   // The same bytes with one record table byte cut away fail validation
   // before any record is accepted.
   {
@@ -165,6 +187,9 @@ static void testGlyphIndexIsReadAcrossBatchBoundaries() {
   map_font_asset::Asset truncated;
   assert(!truncated.open(path));
   assert(!truncated.isOpen() && truncated.glyphCount() == 0);
+  std::vector<uint8_t> buffer(4096);
+  map_font_asset_format::StreamValidator rejected;
+  assert(!map_font_asset::validateFile(path, buffer.data(), buffer.size(), rejected));
   std::remove(path.c_str());
 }
 

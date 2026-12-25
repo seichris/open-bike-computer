@@ -8575,6 +8575,12 @@ Maps::activateVectorMapFolderOnStorageOwner(const std::string &folder) {
   const uint32_t startedMs = millis();
   map_font_asset::Asset validatedFont;
   map_probe_diagnostics::Result result;
+  // The probe reads a block and the font of the new map. Give back what the
+  // shown map can load again first: in a dense city its blocks leave less
+  // memory than that needs. The frame on the display stays, and if the new map
+  // is refused the next draw loads the old blocks again.
+  dropCachedBlocks();
+  labelFontAsset.releaseBitmaps();
   try {
     result = probeVectorMapFolderOnStorageOwner(folder, &validatedFont);
   } catch (const std::bad_alloc &) {
@@ -8594,6 +8600,14 @@ Maps::activateVectorMapFolderOnStorageOwner(const std::string &folder) {
   }
   result.elapsedMs = millis() - startedMs;
   return result;
+}
+
+void Maps::dropCachedBlocks() {
+  for (MapBlock *block : memCache.blocks)
+    delete block;
+  memCache.blocks.clear();
+  preparedScene.invalidate();
+  cachedBlockCount.store(0, std::memory_order_release);
 }
 
 bool Maps::switchVectorMapFolderOnStorageOwner(
@@ -8681,11 +8695,7 @@ bool Maps::switchVectorMapFolderOnStorageOwner(
   }
   cancelNearbySearch();
 #endif
-  for (MapBlock *block : memCache.blocks)
-    delete block;
-  memCache.blocks.clear();
-  preparedScene.invalidate();
-  cachedBlockCount.store(0, std::memory_order_release);
+  dropCachedBlocks();
   labelFontAsset = std::move(candidateFont);
   streetLabelFontHealthy.store(labelFontAsset.healthy(),
                                std::memory_order_release);
@@ -9926,13 +9936,8 @@ bool Maps::buildRollingRasterWindow(uint8_t requestedZoom,
   // allocation can safely release its old viewport-sized storage. Drop the
   // reloadable vector cache first to coalesce PSRAM if this upgrade happens
   // after the device has spent time on other map screens.
-  if (bufMapScreenSize < gridSize) {
-    for (MapBlock *block : Maps::memCache.blocks)
-      delete block;
-    Maps::memCache.blocks.clear();
-    preparedScene.invalidate();
-    cachedBlockCount.store(0, std::memory_order_release);
-  }
+  if (bufMapScreenSize < gridSize)
+    dropCachedBlocks();
   if (!ensureMapScreenBuffer(gridSize)) {
     restoreVisibleFrameAfterRollingBuildFailure(viewportWidth,
                                                 viewportHeight);

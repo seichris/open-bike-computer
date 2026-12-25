@@ -534,6 +534,23 @@ elapsed/remaining time. `metricsAvailable` and `transactionCount` distinguish
 missing URLSession metrics from observed connection/TLS fields; absent metrics
 must not be interpreted as proof that no network load occurred.
 
+To split the wait before a map upload, read these records in order. Each
+`durationMs` counts from the point named here.
+
+| Record | Counts from | Meaning |
+| --- | --- | --- |
+| `transfer_requested` | - | The rider's request reached the transfer manager. |
+| `session_ready` | `transfer_requested` | The session arrived; `origin` is `compact` (`DRDY`) or `full_status` (`DSTS`). |
+| `wifi_apply`, phase `requested` | `transfer_requested` | iOS was asked to join. A retry counts from the same request. |
+| `wifi_apply`, phase `prompt_shown` | `requested` | The app became inactive: iOS's own time before its Join message. |
+| `wifi_apply`, phase `prompt_closed` | `requested` | The app became active again; the difference is the rider's time. |
+| `wifi_apply`, phase `returned` | `requested` | iOS answered. |
+| `wifi_observation` | `returned` | Time until the phone was seen on the network, or gave up. |
+
+The Join message belongs to iOS, so the app only sees itself become inactive.
+Control Center, a call or another alert during the wait looks the same. Missing
+prompt phases mean that iOS did not ask or that the app was already inactive.
+
 Firmware `wifi.readiness` records driver-start return separately from AP_START,
 netif-up, configured address, DHCP server status/error and actual listener state.
 `wifi.events` carries boot-lifetime AP start/stop, client join/leave and IP-lease

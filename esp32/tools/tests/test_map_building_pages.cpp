@@ -6,9 +6,9 @@
 #include "../../lib/maps/src/mapBuildingPages.hpp"
 #include "../../lib/maps/src/mapRendererFileValidator.hpp"
 
+#include <array>
 #include <cassert>
 #include <cstdint>
-#include <cstring>
 #include <iostream>
 #include <vector>
 
@@ -188,12 +188,15 @@ void testValidFilesAcrossChunking() {
   assert(pages::parseDirectory(file.data(), file.size(), file.size(), directory));
   assert(directory.pages.size() == 3 && directory.records == 21293U);
 
-  uint64_t provenance[5] = {};
-  for (const auto &entry : directory.pages)
-    assert(pages::validatePage(file.data() + entry.offset, entry.length, entry,
-                               provenance));
-  assert(provenance[0] + provenance[1] + provenance[2] + provenance[3] +
-             provenance[4] == directory.records);
+  // Install checks the manifest's totals against the streamed ones.
+  pages::StreamValidator totals;
+  assert(totals.feed(file.data(), file.size()) && totals.finish());
+  assert(totals.records() == directory.records);
+  std::array<uint64_t, 5> provenance{};
+  for (const Page &page : input)
+    for (uint16_t index = 0; index < page.records; ++index)
+      ++provenance[index % 5];
+  assert(totals.provenance() == provenance);
 
   // The renderer indexes each validated page with the shared record view.
   for (size_t index = 0; index < directory.pages.size(); ++index) {
@@ -275,10 +278,7 @@ void testCorruptionIsRejected() {
       std::cerr << "accepted corrupt pages: " << test.name << "\n";
       assert(false);
     }
-    // The install validator checks framing and CRC; record-level faults
-    // that keep a correct CRC are caught by the renderer before indexing.
-    if (std::strcmp(test.name, "record bounds differ from rings") != 0 &&
-        std::strcmp(test.name, "record outside page bounds") != 0 && streamed) {
+    if (streamed) {
       std::cerr << "streamed corrupt pages: " << test.name << "\n";
       assert(false);
     }

@@ -8,6 +8,7 @@
 // docs/fmd-building-pages.md is the wire contract.
 
 #include <algorithm>
+#include <array>
 #include <climits>
 #include <cstddef>
 #include <cstdint>
@@ -20,6 +21,7 @@
 
 #include "mapBlockFormat.hpp"
 #include "mapBuildingBlock.hpp"
+#include "mapBuildingFormat.hpp"
 
 #ifndef MAP_BUILDING_PAGES_RUNTIME_ENABLED
 // Paged maps come only from the development map channel until each board's
@@ -115,25 +117,27 @@ struct Directory {
 // Complete structural validation of one loaded page against its directory
 // entry: CRC-32, the FMB v4 building-section layout and standard limits,
 // record bounds equal to their rings, and every record inside the entry
-// bounds. The renderer never indexes a page that fails. When `provenance`
-// is given, each record's provenance class (0-4) is counted into it.
+// bounds. The renderer never indexes a page that fails.
 
-// Install-time validation of a streamed sidecar without buffering a page:
-// header and directory layout, per-page CRC-32 and section header. The
-// renderer repeats the complete record validation before indexing a page.
+// The same complete validation of a whole sidecar while it streams past:
+// header and directory layout, then every page as validatePage checks it. It
+// keeps the directory (at most kMaximumDirectoryBytes) and never a page.
 class StreamValidator {
 public:
   bool feed(const uint8_t *data, size_t size);
   bool finish();
   bool failed() const { return failed_; }
+  // Totals of the sidecar; complete once finish() accepted it.
+  uint32_t records() const { return parsed_.records; }
+  const std::array<uint64_t, 5> &provenance() const { return provenance_; }
 
 private:
   bool fail() {
     failed_ = true;
     return false;
   }
-  bool startPage();
-  bool feedPageByte(uint8_t byte);
+  void startPage();
+  bool feedPage(const uint8_t *data, size_t size);
 
   bool failed_ = false;
   size_t seen_ = 0;
@@ -144,9 +148,10 @@ private:
   size_t page_ = 0;
   size_t pageSeen_ = 0;
   uint32_t pageCrc_ = 0xFFFFFFFFU;
-  uint8_t sectionHeader_[8] = {};
+  map_building_format::Validator buildings_;
   uint64_t declaredFileBytes_ = 0;
-  uint32_t pointsSeen_ = 0;
+  uint64_t points_ = 0;
+  std::array<uint64_t, 5> provenance_{};
 };
 
 // Chooses which pages to keep resident. Candidates are pages near the view;
@@ -258,110 +263,44 @@ inline bool parseDirectory(const uint8_t *bytes, size_t size, size_t fileBytes,
   return true;
 }
 
-inline bool validatePage(const uint8_t *section, size_t size, const PageEntry &entry,
-                         uint64_t *provenance = nullptr) {
-  if (section == nullptr || size != entry.length || size < 8 ||
-      crc32(section, size) != entry.crc32)
-    return false;
-  const uint16_t records = detail::le16(section);
-  const uint32_t declaredPoints = detail::le32(section + 4);
-  if (records != entry.records || detail::le16(section + 2) != 0 ||
-      records > map_block_format::kMaximumBuildings ||
-      declaredPoints > map_block_format::kMaximumBuildingPoints)
-    return false;
-  size_t cursor = 8;
-  uint32_t points = 0;
-  for (uint16_t index = 0; index < records; ++index) {
-    if (size - cursor < 18)
-      return false;
-    const uint8_t *record = section + cursor;
-    const uint8_t flags = record[1];
-    const uint16_t height = detail::le16(record + 4);
-    const uint16_t minimumHeight = detail::le16(record + 6);
-    const int16_t minX = detail::sle16(record + 8);
-    const int16_t minY = detail::sle16(record + 10);
-    const int16_t maxX = detail::sle16(record + 12);
-    const int16_t maxY = detail::sle16(record + 14);
-    const uint16_t rings = detail::le16(record + 16);
-    if (record[0] != 100 || flags > 2 || record[2] > 4 || record[3] != 0 ||
-        minimumHeight >= height || minX > maxX || minY > maxY || rings == 0 ||
-        rings > map_block_format::kMaximumBuildingRings || minX < entry.minX ||
-        minY < entry.minY || maxX > entry.maxX || maxY > entry.maxY)
-      return false;
-    if (provenance != nullptr)
-      ++provenance[record[2]];
-    cursor += 18;
-    int16_t boundsMinX = INT16_MAX;
-    int16_t boundsMinY = INT16_MAX;
-    int16_t boundsMaxX = INT16_MIN;
-    int16_t boundsMaxY = INT16_MIN;
-    for (uint16_t ring = 0; ring < rings; ++ring) {
-      if (size - cursor < 4)
-        return false;
-      const uint16_t count = detail::le16(section + cursor);
-      const uint8_t ringFlags = section[cursor + 2];
-      if (count < 3 || section[cursor + 3] != 0 || ringFlags != (ring == 0 ? 0 : 1) ||
-          count > declaredPoints - points)
-        return false;
-      cursor += 4;
-      const size_t pointBytes = 4U * count;
-      const size_t maskBytes = (count + 7U) / 8U;
-      if (size - cursor < pointBytes + maskBytes)
-        return false;
-      for (uint16_t point = 0; point < count; ++point) {
-        const int16_t x = detail::sle16(section + cursor + 4U * point);
-        const int16_t y = detail::sle16(section + cursor + 4U * point + 2U);
-        boundsMinX = std::min(boundsMinX, x);
-        boundsMinY = std::min(boundsMinY, y);
-        boundsMaxX = std::max(boundsMaxX, x);
-        boundsMaxY = std::max(boundsMaxY, y);
-      }
-      cursor += pointBytes;
-      const uint8_t *mask = section + cursor;
-      if ((flags & 2U) != 0) {
-        for (size_t byte = 0; byte < maskBytes; ++byte)
-          if (mask[byte] != 0)
-            return false;
-      }
-      const uint8_t used = count % 8U;
-      if (used != 0 && (mask[maskBytes - 1] & static_cast<uint8_t>(~((1U << used) - 1U))) != 0)
-        return false;
-      cursor += maskBytes;
-      points += count;
-    }
-    if (boundsMinX != minX || boundsMinY != minY || boundsMaxX != maxX ||
-        boundsMaxY != maxY)
-      return false;
-  }
-  return cursor == size && points == declaredPoints;
+inline bool matchesEntry(const map_building_format::Validator &buildings,
+                         const PageEntry &entry) {
+  const map_building_format::Bounds page{entry.minX, entry.minY, entry.maxX,
+                                         entry.maxY};
+  return buildings.finish() && buildings.records() == entry.records &&
+         page.contains(buildings.bounds());
 }
 
-inline bool StreamValidator::startPage() {
+inline bool validatePage(const uint8_t *section, size_t size, const PageEntry &entry) {
+  if (section == nullptr || size != entry.length || crc32(section, size) != entry.crc32)
+    return false;
+  map_building_format::Validator buildings(map_block_format::kMaximumBuildings,
+                                           map_block_format::kMaximumBuildingPoints);
+  return buildings.feed(section, size) && matchesEntry(buildings, entry);
+}
+
+inline void StreamValidator::startPage() {
   pageSeen_ = 0;
   pageCrc_ = 0xFFFFFFFFU;
-  return true;
+  buildings_ = map_building_format::Validator(map_block_format::kMaximumBuildings,
+                                              map_block_format::kMaximumBuildingPoints);
 }
 
-inline bool StreamValidator::feedPageByte(uint8_t byte) {
+inline bool StreamValidator::feedPage(const uint8_t *data, size_t size) {
   const PageEntry &entry = parsed_.pages[page_];
-  if (pageSeen_ < sizeof(sectionHeader_))
-    sectionHeader_[pageSeen_] = byte;
-  pageCrc_ = detail::extendCrc(pageCrc_, &byte, 1);
-  ++pageSeen_;
-  if (pageSeen_ == sizeof(sectionHeader_)) {
-    const uint32_t points = detail::le32(sectionHeader_ + 4);
-    if (detail::le16(sectionHeader_) != entry.records || detail::le16(sectionHeader_ + 2) != 0 ||
-        points > map_block_format::kMaximumBuildingPoints ||
-        pointsSeen_ > UINT32_MAX - points)
-      return fail();
-    pointsSeen_ += points;
-  }
-  if (pageSeen_ == entry.length) {
-    if ((pageCrc_ ^ 0xFFFFFFFFU) != entry.crc32)
-      return fail();
-    ++page_;
-    startPage();
-  }
+  pageCrc_ = detail::extendCrc(pageCrc_, data, size);
+  pageSeen_ += size;
+  if (!buildings_.feed(data, size))
+    return fail();
+  if (pageSeen_ != entry.length)
+    return true;
+  if ((pageCrc_ ^ 0xFFFFFFFFU) != entry.crc32 || !matchesEntry(buildings_, entry))
+    return fail();
+  points_ += buildings_.points();
+  for (size_t index = 0; index < provenance_.size(); ++index)
+    provenance_[index] += buildings_.provenance()[index];
+  ++page_;
+  startPage();
   return true;
 }
 
@@ -370,10 +309,9 @@ inline bool StreamValidator::feed(const uint8_t *data, size_t size) {
     return false;
   if (size > kMaximumFileBytes - std::min(seen_, kMaximumFileBytes))
     return fail();
-  for (size_t index = 0; index < size; ++index) {
-    const uint8_t byte = data[index];
+  for (size_t index = 0; index < size;) {
     if (directoryBytes_ == 0 || seen_ < directoryBytes_) {
-      directory_.push_back(byte);
+      directory_.push_back(data[index++]);
       ++seen_;
       if (directoryBytes_ == 0 && directory_.size() == kHeaderBytes) {
         // The total size is unknown while streaming; check it at finish.
@@ -400,16 +338,19 @@ inline bool StreamValidator::feed(const uint8_t *data, size_t size) {
     }
     if (page_ >= parsed_.pages.size())
       return fail();
-    ++seen_;
-    if (!feedPageByte(byte))
+    const size_t count = std::min<size_t>(
+        size - index, parsed_.pages[page_].length - pageSeen_);
+    seen_ += count;
+    if (!feedPage(data + index, count))
       return false;
+    index += count;
   }
   return true;
 }
 
 inline bool StreamValidator::finish() {
   if (failed_ || directoryBytes_ == 0 || seen_ != declaredFileBytes_ ||
-      page_ != parsed_.pages.size() || pointsSeen_ != parsed_.points)
+      page_ != parsed_.pages.size() || points_ != parsed_.points)
     return fail();
   return true;
 }

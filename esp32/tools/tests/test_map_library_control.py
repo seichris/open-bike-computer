@@ -211,7 +211,7 @@ public:
   bool (*inventoryYield_)()=nullptr;
   std::unique_ptr<MapTransferInstaller::LibraryScan> libraryScan_;
   std::unique_ptr<MapTransferInstaller::LibraryFileCheck> libraryFileCheck_;
-  bool libraryFileCheckSubmitted_=false,libraryFileCheckStale_=false,libraryRefreshInterrupted_=false,libraryIndexSaved_=false;
+  bool libraryFileCheckSubmitted_=false,libraryFileCheckStale_=false,libraryRefreshOwed_=false,libraryIndexSaved_=false;
   bool libraryActionSubmittedLocked()const{return librarySubmitted_&&!libraryFileCheckSubmitted_;}
   bool libraryFilesUncheckedLocked()const;
   bool libraryWorkQueuedLocked()const;
@@ -247,6 +247,7 @@ public:
   void beginShutdown();
   bool hasActiveSleepHoldWork() const;
   void discardIdleLibraryRefreshLocked(const char*);
+  void queueLibraryRefreshLocked();
   bool libraryRetryPending();
   void scheduleLibraryRetry(uint32_t);
   void considerAutomaticMap(int32_t,int32_t,bool);
@@ -800,6 +801,59 @@ int main(){using namespace map_transfer;
     auto fresh=city();fresh.sessionId="new";s.installer_.added={fresh};s.installer_.card=s.libraryMaps_;
     s.considerMapSuggestion(0,0,false);assert(s.libraryAction_=="suggest");settle(s);
     assert(s.libraryMaps_.size()==3&&s.installer_.scans==1);
+  }
+  // The renderer shows a freshly installed map that the list does not hold yet.
+  const auto fresh=[]{auto m=city();m.sessionId=m.mapId="new";m.root="/VECTMAP/.maps/new";return m;};
+  const auto installFresh=[&](MapTransferHttpServer&s){
+    s.installer_.added={fresh()};s.installer_.card=s.libraryMaps_;
+    s.installer_.active.root=fresh().root;s.installer_.active.sessionId="new";
+    s.pendingMapRoot_=fresh().root;s.pendingMapSessionId_=s.pendingMapId_="new";
+    s.pendingRendererAcknowledgement_=s.pendingMapRootTaken_=true;
+    s.acknowledgeActivatedMapRoot(fresh().root,true);
+  };
+  const auto lists=[](const MapTransferHttpServer&s,const std::string&session){
+    return std::any_of(s.libraryMaps_.begin(),s.libraryMaps_.end(),[&](const auto&m){return m.sessionId==session;});
+  };
+  // A position check queued while the transfer runs waits for its end. It does
+  // not cost the installed map its place in the list, even if it then fails.
+  for(const bool automatic:{false,true})for(const bool refused:{false,true}){
+    reset();MapTransferHttpServer s;liveHome(s);s.owner.result=ESP_OK;s.installer_.currentCovers=true;
+    s.server.enabled=true;
+    if(automatic)s.considerAutomaticMap(0,0,false);else s.considerMapSuggestion(0,0,false);
+    assert(s.libraryAction_==(automatic?"automatic-select":"suggest"));
+    s.submitLibraryTask();assert(!s.queuedWork_);
+    installFresh(s);assert(!lists(s,"new"));
+    s.server.enabled=false;
+    if(refused){
+      s.owner.result=ESP_ERR_INVALID_STATE;s.submitLibraryTask();assert(s.runQueued()&&!lists(s,"new"));
+      s.owner.result=ESP_OK;clockMs+=30000;
+    }
+    settle(s);assert(lists(s,"new")&&s.libraryMaps_.size()==3&&s.installer_.scans==1);
+    assert(s.libraryAction_.empty()&&field(s,"\"busy\":false"));
+    settle(s);assert(s.installer_.scans==1); // Owed once, read once.
+  }
+  {
+    // The same check does not lose the refresh after a failed switch either.
+    reset();MapTransferHttpServer s;liveHome(s);s.owner.result=ESP_OK;s.installer_.currentCovers=true;
+    assert(s.requestMapLibrary("select","city",std::string(64,'b')));s.executeLibraryTask();
+    s.installer_.added={fresh()};s.installer_.card=s.libraryMaps_;s.libraryAction_="suggest";
+    failRendererAndRollback(s,city().root);s.rollbackKind_=MapTransferHttpServer::RollbackKind::None;
+    settle(s);assert(lists(s,"new")&&s.installer_.scans==1);
+  }
+  // A command that replaces a refresh before or while it reads leaves it owed.
+  // A removal reads the list itself, so each command costs one reading.
+  for(const char*command:{"manual","auto","select","remove"})for(const bool started:{false,true}){
+    reset();MapTransferHttpServer s;liveHome(s);s.owner.result=ESP_OK;installFresh(s);
+    assert(s.libraryAction_=="refresh");
+    if(started){
+      s.inventoryYield_=[]{return true;};s.submitLibraryTask();
+      assert(s.runQueued()&&s.libraryScan_&&!lists(s,"new"));s.inventoryYield_=nullptr;
+    }
+    const int before=s.installer_.scans;
+    s.installer_.selectionError="library_missing";
+    assert(s.requestMapLibrary(command,"city",std::string(64,'b')));
+    settle(s);assert(lists(s,"new")&&s.libraryAction_.empty());
+    assert(s.installer_.scans==before+1);
   }
   {
     // An upload into a listed map's folder has that map read again, so an

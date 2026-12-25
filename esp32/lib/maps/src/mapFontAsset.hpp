@@ -51,6 +51,12 @@ struct GlyphBitmap {
   const uint8_t *distance = nullptr;
 };
 
+// Validates a whole font file through the caller's buffer and leaves its
+// profile in `validator`: metadata and languages. Unlike Asset::open it keeps
+// no glyph index, so a check of the font does not cost what drawing with it does.
+bool validateFile(const std::string &path, uint8_t *buffer, size_t bufferBytes,
+                  map_font_asset_format::StreamValidator &validator);
+
 class Asset {
 public:
   Asset() = default;
@@ -74,6 +80,11 @@ public:
   const std::string &language(uint8_t index) const;
   bool hasGlyph(uint16_t glyphId, uint8_t sizeId) const;
   bool loadGlyph(uint16_t glyphId, uint8_t sizeId, GlyphBitmap &bitmap);
+  // Frees the decoded glyph bitmaps; drawing decodes them again.
+  void releaseBitmaps() {
+    MapFontVector<CacheEntry>().swap(cache_);
+    cachedBytes_ = 0;
+  }
   size_t cachedBytes() const { return cachedBytes_; }
   uint32_t cacheHits() const { return cacheHits_; }
   uint32_t cacheMisses() const { return cacheMisses_; }

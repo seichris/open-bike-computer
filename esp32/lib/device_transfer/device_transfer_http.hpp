@@ -13,6 +13,7 @@
 #include "commit_boundary_policy.hpp"
 #include "device_transfer_network_protocol.hpp"
 #include "device_transfer_network_owner.hpp"
+#include "device_transfer_session_ready.hpp"
 #include "device_transfer_tls.hpp"
 #include "transfer_link_grace_policy.hpp"
 
@@ -146,6 +147,9 @@ public:
   // passed without the owner rebinding; returns whether it did.
   bool expireBleLinkGraceIfDue(uint32_t nowMs);
   bool isSessionEnabled() const;
+  // Fills `ready` only for SessionStart::Ready: the listener is bound and the
+  // session is still authorized.
+  SessionStart sessionStart(SessionReady &ready) const;
   bool prepareTlsIdentityRotation();
   bool commitTlsIdentityRotation(
       const std::string &expectedCertificateSha256);
@@ -181,6 +185,9 @@ private:
   bool startedAp_ = false;
   bool startedStation_ = false;
   bool networkStopFailed_ = false;
+  // The current session's listener is bound. Unlike the worker-owned
+  // listenerReady_, this is guarded by stateMutex_.
+  bool sessionListening_ = false;
   bool hotspotFallback_ = false;
   std::string hotspotFallbackReason_;
   std::string requestedHotspotFallbackReason_;
