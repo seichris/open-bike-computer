@@ -18,10 +18,13 @@
 
 // One-shot failure, armed only at the label-validation boundary below.
 static size_t rejectAllocationSize = 0;
+static bool rejectWorkspace = false; // The next allocation of 16 KiB or more.
 static unsigned rejectedAllocations = 0;
 void *operator new(size_t size) {
-  if (rejectAllocationSize != 0 && size == rejectAllocationSize) {
+  if ((rejectAllocationSize != 0 && size == rejectAllocationSize) ||
+      (rejectWorkspace && size >= 16U * 1024U)) {
     rejectAllocationSize = 0;
+    rejectWorkspace = false;
     ++rejectedAllocations;
     throw std::bad_alloc();
   }
@@ -491,10 +494,10 @@ static void testTargetTwoLabelContractValidation() {
   const auto exhausted = installer.validateStagedMap(
       session, parsed, [&](const map_transfer::ActivationProgress &progress) {
         if (progress.completed == progress.total && progress.total != 0)
-          rejectAllocationSize = block.size();
+          rejectWorkspace = true;
       });
   assert(rejectedAllocations == 1);
-  assert(rejectAllocationSize == 0);
+  assert(!rejectWorkspace);
   assert(!exhausted.ok && exhausted.code == "out_of_memory");
   assert(!exists(root + "/VECTMAP/active-map.json"));
   // Same transfer remains retryable after memory becomes available.
