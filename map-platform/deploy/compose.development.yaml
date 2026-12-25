@@ -6,9 +6,9 @@
 # independently of the hardware-gated production lock. Keep each source commit
 # and digest in sync through update_image.py; never use a mutable tag.
 #
-# The current pins predate the repository relocation and expose `/app/backend`
-# and `/app/config`. New images retain aliases at those paths so control-plane
-# and worker pins can advance independently without a coordinated outage.
+# The map deployment webhook compares this file on main before and after each
+# push. Even a comment-only change here triggers a development deployment.
+# Keep production changes in compose.yaml.
 x-map-platform-images:
   control-plane: &map-platform-control-plane-image ghcr.io/seichris/open-bike-computer-map-platform@sha256:c825427640c02490aa9f92128fd4e35d6fb7e82b975ad42d976953e1125e026b
   worker: &map-platform-worker-image ghcr.io/seichris/open-bike-computer-map-platform@sha256:c825427640c02490aa9f92128fd4e35d6fb7e82b975ad42d976953e1125e026b
