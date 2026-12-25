@@ -31,6 +31,18 @@ and follows the normal validated installation path. A missing library capability
 preserves compatibility with older firmware. Unresolved uploads still require
 their own durable reconciliation; inventory is not a new upload receipt.
 
+One case has no other answer: the Bicino restarted (or the app did) while a
+legacy, non-operation install ran, so its terminal activation status can no
+longer be bound to the attempt. The app then treats the map as installed when a
+complete inventory lists exactly that signed receipt and map ID as available and
+names it as `selectedSessionID`. The inventory holds completed installations
+only, and the firmware reports a selected session only after this boot loaded it
+in the renderer, so this is more than the map pointer, which moves before that.
+While the inventory is still being read the app waits; if it does not prove the
+installation, the result stays unknown and the row offers **Retry**. The
+attempt's journal record stays unresolved either way, and durable operations
+always need their own receipt.
+
 The upload action waits for that inventory after every connection. Before it is
 complete, the app cannot tell a new map from one the card already holds, and a
 wrong guess sends a whole map again over Wi-Fi. While it waits, Saved Maps says

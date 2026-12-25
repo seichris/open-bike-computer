@@ -23944,52 +23944,6 @@
         }
       }
     },
-    "Device transfer over %@ failed: %@" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Übertragung zum Gerät über %@ fehlgeschlagen: %@"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Device transfer over %1$@ failed: %2$@"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Falló la transferencia al dispositivo por %@: %@"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Échec du transfert vers l’appareil via %@ : %@"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Trasferimento al dispositivo tramite %@ non riuscito: %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "通过 %@ 传输到设备失败：%@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "透過 %@ 傳輸到裝置失敗：%@"
-          }
-        }
-      }
-    },
     "Device uptime" : {
       "localizations" : {
         "de" : {
@@ -90981,6 +90935,86 @@
         }
       }
     },
+    "The connection to your Bicino was lost during the upload. The maps already on it are unchanged. Upload this map again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Verbindung zu deinem Bicino wurde während des Uploads getrennt. Die Karten darauf sind unverändert. Lade diese Karte erneut hoch."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se perdió la conexión con tu Bicino durante la subida. Los mapas que ya tiene no han cambiado. Vuelve a subir este mapa."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La connexion à votre Bicino a été perdue pendant l’envoi. Les cartes déjà présentes sont inchangées. Envoyez à nouveau cette carte."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La connessione al tuo Bicino si è interrotta durante il caricamento. Le mappe già presenti non sono cambiate. Carica di nuovo questa mappa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上传期间与你的 Bicino 的连接已断开。设备上已有的地图没有变化。请重新上传此地图。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上傳期間與你的 Bicino 的連線已中斷。裝置上已有的地圖沒有變更。請重新上傳此地圖。"
+          }
+        }
+      }
+    },
+    "The connection was interrupted. Try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Verbindung wurde unterbrochen. Versuche es erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se interrumpió la conexión. Inténtalo de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La connexion a été interrompue. Réessayez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La connessione è stata interrotta. Riprova."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接已中断。请重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連線已中斷。請再試一次。"
+          }
+        }
+      }
+    },
     "This area has too many places of interest to fit in a Bicino map, so trying again won't help. Choose a smaller area." : {
       "localizations" : {
         "de" : {
@@ -91017,6 +91051,86 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此區域的興趣點過多，無法放入 Bicino 地圖，重試也沒有幫助。請選擇較小的區域。"
+          }
+        }
+      }
+    },
+    "This map action did not finish. Try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Kartenaktion wurde nicht abgeschlossen. Versuche es erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta acción del mapa no se completó. Inténtalo de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette action sur la carte n’a pas abouti. Réessayez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa azione sulla mappa non è stata completata. Riprova."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此地图操作未完成。请重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此地圖操作未完成。請再試一次。"
+          }
+        }
+      }
+    },
+    "Your iPhone could not reach your Bicino over Wi-Fi. Keep Bicino nearby and try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein iPhone konnte dein Bicino nicht über WLAN erreichen. Halte Bicino in der Nähe und versuche es erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu iPhone no pudo conectar con tu Bicino por Wi-Fi. Mantén Bicino cerca e inténtalo de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre iPhone n’a pas pu joindre votre Bicino en Wi-Fi. Gardez Bicino à proximité et réessayez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il tuo iPhone non è riuscito a raggiungere il tuo Bicino tramite Wi-Fi. Tieni Bicino vicino e riprova."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 iPhone 无法通过 Wi-Fi 连接到你的 Bicino。请将 Bicino 放在附近，然后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 iPhone 無法透過 Wi-Fi 連線到你的 Bicino。請將 Bicino 放在附近，然後再試一次。"
           }
         }
       }
