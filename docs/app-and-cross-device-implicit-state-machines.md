@@ -300,7 +300,10 @@ journal), `reconcileLastTransfer` (`:4819`), `confirmActivatedMap` (`:7257`),
 while the summary still names that map and session. A relaunch turns `preparing` into
 `failed`, because nothing was uploaded. Smell: compared as a string in ~25 places;
 three persisted copies reconciled by hand on every relaunch with the journal authoritative;
-the epoch is RAM-only so a relaunch cannot bind a legacy result.
+the epoch is RAM-only so a relaunch cannot bind a legacy result. Since 2026-12-25 an
+unbound legacy result (`unconfirmed` or `unknown`) still becomes `installed` when the
+complete device map list shows that signed map as completed and selected
+(`confirmShownInstallation`, see `docs/device-map-library.md`).
 
 **C-2 Durable device-operation journal** — `BikeComputer/Models/DeviceMapOperation.swift:138-139`
 `observation` and `cleanup` strings, receipt phase/status/revision, commit/cancel/

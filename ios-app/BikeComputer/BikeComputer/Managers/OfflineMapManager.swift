@@ -877,6 +877,13 @@ nonisolated enum MapActivationReconciler {
 }
 
 nonisolated enum MapActivationTransport {
+    static func isConnectionLoss(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        return isAmbiguousResponseError(error) ||
+            (nsError.domain == NSURLErrorDomain &&
+                [NSURLErrorCancelled, NSURLErrorSecureConnectionFailed].contains(nsError.code))
+    }
+
     static func isAmbiguousResponseError(_ error: Error) -> Bool {
         let nsError = error as NSError
         guard nsError.domain == NSURLErrorDomain else { return false }
@@ -994,6 +1001,18 @@ nonisolated enum MapTransferOutcomePolicy {
             return "unconfirmed"
         }
         return "failed"
+    }
+
+    /// The error the rider sees when a transfer failed. A Bicino that lost
+    /// power or its link mid-upload ends the phone's upload task with a bare
+    /// transport error such as "cancelled", which says nothing about the map.
+    static func riderError(
+        for error: Error,
+        uploadStarted: Bool,
+        uploadSucceeded: Bool
+    ) -> Error {
+        uploadStarted && !uploadSucceeded && MapActivationTransport.isConnectionLoss(error)
+            ? OfflineMapPlatformError.mapUploadInterrupted : error
     }
 }
 
@@ -2733,6 +2752,8 @@ final class OfflineMapManager: ObservableObject {
     @Published private(set) var downloadProgress: Double = 0
     @Published private(set) var downloadByteProgress: OfflineMapByteProgress?
     @Published private(set) var transferProgress: Double = 0
+    @Published private(set) var deviceMapRowActivity: DeviceMapRowActivity?
+    @Published private(set) var deviceMapRowFailure: DeviceMapRowFailure?
     @Published private(set) var isBusy = false
     @Published private(set) var isMapJobProcessing = false
     /// True while work on a download only waits: for a map server it cannot
@@ -3053,7 +3074,7 @@ final class OfflineMapManager: ObservableObject {
         do {
             try createJobAndDownload(request: makeCustomBBoxRequest())
         } catch {
-            errorMessage = diagnosticMessage(for: error)
+            errorMessage = riderMessage(for: error)
         }
     }
 
@@ -3254,7 +3275,7 @@ final class OfflineMapManager: ObservableObject {
         }
         currentJob = job
         statusMessage = job.status
-        errorMessage = diagnosticMessage(for: endedForGood)
+        errorMessage = riderMessage(for: endedForGood)
         return true
     }
 
@@ -3466,7 +3487,9 @@ final class OfflineMapManager: ObservableObject {
     }
 
     func transferDownloadedPack(bleManager: BLEManager) {
-        startDeviceTransfer { manager in
+        startDeviceTransfer(showing: downloadedPackURL.map {
+            rowActivity(forCachedPack: $0, resumePausedUpload: false, bleManager: bleManager)
+        }) { manager in
             guard let packURL = manager.downloadedPackURL else {
                 throw OfflineMapPlatformError.missingDownloadURL
             }
@@ -3495,7 +3518,9 @@ final class OfflineMapManager: ObservableObject {
     ) {
         let deviceID = bleManager.activeDeviceID
         let epoch = bleManager.transferConnectionEpoch
-        startDeviceTransfer { manager in
+        startDeviceTransfer(showing: DeviceMapRowActivity(
+            kind: action == "remove" ? .removing : .switching, sessionID: map.sessionID
+        )) { manager in
             try await manager.performInstalledMapAction(action, map: map, bleManager: bleManager,
                 deviceID: deviceID, connectionEpoch: epoch)
         }
@@ -3639,7 +3664,9 @@ final class OfflineMapManager: ObservableObject {
         bleManager: BLEManager,
         resumePausedUpload: Bool
     ) {
-        startDeviceTransfer { manager in
+        startDeviceTransfer(showing: rowActivity(
+            forCachedPack: packURL, resumePausedUpload: resumePausedUpload, bleManager: bleManager
+        )) { manager in
             try await manager.transferPack(
                 at: packURL,
                 bleManager: bleManager,
@@ -3648,11 +3675,23 @@ final class OfflineMapManager: ObservableObject {
         }
     }
 
+    private func rowActivity(
+        forCachedPack packURL: URL, resumePausedUpload: Bool, bleManager: BLEManager
+    ) -> DeviceMapRowActivity {
+        let isInstalled = cachedMapRecords.first { $0.packURL == packURL }.map {
+            installedDeviceMap(for: $0, library: bleManager.deviceMapLibrary) != nil
+        } ?? false
+        return DeviceMapRowActivity(
+            kind: isInstalled && !resumePausedUpload && !needsMapInstallationRetry(packURL)
+                ? .switching : .uploading,
+            artifactFilename: packURL.lastPathComponent)
+    }
+
     func deleteCachedPack(at packURL: URL) {
         do {
             try removeCachedPack(at: packURL)
         } catch {
-            errorMessage = diagnosticMessage(for: error)
+            errorMessage = riderMessage(for: error)
         }
     }
 
@@ -5322,9 +5361,41 @@ final class OfflineMapManager: ObservableObject {
             startActivationReconciliationMonitor(bleManager: bleManager)
             return
         }
+        if confirmShownInstallation(sessionID: sessionID, bleManager: bleManager) {
+            errorMessage = nil
+            return
+        }
+        // The list can still prove the installation, and no upload can start
+        // before it is there. The fresh status is from the current connection.
+        if [.checking, .updating].contains(DeviceMapListState.evaluate(
+            library: bleManager.deviceMapLibrary, isConnected: true, hasFreshStatus: true)) {
+            statusMessage = String(localized: "Waiting for device map status")
+            errorMessage = nil
+            startActivationReconciliationMonitor(bleManager: bleManager)
+            return
+        }
         updateLastTransferOutcome("unknown")
         statusMessage = String(localized: "The device result for this map was not observed. Send it again to verify the installation.")
         errorMessage = nil
+    }
+
+    /// Settles a transfer whose own result was lost, for example because the
+    /// Bicino restarted while it installed the map.
+    ///
+    /// The map pointer alone proves nothing: it moves before the map is loaded.
+    /// The map list does. It holds only installations the Bicino completed, by
+    /// their signed receipt, and it names a map as selected only once this boot
+    /// has loaded it on the display. The attempt's journal record stays
+    /// unresolved, because the list is not the receipt of that attempt.
+    private func confirmShownInstallation(sessionID: String, bleManager: BLEManager) -> Bool {
+        let record = currentDeviceMapOperation
+        guard bleManager.hasFreshMapTransferStatus, record?.usesDurableProtocol != true,
+              record != nil || defaults.string(forKey: "offlineMap.deviceOperationID") == nil,
+              bleManager.deviceMapLibrary?.shows(
+                  mapID: lastTransferMapId, signedManifestReceipt: sessionID) == true else { return false }
+        updateLastTransferOutcome("installed", updateOperationRecord: false)
+        statusMessage = String(localized: "map installed: \(displayName(forMapId: lastTransferMapId))")
+        return true
     }
 
     private func reconcileDurableMapOperation(bleManager: BLEManager) -> Bool {
@@ -5525,17 +5596,24 @@ final class OfflineMapManager: ObservableObject {
         }
         updateActivationProgress(
             status: bleManager.mapTransferActivationStatus,
+            sessionID: bleManager.mapTransferActivationSessionId,
             step: bleManager.mapTransferActivationStep,
             stepCount: bleManager.mapTransferActivationStepCount,
             percentage: bleManager.mapTransferActivationProgress
         )
-        guard lastTransferOutcome == "unconfirmed",
+        guard ["unconfirmed", "unknown"].contains(lastTransferOutcome),
               !lastTransferMapId.isEmpty,
               let sessionId = defaults.string(
                 forKey: OfflineMapDefaults.lastTransferSessionIdKey
               ),
               !sessionId.isEmpty else {
             lastTransferObservedIdleOnAnotherMap = false
+            return
+        }
+        if lastTransferOutcome == "unknown" {
+            // The map list can arrive after the result was given up.
+            lastTransferObservedIdleOnAnotherMap = false
+            _ = confirmShownInstallation(sessionID: sessionId, bleManager: bleManager)
             return
         }
 
@@ -5593,6 +5671,8 @@ final class OfflineMapManager: ObservableObject {
         )
         updateSavedMapDeviceState(
             mapID: lastTransferMapId,
+            sessionID: sessionId,
+            reportedSessionID: bleManager.mapTransferActivationSessionId,
             sequence: bleManager.mapTransferActivationSequence,
             state: bleManager.mapTransferActivationStatus,
             step: bleManager.mapTransferActivationStep,
@@ -5628,7 +5708,9 @@ final class OfflineMapManager: ObservableObject {
                 )
             }
             lastTransferObservedIdleOnAnotherMap = deviceIsIdleOnAnotherMap
-            switch bleManager.mapTransferActivationStatus {
+            // Another session's activation is not described as this transfer's.
+            switch bleManager.mapTransferActivationSessionId == sessionId
+                ? bleManager.mapTransferActivationStatus : "" {
             case "receiving":
                 statusMessage = String(localized: "Map upload continues on device")
             case "paused":
@@ -6289,9 +6371,11 @@ final class OfflineMapManager: ObservableObject {
         syncCatalogLibraryIfNeeded()
     }
 
-    func recordTransferObservationForTesting(connectionEpoch: UInt64, bootID: String? = nil) {
+    func recordTransferObservationForTesting(connectionEpoch: UInt64, bootID: String? = nil,
+                                             outcome: String? = nil) {
         lastTransferConnectionEpoch = connectionEpoch
         lastTransferBootID = bootID
+        if let outcome { lastTransferOutcome = outcome }
     }
 
     func useMapOperationStoreForTesting(_ store: DeviceMapOperationStore) {
@@ -7306,15 +7390,24 @@ final class OfflineMapManager: ObservableObject {
     }
 
     private func startDeviceTransfer(
+        showing activity: DeviceMapRowActivity? = nil,
         _ operation: @MainActor @escaping (OfflineMapManager) async throws -> Void
     ) {
         guard !isDeviceTransferBusy else { return }
         isDeviceTransferBusy = true
+        deviceMapRowActivity = activity
+        deviceMapRowFailure = nil
         Task { [weak self] in
             guard let self else { return }
-            defer { self.isDeviceTransferBusy = false }
+            defer {
+                self.isDeviceTransferBusy = false
+                self.deviceMapRowActivity = nil
+            }
             await self.runBusy {
                 try await operation(self)
+            }
+            if let activity = self.deviceMapRowActivity, let message = self.errorMessage {
+                self.deviceMapRowFailure = DeviceMapRowFailure(activity: activity, message: message)
             }
         }
     }
@@ -7522,12 +7615,14 @@ final class OfflineMapManager: ObservableObject {
             if let installed = library.installed(mapID: prepared.mapID,
                 manifestReceipt: prepared.artifact.manifestReceipt,
                 signedManifestReceipt: prepared.artifact.signedManifestReceipt) {
+                deviceMapRowActivity?.kind = .switching
                 try await performInstalledMapAction("select", map: installed, bleManager: bleManager,
                     deviceID: transferDeviceID, connectionEpoch: transferEpoch)
                 return
             }
         }
 
+        deviceMapRowActivity?.kind = .uploading
         var deviceOperation: DeviceMapOperationRecord?
         if let deviceID = bleManager.activeDeviceID, !deviceID.hasPrefix("legacy:") {
             let existing = try self.deviceMapOperationStore.records().first {
@@ -7730,6 +7825,8 @@ final class OfflineMapManager: ObservableObject {
                     ) ?? 0
                     updateSavedMapDeviceState(
                         mapID: expectedMapId,
+                        sessionID: sessionId,
+                        reportedSessionID: activation.sessionId,
                         sequence: activation.sequence,
                         state: activation.status ?? "paused",
                         step: activation.step,
@@ -7909,7 +8006,7 @@ final class OfflineMapManager: ObservableObject {
                     : (uploadSucceeded ? String(localized: "Activation confirmation delayed. Reconnecting to device…")
                        : String(localized: "Map upload paused. Tap Upload to resume."))
                 if case OfflineMapPlatformError.mapStreamCompatibilityRejected = error {
-                    errorMessage = diagnosticMessage(for: error)
+                    errorMessage = riderMessage(for: error)
                 } else if DeviceMapLibrary.requiresLibraryAction(error) {
                     // A paused upload refused for SD space/content still needs
                     // the rider's library action before Resume can succeed.
@@ -7920,7 +8017,17 @@ final class OfflineMapManager: ObservableObject {
                 startActivationReconciliationMonitor(bleManager: bleManager)
                 return
             }
-            throw error
+            let riderError = MapTransferOutcomePolicy.riderError(
+                for: error,
+                uploadStarted: activationMayBeInFlight,
+                uploadSucceeded: BackgroundMapUploadStateStore.latest(
+                    mapID: expectedMapId,
+                    sessionID: sessionId,
+                    defaults: defaults
+                )?.succeeded == true
+            )
+            if riderError is OfflineMapPlatformError { recordErrorDetails(error) }
+            throw riderError
         }
     }
 
@@ -7962,6 +8069,8 @@ final class OfflineMapManager: ObservableObject {
         )
         updateSavedMapDeviceState(
             mapID: mapID,
+            sessionID: sessionID,
+            reportedSessionID: activationSessionID,
             sequence: activationSequence,
             state: activationStatus ?? "receiving",
             step: activationStep,
@@ -7970,6 +8079,7 @@ final class OfflineMapManager: ObservableObject {
         )
         updateActivationProgress(
             status: activationStatus ?? "receiving",
+            sessionID: activationSessionID,
             step: activationStep,
             stepCount: activationStepCount,
             percentage: activationProgress
@@ -8345,12 +8455,15 @@ final class OfflineMapManager: ObservableObject {
                 let activation = status.activation
                 updateActivationProgress(
                     status: activation?.status,
+                    sessionID: activation?.sessionId,
                     step: activation?.step,
                     stepCount: activation?.steps,
                     percentage: activation?.progress
                 )
                 updateSavedMapDeviceState(
                     mapID: expectedMapId,
+                    sessionID: sessionId,
+                    reportedSessionID: activation?.sessionId,
                     sequence: activation?.sequence,
                     state: activation?.status ?? "idle",
                     step: activation?.step,
@@ -8405,12 +8518,15 @@ final class OfflineMapManager: ObservableObject {
                 bleManager.requestMapTransferStatus()
                 updateActivationProgress(
                     status: bleManager.mapTransferActivationStatus,
+                    sessionID: bleManager.mapTransferActivationSessionId,
                     step: bleManager.mapTransferActivationStep,
                     stepCount: bleManager.mapTransferActivationStepCount,
                     percentage: bleManager.mapTransferActivationProgress
                 )
                 updateSavedMapDeviceState(
                     mapID: expectedMapId,
+                    sessionID: sessionId,
+                    reportedSessionID: bleManager.mapTransferActivationSessionId,
                     sequence: bleManager.mapTransferActivationSequence,
                     state: bleManager.mapTransferActivationStatus,
                     step: bleManager.mapTransferActivationStep,
@@ -8463,12 +8579,23 @@ final class OfflineMapManager: ObservableObject {
         )
     }
 
+    /// Projects the device's activation as the progress of the transfer the
+    /// summary names. The device reports every activation this way, also a
+    /// switch to an installed map or an upload by another app, so only the
+    /// session of a transfer that has not finished counts.
     private func updateActivationProgress(
         status: String?,
+        sessionID: String?,
         step: Int?,
         stepCount: Int?,
         percentage: Int?
     ) {
+        guard ["preparing", "uploading", "activating", "unconfirmed"].contains(lastTransferOutcome),
+              let sessionID, !sessionID.isEmpty,
+              sessionID == defaults.string(forKey: OfflineMapDefaults.lastTransferSessionIdKey) else {
+            activationProgress = nil
+            return
+        }
         activationProgress = MapActivationProgressPresentation.make(
             status: status,
             step: step,
@@ -8509,7 +8636,7 @@ final class OfflineMapManager: ObservableObject {
                 return
             }
         }
-        updateActivationProgress(
+        activationProgress = MapActivationProgressPresentation.make(
             status: metadata.lastDeviceState,
             step: metadata.lastDeviceStep,
             stepCount: metadata.lastDeviceStepCount,
@@ -8838,14 +8965,19 @@ final class OfflineMapManager: ObservableObject {
         refreshCachedMapRecord(for: packURL)
     }
 
+    /// Saves what the device reports about one map's transfer. A report that
+    /// names another session says nothing about it; an idle device names none.
     private func updateSavedMapDeviceState(
         mapID: String,
+        sessionID: String,
+        reportedSessionID: String?,
         sequence: UInt32?,
         state: String,
         step: Int?,
         stepCount: Int?,
         progress: Int?
     ) {
+        if let reportedSessionID, !reportedSessionID.isEmpty, reportedSessionID != sessionID { return }
         for url in transferArtifactURLs(mapID: mapID) {
             guard var metadata = SavedMapArtifactMetadataStore.load(for: url) else { continue }
             if metadata.lastDeviceSequence == sequence,
@@ -9589,24 +9721,30 @@ final class OfflineMapManager: ObservableObject {
         } catch is CancellationError {
             return
         } catch {
-            errorMessage = diagnosticMessage(for: error)
+            errorMessage = riderMessage(for: error)
         }
     }
 
-    private func diagnosticMessage(for error: Error) -> String {
-        if error is OfflineMapPlatformError {
-            return error.localizedDescription
-        }
+    /// The text for the rider. Technical details go to the diagnostics log.
+    private func riderMessage(for error: Error) -> String {
+        recordErrorDetails(error)
+        return OfflineMapErrorText.riderMessage(for: error)
+    }
 
+    private func recordErrorDetails(_ error: Error) {
+        // These describe themselves, and their causes are recorded where they occur.
+        if error is OfflineMapPlatformError { return }
         let nsError = error as NSError
-        var parts = [error.localizedDescription]
-        if nsError.domain != NSCocoaErrorDomain || nsError.code != 0 {
-            parts.append("\(nsError.domain) \(nsError.code)")
+        var fields = [
+            "errorDomain": nsError.domain,
+            "errorCode": String(nsError.code),
+            "mapId": lastTransferMapId,
+        ]
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError {
+            fields["underlyingErrorDomain"] = underlying.domain
+            fields["underlyingErrorCode"] = String(underlying.code)
         }
-        if let failingURL = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL {
-            parts.append(failingURL.absoluteString)
-        }
-        return parts.joined(separator: "\n")
+        diagnosticsRecorder?.record(category: .map, event: "operation_error", fields: fields)
     }
 }
 

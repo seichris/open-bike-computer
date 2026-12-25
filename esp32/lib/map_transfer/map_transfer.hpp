@@ -341,8 +341,11 @@ public:
   bool installedMapCovers(const InstalledMap &map, int32_t latitudeE7, int32_t longitudeE7) const;
   InstallStatus selectInstalledMap(const std::string &sessionId,
                                    const std::string &receipt) const;
+  // A map kept for recovery is released only while the selection is proven:
+  // shownRoot names the map the renderer shows without errors, or is empty.
   InstallStatus removeInstalledMap(const std::string &sessionId,
-                                   const std::string &receipt) const;
+                                   const std::string &receipt,
+                                   const std::string &shownRoot = std::string()) const;
   bool automaticMapSelection() const;
   bool setAutomaticMapSelection(bool enabled) const;
   // A manual Use journals its exact target before the canonical pointer moves.
@@ -465,9 +468,22 @@ private:
   __attribute__((noinline)) bool writeCanonicalActiveMap(const ActiveMapSelection &selection) const;
   InstallStatus parseActiveMapText(const std::string &text, ActiveMapSelection &selection) const;
   __attribute__((noinline)) bool persistPredecessorAnchor(const ActiveMapSelection &incoming) const;
+  struct AnchorSlots;
+  __attribute__((noinline)) bool readAnchorSlots(AnchorSlots &slots) const;
+  __attribute__((noinline)) bool writeSelectionAnchor(
+      unsigned slot, uint64_t sequence, const std::string &sessionId,
+      const std::string &selection) const;
+  // Rewrites the recovery records without this kept map, so that its files can
+  // go. The selected map stays selected and the other kept maps stay kept.
+  __attribute__((noinline)) InstallStatus releaseRetainedMap(const std::string &root) const;
   InstallStatus recoverSelectionAnchor() const;
   bool selectionAnchorProtectsRoot(const std::string &root) const;
-  __attribute__((noinline)) bool anchorSelectionVerified(const ActiveMapSelection &selection) const;
+  // Whether recovery could restore this selection with its predecessor. Sizes
+  // skips reading the payload, for maps whose contents were proven on selection.
+  enum class AnchorPayload { Contents, Sizes };
+  __attribute__((noinline)) bool anchorSelectionVerified(
+      const ActiveMapSelection &selection,
+      AnchorPayload payload = AnchorPayload::Contents) const;
   __attribute__((noinline)) InstallStatus
   recoverStreamActivationTransaction(const std::string &transaction) const;
   __attribute__((noinline)) InstallStatus recoverLegacyActivationTransaction(

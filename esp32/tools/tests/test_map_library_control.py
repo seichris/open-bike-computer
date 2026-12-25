@@ -96,6 +96,7 @@ struct Installer {
   bool mapRootHasBlock(const std::string&,int32_t,int32_t){return currentCovers;}
   bool installedMapCovers(const InstalledMap&,int32_t,int32_t){return candidateCovers;}
   int writeFailureClears=0;
+  std::string shownRoot;
   void clearStorageWriteFailure(){++writeFailureClears;}
   // Storage order: S settles the selected and previous maps, U moves the
   // pointer, L reads the inventory.
@@ -103,7 +104,7 @@ struct Installer {
   InstallStatus settleResult{true,"stream_settle_none",""};
   InstallStatus settleSelectionStreamMaps(){calls+='S';return settleResult;}
   InstallStatus selectInstalledMap(const std::string&s,const std::string&){
-    assert(writeFailureClears==selectAttempts+1); // Each Use records only its own writes.
+    assert(writeFailureClears==selectAttempts+removeAttempts+1); // Each Use records only its own writes.
     calls+='U';++selectAttempts;
     if(!selectionError.empty())return {false,selectionError,""};
     ++selected;previous=active;active.root="/VECTMAP/.maps/"+s;active.sessionId=s;active.mapId="city";
@@ -113,9 +114,14 @@ struct Installer {
     if(!rollbackWorks)return {false,"active_rollback_unavailable",""};
     active=previous;return {true,"active_rolled_back",""};
   }
-  InstallStatus removeInstalledMap(const std::string&s,const std::string&){
-    // Production refuses the canonical selection and rollback roots.
-    if(active.root=="/VECTMAP/.maps/"+s||previous.root=="/VECTMAP/.maps/"+s)return {false,"library_in_use",""};
+  int removeAttempts=0;
+  InstallStatus removeInstalledMap(const std::string&s,const std::string&,const std::string&shown){
+    ++removeAttempts;shownRoot=shown;
+    assert(writeFailureClears==selectAttempts+removeAttempts); // So does each removal.
+    // Production refuses the canonical selection, and releases the rollback
+    // root only while the renderer shows that selection.
+    if(active.root=="/VECTMAP/.maps/"+s||(previous.root=="/VECTMAP/.maps/"+s&&(shown.empty()||shown!=active.root)))
+      return {false,"library_in_use",""};
     ++removed;gone.push_back(s);return {true,"ok",""};
   }
   bool pruneObsoleteInstalledMaps(const std::string& = "", const MapTransferInstaller::InventoryYield& = nullptr){return true;}
@@ -883,6 +889,22 @@ int main(){using namespace map_transfer;
     for(const std::string session:{"city","home"}){
       assert(stuck.requestMapLibrary("remove",session,std::string(64,'b'),std::string(32,'d')));stuck.executeLibraryTask();
       assert(stuck.libraryCommandError_=="library_in_use");
+    }
+    assert(stuck.installer_.shownRoot.empty());
+    {
+      // The previous map is released once the renderer shows the selected one,
+      // not while its acknowledgement is open or after a read error.
+      reset();MapTransferHttpServer kept;liveHome(kept);
+      kept.installer_.previous.root=city().root;
+      const auto removeCity=[&](char id){
+        assert(kept.requestMapLibrary("remove","city",std::string(64,'b'),std::string(32,id)));kept.executeLibraryTask();
+        return kept.libraryCommandError_;
+      };
+      assert(kept.selectionHealth_.degrade(home().root));
+      assert(removeCity('1')=="library_in_use"&&kept.installer_.shownRoot.empty());
+      kept.selectionHealth_.select(home().root,"","home","home",true);
+      assert(removeCity('2').empty()&&kept.installer_.shownRoot==home().root&&kept.installer_.removed==1);
+      assert(kept.storageWriteCodes.back()=="library_removed");
     }
     // Unknown renderer state is not promoted by a failed switch.
     reset();MapTransferHttpServer unknown;liveHome(unknown);unknown.selectionHealth_.select(home().root,"","home","home",false);
