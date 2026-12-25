@@ -877,6 +877,13 @@ nonisolated enum MapActivationReconciler {
 }
 
 nonisolated enum MapActivationTransport {
+    static func isConnectionLoss(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        return isAmbiguousResponseError(error) ||
+            (nsError.domain == NSURLErrorDomain &&
+                [NSURLErrorCancelled, NSURLErrorSecureConnectionFailed].contains(nsError.code))
+    }
+
     static func isAmbiguousResponseError(_ error: Error) -> Bool {
         let nsError = error as NSError
         guard nsError.domain == NSURLErrorDomain else { return false }
@@ -994,6 +1001,18 @@ nonisolated enum MapTransferOutcomePolicy {
             return "unconfirmed"
         }
         return "failed"
+    }
+
+    /// The error the rider sees when a transfer failed. A Bicino that lost
+    /// power or its link mid-upload ends the phone's upload task with a bare
+    /// transport error such as "cancelled", which says nothing about the map.
+    static func riderError(
+        for error: Error,
+        uploadStarted: Bool,
+        uploadSucceeded: Bool
+    ) -> Error {
+        uploadStarted && !uploadSucceeded && MapActivationTransport.isConnectionLoss(error)
+            ? OfflineMapPlatformError.mapUploadInterrupted : error
     }
 }
 
@@ -3017,7 +3036,11 @@ final class OfflineMapManager: ObservableObject {
         let restoredTransferOutcome = defaults.string(
             forKey: OfflineMapDefaults.lastTransferOutcomeKey
         ) ?? ""
-        if ["preparing", "uploading", "activating"].contains(restoredTransferOutcome) {
+        if restoredTransferOutcome == "preparing" {
+            // The app stopped before the upload. A transfer the device may
+            // still know about is restored from the operation journal.
+            self.lastTransferOutcome = "failed"
+        } else if ["uploading", "activating"].contains(restoredTransferOutcome) {
             self.lastTransferOutcome = "unconfirmed"
         } else {
             self.lastTransferOutcome = restoredTransferOutcome
@@ -3051,7 +3074,7 @@ final class OfflineMapManager: ObservableObject {
         do {
             try createJobAndDownload(request: makeCustomBBoxRequest())
         } catch {
-            errorMessage = diagnosticMessage(for: error)
+            errorMessage = riderMessage(for: error)
         }
     }
 
@@ -3252,7 +3275,7 @@ final class OfflineMapManager: ObservableObject {
         }
         currentJob = job
         statusMessage = job.status
-        errorMessage = diagnosticMessage(for: endedForGood)
+        errorMessage = riderMessage(for: endedForGood)
         return true
     }
 
@@ -3668,7 +3691,7 @@ final class OfflineMapManager: ObservableObject {
         do {
             try removeCachedPack(at: packURL)
         } catch {
-            errorMessage = diagnosticMessage(for: error)
+            errorMessage = riderMessage(for: error)
         }
     }
 
@@ -5161,7 +5184,7 @@ final class OfflineMapManager: ObservableObject {
                 return
             }
             statusMessage = String(localized: "Cancelling map upload; checking the device result")
-            updateLastTransferOutcome("unconfirmed")
+            settleTransfer("unconfirmed", mapID: record.mapID, sessionID: record.sessionID)
 #if os(iOS)
             // Cancel only the exact OS upload. The durable cancellation intent
             // already prevents the active foreground task from issuing commit.
@@ -5338,9 +5361,41 @@ final class OfflineMapManager: ObservableObject {
             startActivationReconciliationMonitor(bleManager: bleManager)
             return
         }
+        if confirmShownInstallation(sessionID: sessionID, bleManager: bleManager) {
+            errorMessage = nil
+            return
+        }
+        // The list can still prove the installation, and no upload can start
+        // before it is there. The fresh status is from the current connection.
+        if [.checking, .updating].contains(DeviceMapListState.evaluate(
+            library: bleManager.deviceMapLibrary, isConnected: true, hasFreshStatus: true)) {
+            statusMessage = String(localized: "Waiting for device map status")
+            errorMessage = nil
+            startActivationReconciliationMonitor(bleManager: bleManager)
+            return
+        }
         updateLastTransferOutcome("unknown")
         statusMessage = String(localized: "The device result for this map was not observed. Send it again to verify the installation.")
         errorMessage = nil
+    }
+
+    /// Settles a transfer whose own result was lost, for example because the
+    /// Bicino restarted while it installed the map.
+    ///
+    /// The map pointer alone proves nothing: it moves before the map is loaded.
+    /// The map list does. It holds only installations the Bicino completed, by
+    /// their signed receipt, and it names a map as selected only once this boot
+    /// has loaded it on the display. The attempt's journal record stays
+    /// unresolved, because the list is not the receipt of that attempt.
+    private func confirmShownInstallation(sessionID: String, bleManager: BLEManager) -> Bool {
+        let record = currentDeviceMapOperation
+        guard bleManager.hasFreshMapTransferStatus, record?.usesDurableProtocol != true,
+              record != nil || defaults.string(forKey: "offlineMap.deviceOperationID") == nil,
+              bleManager.deviceMapLibrary?.shows(
+                  mapID: lastTransferMapId, signedManifestReceipt: sessionID) == true else { return false }
+        updateLastTransferOutcome("installed", updateOperationRecord: false)
+        statusMessage = String(localized: "map installed: \(displayName(forMapId: lastTransferMapId))")
+        return true
     }
 
     private func reconcileDurableMapOperation(bleManager: BLEManager) -> Bool {
@@ -5541,17 +5596,24 @@ final class OfflineMapManager: ObservableObject {
         }
         updateActivationProgress(
             status: bleManager.mapTransferActivationStatus,
+            sessionID: bleManager.mapTransferActivationSessionId,
             step: bleManager.mapTransferActivationStep,
             stepCount: bleManager.mapTransferActivationStepCount,
             percentage: bleManager.mapTransferActivationProgress
         )
-        guard lastTransferOutcome == "unconfirmed",
+        guard ["unconfirmed", "unknown"].contains(lastTransferOutcome),
               !lastTransferMapId.isEmpty,
               let sessionId = defaults.string(
                 forKey: OfflineMapDefaults.lastTransferSessionIdKey
               ),
               !sessionId.isEmpty else {
             lastTransferObservedIdleOnAnotherMap = false
+            return
+        }
+        if lastTransferOutcome == "unknown" {
+            // The map list can arrive after the result was given up.
+            lastTransferObservedIdleOnAnotherMap = false
+            _ = confirmShownInstallation(sessionID: sessionId, bleManager: bleManager)
             return
         }
 
@@ -5609,6 +5671,8 @@ final class OfflineMapManager: ObservableObject {
         )
         updateSavedMapDeviceState(
             mapID: lastTransferMapId,
+            sessionID: sessionId,
+            reportedSessionID: bleManager.mapTransferActivationSessionId,
             sequence: bleManager.mapTransferActivationSequence,
             state: bleManager.mapTransferActivationStatus,
             step: bleManager.mapTransferActivationStep,
@@ -5644,7 +5708,9 @@ final class OfflineMapManager: ObservableObject {
                 )
             }
             lastTransferObservedIdleOnAnotherMap = deviceIsIdleOnAnotherMap
-            switch bleManager.mapTransferActivationStatus {
+            // Another session's activation is not described as this transfer's.
+            switch bleManager.mapTransferActivationSessionId == sessionId
+                ? bleManager.mapTransferActivationStatus : "" {
             case "receiving":
                 statusMessage = String(localized: "Map upload continues on device")
             case "paused":
@@ -6305,9 +6371,11 @@ final class OfflineMapManager: ObservableObject {
         syncCatalogLibraryIfNeeded()
     }
 
-    func recordTransferObservationForTesting(connectionEpoch: UInt64, bootID: String? = nil) {
+    func recordTransferObservationForTesting(connectionEpoch: UInt64, bootID: String? = nil,
+                                             outcome: String? = nil) {
         lastTransferConnectionEpoch = connectionEpoch
         lastTransferBootID = bootID
+        if let outcome { lastTransferOutcome = outcome }
     }
 
     func useMapOperationStoreForTesting(_ store: DeviceMapOperationStore) {
@@ -6320,6 +6388,10 @@ final class OfflineMapManager: ObservableObject {
 
     func pollActivationReconciliationForTesting(bleManager: BLEManager) {
         pollActivationReconciliation(bleManager: bleManager)
+    }
+
+    func recoverPendingMapJobForTesting(bleManager: BLEManager) async throws {
+        try await recoverPendingMapJob(bleManager: bleManager)
     }
 
     func rejectMapStreamBeforeUploadForTesting(_ rejection: MapInstallProtocolRejection,
@@ -7046,7 +7118,9 @@ final class OfflineMapManager: ObservableObject {
             return
         case .installed:
             statusMessage = String(localized: "map installed: \(displayName(forCachedPack: downloadedPackURL))")
-            updateLastTransferOutcome("installed")
+            if let identity = try? transferIdentity(for: downloadedPackURL) {
+                settleTransfer("installed", mapID: identity.mapID, sessionID: identity.sessionID)
+            }
         case .absent:
             try await transferReadyPack(jobId: jobId, bleManager: bleManager)
         }
@@ -7588,15 +7662,6 @@ final class OfflineMapManager: ObservableObject {
             if let deviceOperation {
                 try self.deviceMapOperationStore.save(deviceOperation)
                 defaults.set(deviceOperation.operationID.uuidString, forKey: "offlineMap.deviceOperationID")
-                if deviceOperation.usesDurableProtocol {
-                    recordTransfer(mapId: expectedMapId, sessionId: sessionId,
-                                   previousMapId: bleManager.mapTransferActiveMapId,
-                                   previousSessionId: bleManager.mapTransferActiveSessionId,
-                                   previousSequence: bleManager.mapTransferActivationSequence,
-                                   outcome: "unconfirmed",
-                                   connectionEpoch: bleManager.transferConnectionEpoch, bootID: bleManager.mapTransferBootID, protocolVersion: 2,
-                                   streamFormatVersion: 1, artifactURL: packURL)
-                }
             }
         } else {
             // An old operation must never attach to a legacy/unidentified device.
@@ -7604,8 +7669,23 @@ final class OfflineMapManager: ObservableObject {
                 throw OfflineMapPlatformError.backgroundMapUploadInProgress
             }
         }
+        // From here on this attempt can fail, so the summary must already name
+        // it and not the previous transfer. Nothing is uploaded yet: a legacy
+        // attempt keeps an earlier observation of this same session, but never
+        // starts one, or an old terminal result would count as this attempt's.
+        let resumesDurableOperation = deviceOperation?.usesDurableProtocol == true
+        let observationEpoch = resumesDurableOperation || hasBoundLegacyTransferObservation(
+            mapID: expectedMapId, sessionID: sessionId, bleManager: bleManager)
+            ? bleManager.transferConnectionEpoch : nil
+        recordTransfer(mapId: expectedMapId, sessionId: sessionId,
+                       previousMapId: bleManager.mapTransferActiveMapId,
+                       previousSessionId: bleManager.mapTransferActiveSessionId,
+                       previousSequence: bleManager.mapTransferActivationSequence,
+                       outcome: resumesDurableOperation ? "unconfirmed" : "preparing",
+                       connectionEpoch: observationEpoch, bootID: bleManager.mapTransferBootID,
+                       protocolVersion: 2, streamFormatVersion: 1, artifactURL: packURL)
         do {
-            if resumePausedUpload, deviceOperation?.usesDurableProtocol != true {
+            if resumePausedUpload, !resumesDurableOperation {
                 statusMessage = String(localized: "restarting device transfer mode")
                 await deviceTransferManager.exitMapTransfer(bleManager: bleManager)
             }
@@ -7697,7 +7777,8 @@ final class OfflineMapManager: ObservableObject {
                             guard originalDeviceID == bleManager.activeDeviceID,
                                   originalEpoch == bleManager.transferConnectionEpoch,
                               bleManager.isCurrentMapTransferHTTPStatusContext(httpContext) else { throw CancellationError() }
-                            updateLastTransferOutcome(record.observation == "installed_confirmed" ? "installed" : "failed")
+                            settleTransfer(record.observation == "installed_confirmed" ? "installed" : "failed",
+                                           mapID: expectedMapId, sessionID: sessionId)
                             return
                         }
                         if record.lastReceipt?.phase == "prepared" || record.lastReceipt?.phase == "accepted" ||
@@ -7744,6 +7825,8 @@ final class OfflineMapManager: ObservableObject {
                     ) ?? 0
                     updateSavedMapDeviceState(
                         mapID: expectedMapId,
+                        sessionID: sessionId,
+                        reportedSessionID: activation.sessionId,
                         sequence: activation.sequence,
                         state: activation.status ?? "paused",
                         step: activation.step,
@@ -7911,7 +7994,7 @@ final class OfflineMapManager: ObservableObject {
                 after: error,
                 activationMayBeInFlight: activationMayBeInFlight
             )
-            updateLastTransferOutcome(outcome)
+            settleTransfer(outcome, mapID: expectedMapId, sessionID: sessionId)
             if outcome == "unconfirmed" {
                 let uploadSucceeded = BackgroundMapUploadStateStore.latest(
                     mapID: expectedMapId,
@@ -7923,7 +8006,7 @@ final class OfflineMapManager: ObservableObject {
                     : (uploadSucceeded ? String(localized: "Activation confirmation delayed. Reconnecting to device…")
                        : String(localized: "Map upload paused. Tap Upload to resume."))
                 if case OfflineMapPlatformError.mapStreamCompatibilityRejected = error {
-                    errorMessage = diagnosticMessage(for: error)
+                    errorMessage = riderMessage(for: error)
                 } else if DeviceMapLibrary.requiresLibraryAction(error) {
                     // A paused upload refused for SD space/content still needs
                     // the rider's library action before Resume can succeed.
@@ -7934,7 +8017,17 @@ final class OfflineMapManager: ObservableObject {
                 startActivationReconciliationMonitor(bleManager: bleManager)
                 return
             }
-            throw error
+            let riderError = MapTransferOutcomePolicy.riderError(
+                for: error,
+                uploadStarted: activationMayBeInFlight,
+                uploadSucceeded: BackgroundMapUploadStateStore.latest(
+                    mapID: expectedMapId,
+                    sessionID: sessionId,
+                    defaults: defaults
+                )?.succeeded == true
+            )
+            if riderError is OfflineMapPlatformError { recordErrorDetails(error) }
+            throw riderError
         }
     }
 
@@ -7976,6 +8069,8 @@ final class OfflineMapManager: ObservableObject {
         )
         updateSavedMapDeviceState(
             mapID: mapID,
+            sessionID: sessionID,
+            reportedSessionID: activationSessionID,
             sequence: activationSequence,
             state: activationStatus ?? "receiving",
             step: activationStep,
@@ -7984,6 +8079,7 @@ final class OfflineMapManager: ObservableObject {
         )
         updateActivationProgress(
             status: activationStatus ?? "receiving",
+            sessionID: activationSessionID,
             step: activationStep,
             stepCount: activationStepCount,
             percentage: activationProgress
@@ -8093,16 +8189,16 @@ final class OfflineMapManager: ObservableObject {
         transferProgress = 1
         switch confirmation {
         case .retiredUnknown:
-            updateLastTransferOutcome("unknown")
+            settleTransfer("unknown", mapID: expectedMapID, sessionID: sessionID)
             statusMessage = String(localized: "The previous map result is unknown. Send the map again to verify installation.")
             errorMessage = nil
         case .cancelled:
-            updateLastTransferOutcome("cancelled")
+            settleTransfer("cancelled", mapID: expectedMapID, sessionID: sessionID)
             statusMessage = String(localized: "Map upload cancelled before installation")
             errorMessage = nil
         case .installed:
             statusMessage = String(localized: "map installed: \(displayName(forMapId: expectedMapID))")
-            updateLastTransferOutcome("installed")
+            settleTransfer("installed", mapID: expectedMapID, sessionID: sessionID)
         case .continuesOnDevice:
             if currentDeviceMapOperation?.lastReceipt?.phase == "accepted" {
                 statusMessage = String(localized: "Device accepted this map. Waiting for installation to finish.")
@@ -8111,7 +8207,7 @@ final class OfflineMapManager: ObservableObject {
             } else {
                 statusMessage = String(localized: "Activation continues on device")
             }
-            updateLastTransferOutcome("unconfirmed")
+            settleTransfer("unconfirmed", mapID: expectedMapID, sessionID: sessionID)
             startActivationReconciliationMonitor(bleManager: bleManager)
         }
     }
@@ -8359,12 +8455,15 @@ final class OfflineMapManager: ObservableObject {
                 let activation = status.activation
                 updateActivationProgress(
                     status: activation?.status,
+                    sessionID: activation?.sessionId,
                     step: activation?.step,
                     stepCount: activation?.steps,
                     percentage: activation?.progress
                 )
                 updateSavedMapDeviceState(
                     mapID: expectedMapId,
+                    sessionID: sessionId,
+                    reportedSessionID: activation?.sessionId,
                     sequence: activation?.sequence,
                     state: activation?.status ?? "idle",
                     step: activation?.step,
@@ -8419,12 +8518,15 @@ final class OfflineMapManager: ObservableObject {
                 bleManager.requestMapTransferStatus()
                 updateActivationProgress(
                     status: bleManager.mapTransferActivationStatus,
+                    sessionID: bleManager.mapTransferActivationSessionId,
                     step: bleManager.mapTransferActivationStep,
                     stepCount: bleManager.mapTransferActivationStepCount,
                     percentage: bleManager.mapTransferActivationProgress
                 )
                 updateSavedMapDeviceState(
                     mapID: expectedMapId,
+                    sessionID: sessionId,
+                    reportedSessionID: bleManager.mapTransferActivationSessionId,
                     sequence: bleManager.mapTransferActivationSequence,
                     state: bleManager.mapTransferActivationStatus,
                     step: bleManager.mapTransferActivationStep,
@@ -8477,12 +8579,23 @@ final class OfflineMapManager: ObservableObject {
         )
     }
 
+    /// Projects the device's activation as the progress of the transfer the
+    /// summary names. The device reports every activation this way, also a
+    /// switch to an installed map or an upload by another app, so only the
+    /// session of a transfer that has not finished counts.
     private func updateActivationProgress(
         status: String?,
+        sessionID: String?,
         step: Int?,
         stepCount: Int?,
         percentage: Int?
     ) {
+        guard ["preparing", "uploading", "activating", "unconfirmed"].contains(lastTransferOutcome),
+              let sessionID, !sessionID.isEmpty,
+              sessionID == defaults.string(forKey: OfflineMapDefaults.lastTransferSessionIdKey) else {
+            activationProgress = nil
+            return
+        }
         activationProgress = MapActivationProgressPresentation.make(
             status: status,
             step: step,
@@ -8523,7 +8636,7 @@ final class OfflineMapManager: ObservableObject {
                 return
             }
         }
-        updateActivationProgress(
+        activationProgress = MapActivationProgressPresentation.make(
             status: metadata.lastDeviceState,
             step: metadata.lastDeviceStep,
             stepCount: metadata.lastDeviceStepCount,
@@ -8705,6 +8818,16 @@ final class OfflineMapManager: ObservableObject {
         try? self.deviceMapOperationStore.save(record)
     }
 
+    /// Settles the transfer of one map version. The summary may describe
+    /// another transfer by now; its outcome is not this one's to change.
+    private func settleTransfer(_ outcome: String, mapID: String, sessionID: String) {
+        guard lastTransferMapId == mapID,
+              defaults.string(forKey: OfflineMapDefaults.lastTransferSessionIdKey) == sessionID else { return }
+        updateLastTransferOutcome(outcome)
+    }
+
+    /// Changes the outcome of whichever transfer the summary names. Code that
+    /// works on a particular map uses `settleTransfer` instead.
     private func updateLastTransferOutcome(_ requestedOutcome: String, updateOperationRecord: Bool = true) {
         let outcome: String = {
             if defaults.string(forKey: "offlineMap.deviceOperationID") != nil,
@@ -8842,14 +8965,19 @@ final class OfflineMapManager: ObservableObject {
         refreshCachedMapRecord(for: packURL)
     }
 
+    /// Saves what the device reports about one map's transfer. A report that
+    /// names another session says nothing about it; an idle device names none.
     private func updateSavedMapDeviceState(
         mapID: String,
+        sessionID: String,
+        reportedSessionID: String?,
         sequence: UInt32?,
         state: String,
         step: Int?,
         stepCount: Int?,
         progress: Int?
     ) {
+        if let reportedSessionID, !reportedSessionID.isEmpty, reportedSessionID != sessionID { return }
         for url in transferArtifactURLs(mapID: mapID) {
             guard var metadata = SavedMapArtifactMetadataStore.load(for: url) else { continue }
             if metadata.lastDeviceSequence == sequence,
@@ -9593,24 +9721,30 @@ final class OfflineMapManager: ObservableObject {
         } catch is CancellationError {
             return
         } catch {
-            errorMessage = diagnosticMessage(for: error)
+            errorMessage = riderMessage(for: error)
         }
     }
 
-    private func diagnosticMessage(for error: Error) -> String {
-        if error is OfflineMapPlatformError {
-            return error.localizedDescription
-        }
+    /// The text for the rider. Technical details go to the diagnostics log.
+    private func riderMessage(for error: Error) -> String {
+        recordErrorDetails(error)
+        return OfflineMapErrorText.riderMessage(for: error)
+    }
 
+    private func recordErrorDetails(_ error: Error) {
+        // These describe themselves, and their causes are recorded where they occur.
+        if error is OfflineMapPlatformError { return }
         let nsError = error as NSError
-        var parts = [error.localizedDescription]
-        if nsError.domain != NSCocoaErrorDomain || nsError.code != 0 {
-            parts.append("\(nsError.domain) \(nsError.code)")
+        var fields = [
+            "errorDomain": nsError.domain,
+            "errorCode": String(nsError.code),
+            "mapId": lastTransferMapId,
+        ]
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError {
+            fields["underlyingErrorDomain"] = underlying.domain
+            fields["underlyingErrorCode"] = String(underlying.code)
         }
-        if let failingURL = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL {
-            parts.append(failingURL.absoluteString)
-        }
-        return parts.joined(separator: "\n")
+        diagnosticsRecorder?.record(category: .map, event: "operation_error", fields: fields)
     }
 }
 
