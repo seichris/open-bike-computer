@@ -55,7 +55,8 @@ struct Card {
 
 const std::vector<Marker> kAllMarkers = {
     Marker::Installing,     Marker::Ready,    Marker::OperationPrepared,
-    Marker::OperationReady, Marker::Consumed, Marker::LibraryRetained};
+    Marker::OperationReady, Marker::Consumed, Marker::LibraryRetained,
+    Marker::ContentsCheck};
 
 // Calls visit(card) for every combination of primary/.bak/.tmp copies of the
 // given markers under root.
@@ -339,6 +340,16 @@ void testJournalPhases() {
 
 } // namespace
 
+// Only the exact verdict condemns a map. Anything else asks for a full read.
+void testContentsMarker() {
+  using map_transfer::root_state::ContentsState;
+  using map_transfer::root_state::parseContentsMarker;
+  assert(parseContentsMarker(map_transfer::root_state::kContentsDamaged) == ContentsState::Damaged);
+  assert(parseContentsMarker(map_transfer::root_state::kContentsPending) == ContentsState::Pending);
+  for (const std::string text : {"", "damaged", "dam", "damaged\n\n", "good\n"})
+    assert(parseContentsMarker(text) == ContentsState::Pending);
+}
+
 int main() {
   testMarkerPathMatchesJoinPath();
   testSingleMarkerRule();
@@ -351,5 +362,6 @@ int main() {
   testSettleSelectionStreamMaps();
   testSingleMarkerReaders();
   testJournalPhases();
+  testContentsMarker();
   return 0;
 }

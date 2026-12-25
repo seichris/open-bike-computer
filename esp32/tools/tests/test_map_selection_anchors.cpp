@@ -200,6 +200,13 @@ void testAnchorsRestoreOnlyExactVerifiedPredecessors() {
   std::filesystem::remove_all(root);
 }
 
+// The background check that follows a switch, without its pauses.
+std::string checkContents(const MapTransferInstaller &installer, const std::string &session) {
+  MapTransferInstaller::ContentsCheck check;
+  check.sessionId = session;
+  return installer.resumeContentsCheck(check, nullptr).code;
+}
+
 // A card keeps its anchors when it moves to another board. That board's
 // anchors are not this board's evidence: they keep no map from removal and
 // block no selection. This board's anchors replace them one slot at a time and
@@ -255,6 +262,7 @@ void testMovedCardSelectsOnAnotherBoard() {
   map_transfer::InstalledMap bOne, aTwo;
   assert(boardB.readInstalledMap("b-one",bOne).ok);
   assert(boardB.selectInstalledMap("b-one",bOne.manifestReceipt).ok);
+  assert(checkContents(boardB,"b-one")=="library_contents_proven");
   assert(boardB.readInstalledMap("a-two",aTwo).ok);
   assert(boardB.selectInstalledMap("a-two",aTwo.manifestReceipt).ok);
   assert(boardB.readActiveMap(selected).ok && selected.sessionId=="a-two" &&
@@ -948,6 +956,236 @@ void testRemovalPowerCuts() {
 }
 
 }
+// A switch checks identity, receipts and sizes, and leaves the full read to
+// the background. The marker in the map's folder says what is still owed.
+using map_transfer::root_state::ContentsState;
+const std::string kBlock = "/+0000+0000/0.fmb";
+void corrupt(const RetainedLibrary &library, const std::string &session, const std::string &root) {
+  writeFile(root + library.map(session).root + kBlock, std::string(kPayload0.size(), 'x'));
+}
+map_transfer::InstallStatus use(MapTransferInstaller &installer, const RetainedLibrary &library,
+                                const std::string &session, bool proven = false) {
+  return installer.selectInstalledMap(session, library.map(session).manifestReceipt, proven);
+}
+std::string selectedNames(const std::string &root) {
+  return selectionNames(readFile(root + "/VECTMAP/active-map.json"));
+}
+
+void testSwitchReadsNoPayload() {
+  const RetainedLibrary library{"one", "two", "three"};
+  MapTransferInstaller installer(library.root);
+  // The size of an unreadable file is still visible; reading it would fail.
+  for (const auto &map : library.maps)
+    assert(::chmod((library.root + map.root + kBlock).c_str(), 0) == 0);
+  assert(use(installer, library, "one").ok && selectedNames(library.root) == "one<three");
+  assert(installer.contentsState(library.map("one").root) == ContentsState::Pending);
+  assert(installer.contentsState(library.map("three").root) == ContentsState::Settled);
+  for (const auto &map : library.maps)
+    assert(::chmod((library.root + map.root + kBlock).c_str(), 0644) == 0);
+  // The full read settles the debt, and a map read in this boot owes nothing.
+  assert(checkContents(installer, "one") == "library_contents_proven");
+  assert(installer.contentsState(library.map("one").root) == ContentsState::Settled);
+  assert(use(installer, library, "two", true).ok);
+  assert(installer.contentsState(library.map("two").root) == ContentsState::Settled);
+  // Truncation shows in the sizes and never gets as far as the pointer.
+  writeFile(library.root + library.map("three").root + kBlock, "short");
+  assert(use(installer, library, "three").code == "library_file");
+  assert(selectedNames(library.root) == "two<one");
+}
+
+// Power can go at every write of a switch to a damaged map, of the verdict and
+// of the way back. The debt or the verdict always survives beside the pointer.
+void testDamagedSwitchPowerCuts() {
+  const RetainedLibrary library{"one", "two", "three"};
+  const auto &root = library.root;
+  const auto &one = library.map("one");
+  corrupt(library, "one", root);
+  const auto finish = [&](MapTransferInstaller &board) {
+    ActiveMapSelection active; assert(board.readActiveMap(active).ok);
+    if (active.sessionId != "one") return;
+    assert(board.contentsState(one.root) != ContentsState::Settled);
+    assert(checkContents(board, "one") == "library_contents_damaged");
+    assert(board.leaveDamagedMap("one", active).ok && active.sessionId == "three");
+    assert(board.contentsState(one.root) == ContentsState::Damaged);
+  };
+  afterEveryCut(root, [&](MapTransferInstaller &board) { return use(board, library, "one"); },
+                [&](MapTransferInstaller &board, const std::string &selected) {
+    assert(selected == "one" || selected == "three");
+    finish(board);
+  });
+  MapTransferInstaller installer(root);
+  assert(use(installer, library, "one").ok);
+  afterEveryCut(root, [&](MapTransferInstaller &board) {
+    MapTransferInstaller::ContentsCheck check; check.sessionId = "one";
+    return board.resumeContentsCheck(check, nullptr);
+  }, [&](MapTransferInstaller &board, const std::string &selected) {
+    assert(selected == "one"); finish(board);
+  });
+  assert(checkContents(installer, "one") == "library_contents_damaged");
+  afterEveryCut(root, [&](MapTransferInstaller &board) {
+    ActiveMapSelection shown; return board.leaveDamagedMap("one", shown);
+  }, [&](MapTransferInstaller &board, const std::string &selected) {
+    assert(selected == "one" || selected == "three");
+    assert(board.contentsState(one.root) == ContentsState::Damaged);
+    finish(board);
+  });
+  // Afterwards the damaged map can go and be installed again.
+  ActiveMapSelection shown;
+  assert(installer.leaveDamagedMap("one", shown).ok && selectedNames(root) == "three<one");
+  assert(installer.leaveDamagedMap("one", shown).ok && shown.sessionId == "three"); // Repeated.
+  assert(use(installer, library, "one").code == "library_integrity");
+  // The next recorded map takes its place as the way back.
+  assert(library.remove(installer, "one").ok && selectedNames(root) == "three<two");
+  prepareReadyRoot(root, "one");
+  assert(installer.activateReadyStreamMap("one").ok);
+  assert(installer.contentsState(one.root) == ContentsState::Settled);
+}
+
+// An interrupted "proven" costs another read at most.
+void testProvenPowerCuts() {
+  const RetainedLibrary library{"one", "two", "three"};
+  MapTransferInstaller installer(library.root);
+  assert(use(installer, library, "one").ok);
+  afterEveryCut(library.root, [&](MapTransferInstaller &board) {
+    MapTransferInstaller::ContentsCheck check; check.sessionId = "one";
+    return board.resumeContentsCheck(check, nullptr);
+  }, [&](MapTransferInstaller &board, const std::string &selected) {
+    assert(selected == "one" && board.contentsState(library.map("one").root) != ContentsState::Damaged);
+    assert(checkContents(board, "one") == "library_contents_proven");
+  });
+}
+
+// Without an intact map to go back to, the read comes before the switch.
+void testSwitchWithoutAFallbackReadsFirst() {
+  for (const std::string gone : {"pointer", "damaged", "missing"}) {
+    const RetainedLibrary library{"one", "two", "three"};
+    const auto &root = library.root;
+    MapTransferInstaller installer(root);
+    const auto marker = root + library.map("three").root + "/.contents-check";
+    if (gone == "pointer") {
+      assert(::unlink((root + "/VECTMAP/active-map.json").c_str()) == 0);
+    } else if (gone == "damaged") {
+      writeFile(marker, "damaged\n");
+    } else {
+      assert(::unlink((root + library.map("three").root + "/.ready").c_str()) == 0);
+    }
+    corrupt(library, "one", root);
+    const bool pointer = exists(root + "/VECTMAP/active-map.json");
+    assert(use(installer, library, "one").code == "library_integrity");
+    assert(exists(root + "/VECTMAP/active-map.json") == pointer);
+    assert(installer.contentsState(library.map("one").root) == ContentsState::Damaged);
+    assert(use(installer, library, "two").ok);
+    assert(installer.contentsState(library.map("two").root) == ContentsState::Settled);
+  }
+}
+
+// The way back needs a complete map that is not known to be damaged. Otherwise
+// the selection and its pointer stay exactly as they are.
+void testNoFallbackKeepsTheSelection() {
+  for (const std::string fault : {"damaged", "truncated", "missing", "none"}) {
+    const RetainedLibrary library{"one", "two", "three"};
+    const auto &root = library.root;
+    const auto pointer = root + "/VECTMAP/active-map.json";
+    MapTransferInstaller installer(root);
+    corrupt(library, "one", root);
+    assert(use(installer, library, "one").ok);
+    const auto &three = library.map("three");
+    if (fault == "damaged") writeFile(root + three.root + "/.contents-check", "damaged\n");
+    if (fault == "truncated") writeFile(root + three.root + kBlock, "");
+    if (fault == "missing") std::filesystem::remove_all(root + three.root);
+    if (fault == "none") {
+      // The rider gives up the way back while the read is still owed.
+      for (const auto *session : {"three", "two"})
+        assert(installer.removeInstalledMap(session, library.map(session).manifestReceipt,
+                                            library.map("one").root).ok);
+      assert(selectedNames(root) == "one<");
+    }
+    assert(checkContents(installer, "one") == "library_contents_damaged");
+    const auto before = readFile(pointer);
+    ActiveMapSelection shown;
+    assert(installer.leaveDamagedMap("one", shown).code == "library_no_fallback");
+    assert(readFile(pointer) == before);
+    // A damaged selection backs nothing up, so what is left stays.
+    if (fault != "none")
+      assert(installer.removeInstalledMap("two", library.map("two").manifestReceipt,
+                                          library.map("one").root).code == "library_in_use");
+  }
+}
+
+// A quick series of switches must not fill both records with unread maps.
+void testUnreadMapsReplaceNoRecord() {
+  const RetainedLibrary library{"one", "two", "three", "four", "five"};
+  const auto &root = library.root;
+  MapTransferInstaller installer(root);
+  for (const auto *session : {"one", "two", "three"}) corrupt(library, session, root);
+  assert(use(installer, library, "one").ok); // "five" owes nothing and is recorded.
+  const auto records = std::make_pair(anchorNames(root, 0), anchorNames(root, 1));
+  assert(records.first == "five<four" || records.second == "five<four");
+  for (const auto *session : {"two", "three", "one"}) assert(use(installer, library, session).ok);
+  assert(std::make_pair(anchorNames(root, 0), anchorNames(root, 1)) == records);
+  assert(::unlink((root + "/VECTMAP/active-map.json").c_str()) == 0);
+  assert(installer.recoverInterruptedActivation().code == "recovered_anchor");
+  assert(selectedNames(root) == "five<four");
+  // A read map that came after an unread one is recorded on its own.
+  assert(use(installer, library, "one").ok && use(installer, library, "four").ok);
+  assert(checkContents(installer, "four") == "library_contents_proven");
+  assert(use(installer, library, "five").ok);
+  assert(anchorNames(root, 0) == "four<" || anchorNames(root, 1) == "four<");
+}
+
+// Bytes that differ once are read again, and a card that answers nothing at
+// all is no verdict about a map.
+void testOnlyRepeatedDamageCounts() {
+  const RetainedLibrary library{"one", "two", "three"};
+  const auto &root = library.root;
+  const auto &one = library.map("one");
+  MapTransferInstaller installer(root);
+  assert(use(installer, library, "one").ok);
+  MapTransferInstaller::ContentsCheck check; check.sessionId = "one";
+  corrupt(library, "one", root);
+  assert(installer.resumeContentsCheck(check, [&] { return check.secondRead; }).code == "library_deferred");
+  assert(check.secondRead);
+  writeFile(root + one.root + kBlock, kPayload0);
+  assert(installer.resumeContentsCheck(check, nullptr).code == "library_contents_proven");
+  // The folder disappears in the middle of a check, as with a failing card.
+  assert(use(installer, library, "two").ok);
+  check = {}; check.sessionId = "two";
+  unsigned calls = 0;
+  assert(installer.resumeContentsCheck(check, [&] { return ++calls == 2; }).code == "library_deferred");
+  const auto folder = root + library.map("two").root;
+  assert(check.opened && ::rename(folder.c_str(), (root + "/away").c_str()) == 0);
+  assert(installer.resumeContentsCheck(check, nullptr).code == "library_contents_read" && !check.opened);
+  assert(!installer.resumeContentsCheck(check, nullptr).ok);
+  assert(::rename((root + "/away").c_str(), folder.c_str()) == 0);
+  assert(installer.contentsState(library.map("two").root) == ContentsState::Pending);
+  assert(installer.resumeContentsCheck(check, nullptr).code == "library_contents_proven");
+  // A verdict that cannot be saved holds for this boot; the debt stays.
+  assert(use(installer, library, "one").ok);
+  corrupt(library, "one", root);
+  assert(::mkdir((root + one.root + "/.contents-check.tmp").c_str(), 0755) == 0);
+  writeFile(root + one.root + "/.contents-check.tmp/x", "x");
+  assert(::chmod((root + one.root + "/.contents-check.tmp").c_str(), 0555) == 0);
+  assert(checkContents(installer, "one") == "library_contents_damaged");
+  assert(installer.contentsState(one.root) == ContentsState::Pending);
+  assert(::chmod((root + one.root + "/.contents-check.tmp").c_str(), 0755) == 0);
+}
+
+// Installing the same bytes again reads them all, which settles the marker.
+void testInstallSettlesTheContentsMarker() {
+  const RetainedLibrary library{"one", "two"};
+  const auto marker = library.root + library.map("one").root + "/.contents-check";
+  MapTransferInstaller installer(library.root);
+  for (const auto *text : {"damaged\n", "pending\n", ""}) {
+    writeFile(marker, text);
+    assert(installer.contentsState(library.map("one").root) != ContentsState::Settled);
+    prepareReadyRoot(library.root, "one");
+    assert(installer.activateReadyStreamMap("one").ok);
+    assert(!exists(marker));
+    prepareReadyRoot(library.root, "two");
+    assert(installer.activateReadyStreamMap("two").ok);
+  }
+}
+
 int main() {
   testInvalidJournalAndMissingSelectionRecoverWithoutRecursion();
   testFailedCanonicalWriteRecoversVerifiedPredecessor();
@@ -972,5 +1210,13 @@ int main() {
   testRemovalWithoutSelectionKeepsTheGoodRecord();
   testRemovalOnMovedCard();
   testRemovalPowerCuts();
+  testSwitchReadsNoPayload();
+  testDamagedSwitchPowerCuts();
+  testProvenPowerCuts();
+  testSwitchWithoutAFallbackReadsFirst();
+  testNoFallbackKeepsTheSelection();
+  testUnreadMapsReplaceNoRecord();
+  testOnlyRepeatedDamageCounts();
+  testInstallSettlesTheContentsMarker();
   std::cout << "selection anchor validation/recovery tests passed\n";
 }

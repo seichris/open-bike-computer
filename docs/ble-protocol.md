@@ -2599,7 +2599,7 @@ The authenticated `2A6E` framed command channel carries these control commands:
 | `MTRN` | iOS -> ESP32 | `library` | Refresh the completed SD-map inventory without enabling Wi-Fi. |
 | `MTRN` | iOS -> ESP32 | `library-page\|offset` | Read four cached entries at offsets 0, 4, 8, ... without filesystem access. |
 | `MTRN` | iOS -> ESP32 | `library-auto` / `library-manual` | Legacy automatic/manual policy commands; current GPS updates only suggest maps. |
-| `MTRN` | iOS -> ESP32 | `library-select\|sessionID\|manifestReceipt` | Verify and select an exact completed installation; disables automatic selection. |
+| `MTRN` | iOS -> ESP32 | `library-select\|sessionID\|manifestReceipt` | Select an exact completed installation after checking its receipts and file sizes; disables automatic selection. |
 | `MTRN` | iOS -> ESP32 | `library-remove\|sessionID\|manifestReceipt` | Remove an exact unselected installation. A map kept for recovery needs the selected map proven first. |
 | `MSTS` | iOS -> ESP32 | empty | Request current map-transfer status. |
 | `MSTC` | ESP32 -> iOS | Framed UTF-8 JSON chunk | Current map-transfer status notification. |
@@ -3842,10 +3842,11 @@ renderer's previous live map.
 
 `filesChecked` is false while the device still compares the payload file sizes of
 the listed maps with their manifests. The list is complete and usable meanwhile:
-`busy` stays false, pages and commands are served, and every selection verifies
-the whole map again before the pointer moves. Until the check reaches a map, its
-`available` is the last known verdict, or `true` after a restart; it is not proof
-that the files are intact. The end of the check changes `filesChecked` without a
+`busy` stays false, pages and commands are served, and every selection checks
+the map's receipts and file sizes again before the pointer moves. Until the check
+reaches a map, its `available` is the last known verdict, or `true` after a
+restart unless the card records the map as damaged; it is not proof that the
+files are intact. The end of the check changes `filesChecked` without a
 new `revision`, so clients take it from the latest page and never page again for
 it. A map that turns out damaged, replaced or gone publishes a new `revision`. A
 missing field means that the files are checked. An explicit `library` refresh
@@ -3865,9 +3866,21 @@ exit and reject unresolved durable map operations with `library_operation_pendin
 except that removal may proceed while a *different* map's upload is Receiving or
 Prepared (removal frees space for it); that upload's own map and any Accepted
 activation still block it. Selection retains the prior
-map, rechecks file checksums and reader contracts, and uses the existing canonical
-pointer/readback/recovery mechanism. The renderer must acknowledge the new root
-before `selectedSessionID` identifies it as in use. Selection does not issue or
+map, checks receipts and file sizes, and uses the existing canonical
+pointer/readback/recovery mechanism. It does not read the files in full when the
+previous map can be restored; without one it does, and refuses a damaged map with
+`library_integrity`. The renderer must acknowledge the new root
+before `selectedSessionID` identifies it as in use. The device then reads the map
+in full in the background with `busy:false`; no field reports that progress. If
+the contents are damaged, a new `revision` lists the map with `available:false`
+and `error` `library_integrity`. Where possible the device then switches back to
+the previous map by itself: `busy` is true until the renderer acknowledges it,
+and `selectedSessionID` then names that map (see
+[Device map library](device-map-library.md#switching-and-the-full-read)). This can
+be over before a client has read a complete list. A client that waits for its
+`library-select` therefore ends the wait as failed when a complete list with its
+`commandID` names another `selectedSessionID` and the requested map is
+`available:false`. Selection does not issue or
 rewrite an upload operation's Installed receipt. Removal cannot delete
 selected, transaction or live-renderer roots. A root that is only kept as the
 rollback or in a selection anchor can be removed while the renderer shows the
@@ -3911,7 +3924,8 @@ Library follow-up semantics: `library-select|session|receipt|requestID` and
 `library-remove|session|receipt|requestID` accept an optional 32-lowercase-hex client
 request ID. `mapLibrary.commandID` / `commandError` echo only explicit command
 results; coverage probes do not overwrite them. Pages must also agree on these
-fields. `available:false` keeps a completed version with damaged payload files
+fields. `available:false` keeps a completed version with missing, truncated or
+damaged payload files
 visible for removal while disabling reuse. Busy rejections and owner failures
 publish a revision and the exact request result. BLE status requests received
 while a chunk stream is active schedule a fresh snapshot after it finishes.
