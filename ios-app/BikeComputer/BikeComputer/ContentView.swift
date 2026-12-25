@@ -120,18 +120,14 @@ struct ContentView: View {
     
     @State private var sourceAddress = ""
     @State private var destinationAddress = ""
-    private enum MapPreview {
-        case route(SavedRouteMapPreview)
-        case ride(RideMapPreview)
-    }
-
-    @State private var mapPreview: MapPreview?
+    @State private var mapPreview: MainMapPreview?
     private var savedRouteMapPreview: SavedRouteMapPreview? {
         guard case .route(let route) = mapPreview else { return nil }
         return route
     }
     private var visibleRideMapPreview: RideMapPreview? {
-        guard !savedRoutePreviewIsBlocked, case .ride(let ride) = mapPreview else { return nil }
+        guard case .ride(let ride) = mapPreview,
+              mapPreview?.isVisible(isBlocked: savedRoutePreviewIsBlocked) == true else { return nil }
         return ride
     }
     private var previewLayoutID: String? {
@@ -589,7 +585,9 @@ struct ContentView: View {
             }
         }
         .onDisappear { onlinePlaces.clear() }
-        .onChange(of: previewLayoutID) { identity in
+        // The held preview, not its card: an expired Strava route loses its
+        // card first, and the workout controls return when it is removed.
+        .onChange(of: mapPreview?.id) { identity in
             devicePromptReleasedSavedRoute = nil
             if identity == nil { synchronizeRideMetricsSheet() }
         }
@@ -841,14 +839,14 @@ struct ContentView: View {
     }
 
     private var visibleSavedRouteMapPreview: SavedRouteMapPreview? {
-        guard !savedRoutePreviewIsBlocked,
-              let preview = savedRouteMapPreview,
-              preview.deleteAfter.map({ Date() < $0 }) ?? true else { return nil }
-        return preview
+        guard mapPreview?.isVisible(isBlocked: savedRoutePreviewIsBlocked) == true else { return nil }
+        return savedRouteMapPreview
     }
 
+    private var rideMapIsBlocked: Bool { savedRoutePreviewIsBlocked || routeCreation.isActive }
+
     private func showRideMap(_ track: RideMapTrack) -> Bool {
-        guard !savedRoutePreviewIsBlocked, !routeCreation.isActive,
+        guard !rideMapIsBlocked,
               let preview = RideMapPreview(track) else { return false }
         savedRoutePreviewBottomHeight = nil
         mapPreview = .ride(preview)
@@ -1147,7 +1145,7 @@ struct ContentView: View {
                 },
                 onSaveOnlineRoute: openOfflineRouteSearch,
                 onCreateRoute: openRouteCreator,
-                showRideMap: showRideMap,
+                rideMapAction: RideMapAction(isBlocked: rideMapIsBlocked, show: showRideMap),
                 opensSavedMaps: destination == .savedMapsSettings,
                 onStartTestNavigation: { destination in
                     clearSavedRoutePreview()
@@ -2073,8 +2071,8 @@ struct ContentView: View {
         mapControlRailContent
             // The glass does not clip its content, and MapKit's tracking
             // button fills its whole cell while following the user.
-            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .mapOverlayGlassSurface(cornerRadius: 26)
+            .clipShape(RoundedRectangle(cornerRadius: MapControlBadgeLayout.railCornerRadius, style: .continuous))
+            .mapOverlayGlassSurface(cornerRadius: MapControlBadgeLayout.railCornerRadius)
     }
 
     private var mapControlRailContent: some View {
@@ -2173,7 +2171,7 @@ struct ContentView: View {
             if let photo {
                 Image(uiImage: photo)
                     .resizable().scaledToFill()
-                    .frame(width: 32, height: 32)
+                    .frame(width: MapControlBadgeLayout.photoDiameter, height: MapControlBadgeLayout.photoDiameter)
                     .clipShape(Circle())
             } else {
                 Image(systemName: systemName)
@@ -2184,12 +2182,17 @@ struct ContentView: View {
             if showsNotificationDot {
                 Circle()
                     .fill(.blue)
-                    .frame(width: 8, height: 8)
-                    .offset(x: 4, y: -4)
+                    .frame(width: MapControlBadgeLayout.dotDiameter, height: MapControlBadgeLayout.dotDiameter)
+                    .background {
+                        if photo != nil {
+                            Circle().fill(.white).padding(-MapControlBadgeLayout.photoRingWidth)
+                        }
+                    }
+                    .offset(MapControlBadgeLayout.offset(onPhoto: photo != nil))
                     .accessibilityHidden(true)
             }
         }
-            .frame(width: 52, height: 50)
+            .frame(width: MapControlBadgeLayout.cellSize.width, height: MapControlBadgeLayout.cellSize.height)
             .contentShape(Rectangle())
     }
 

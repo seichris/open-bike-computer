@@ -28,6 +28,7 @@ struct SavedRoutesLibraryView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.komootService) private var komootService
     @Environment(\.savedRouteMapAction) private var mapAction
+    @FocusState private var focusedRouteID: UUID?
     @State private var presentedImport: SavedRouteImportSheet?
     @State private var importFeedback: String?
 
@@ -39,6 +40,7 @@ struct SavedRoutesLibraryView: View {
                     stravaCoordinator: stravaCoordinator,
                     destinationStore: destinationStore,
                     layout: collectionLayout,
+                    focusedRouteID: $focusedRouteID,
                     onSaveOnlineRoute: onSaveOnlineRoute,
                     onCreateRoute: onCreateRoute,
                     onImportFromKomoot: { presentedImport = .komoot },

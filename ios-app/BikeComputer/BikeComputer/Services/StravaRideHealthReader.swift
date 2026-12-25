@@ -33,26 +33,50 @@ nonisolated struct StravaRideHealthReader: Sendable {
         try await healthStore.requestAuthorization(toShare: [], read: Self.readTypes)
     }
 
-    /// Only requested by an explicit tap in the ride map sheet.
+    /// Whether iOS still has to ask for workouts and their routes.
+    func mapAccessNotAsked() async -> Bool {
+        (try? await healthStore.statusForAuthorizationRequest(
+            toShare: [], read: Self.routeReadTypes
+        )) == .shouldRequest
+    }
+
+    /// Only for the rider's own tap on a ride map, never for a thumbnail.
     func requestMapAccess() async throws {
+        guard HKHealthStore.isHealthDataAvailable() else { throw StravaRideUploadSourceError.healthUnavailable }
         try await healthStore.requestAuthorization(toShare: [], read: Self.routeReadTypes)
     }
 
     /// Keep Health as the sole store. A preview needs neither a Strava
-    /// connection nor heart-rate, energy or distance samples.
-    func mapSegments(_ workoutID: UUID) async throws -> [[StravaRideFileWriter.Point]] {
-        guard let workout = try await workouts(
-            matching: HKQuery.predicateForObject(with: workoutID)
-        ).first else { return [] }
-        let result = try await route(of: workout)
-        try Task.checkCancellation()
-        guard result.complete else { return [] }
-        let track = StravaRideUploadRide(
-            workoutID: workoutID, startDate: workout.startDate, endDate: workout.endDate,
-            activeDuration: workout.duration, pauses: Self.pauses(in: workout),
-            locations: result.locations
-        )
-        return StravaRideFileWriter.segments(for: track)
+    /// connection nor heart-rate, energy or distance samples. Never asks for
+    /// access; throws `RideMapProblem` when there is no whole route.
+    func mapSegments(_ workoutID: UUID, now: Date = Date()) async throws -> [[StravaRideFileWriter.Point]] {
+        do {
+            guard let workout = try await workouts(
+                matching: HKQuery.predicateForObject(with: workoutID)
+            ).first else {
+                throw await mapAccessNotAsked() ? RideMapProblem.accessNotAsked : .notFound
+            }
+            let result = try await route(of: workout)
+            try Task.checkCancellation()
+            let hasPoints = !result.locations.isEmpty
+            let isWhole = hasPoints && result.complete
+            let accessNotAsked = isWhole ? false : await mapAccessNotAsked()
+            if let problem = RideMapProblem.missingRoute(
+                mark: StravaRideRouteMark(metadataValue: workout.metadata?[WorkoutRouteRecordedMark.metadataKey]),
+                hasPoints: hasPoints,
+                isComplete: result.complete,
+                recordedOnPhone: workout.sourceRevision.source.bundleIdentifier == appBundleID,
+                accessNotAsked: accessNotAsked,
+                secondsSinceEnd: now.timeIntervalSince(workout.endDate)
+            ) { throw problem }
+            return StravaRideFileWriter.segments(for: StravaRideUploadRide(
+                workoutID: workoutID, startDate: workout.startDate, endDate: workout.endDate,
+                activeDuration: workout.duration, pauses: Self.pauses(in: workout),
+                locations: result.locations
+            ))
+        } catch let error as HKError where error.code == .errorAuthorizationNotDetermined {
+            throw RideMapProblem.accessNotAsked
+        }
     }
 
     /// Bicino's cycling workouts that ended at or after the given moment.

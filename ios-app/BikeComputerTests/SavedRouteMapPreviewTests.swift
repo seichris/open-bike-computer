@@ -195,6 +195,7 @@ struct SavedRouteMapPreviewTests {
         try testSettingsAction()
         try testSavedMapKitPreview()
         try testOfflineNavigationOverlayOwnership()
+        checks += try await RideMapStoreTests.run()
         print("Saved route map integration: \(checks) checks passed")
     }
 

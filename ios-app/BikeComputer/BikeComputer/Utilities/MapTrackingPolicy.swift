@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 enum MapTrackingBehavior: Equatable {
@@ -44,6 +45,34 @@ enum MainMapSearchLayoutPolicy {
         isSearchPanelExpanded: Bool
     ) -> Bool {
         !isSearchPanelExpanded
+    }
+}
+
+/// The firmware update dot on the map's Settings button. The control rail
+/// clips its content to a rounded shape, and the rider's photo reaches further
+/// into the rail's corner than the gear does.
+enum MapControlBadgeLayout {
+    static let cellSize = CGSize(width: 52, height: 50)
+    static let railCornerRadius: CGFloat = 26
+    static let photoDiameter: CGFloat = 32
+    static let dotDiameter: CGFloat = 8
+    /// Keeps the dot apart from the photo under it.
+    static let photoRingWidth: CGFloat = 1.5
+
+    /// From the icon's top trailing corner.
+    static func offset(onPhoto: Bool) -> CGSize {
+        onPhoto ? .zero : CGSize(width: 4, height: -4)
+    }
+
+    /// The dot with its ring on a photo, in the Settings cell at the top of
+    /// the rail.
+    static var photoDotFrame: CGRect {
+        let corner = CGPoint(
+            x: (cellSize.width + photoDiameter) / 2 + offset(onPhoto: true).width,
+            y: (cellSize.height - photoDiameter) / 2 + offset(onPhoto: true).height
+        )
+        return CGRect(x: corner.x - dotDiameter, y: corner.y, width: dotDiameter, height: dotDiameter)
+            .insetBy(dx: -photoRingWidth, dy: -photoRingWidth)
     }
 }
 

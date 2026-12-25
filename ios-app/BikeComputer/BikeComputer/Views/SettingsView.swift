@@ -88,6 +88,7 @@ struct SettingsView: View {
         RideDiagnosticsRecorder
     @ObservedObject private var destinationStore: SavedDestinationStore
     @FocusState private var focusedSavedMapFilename: String?
+    @FocusState private var focusedSavedRouteID: UUID?
     @Environment(\.komootService) private var komootService
     @Environment(\.savedRouteMapAction) private var savedRouteMapAction
     @State private var presentedSheet: SettingsSheetDestination?
@@ -105,7 +106,7 @@ struct SettingsView: View {
     let onSaveOnlineRoute: (SavedDestination?) -> Void
     /// Create a Route happens on the main map; this closes Settings first.
     let onCreateRoute: () -> Void
-    let showRideMap: ((RideMapTrack) -> Bool)?
+    let rideMapAction: RideMapAction?
     let opensSavedMaps: Bool
     let onStartTestNavigation: (String) -> Void
 
@@ -128,7 +129,7 @@ struct SettingsView: View {
         onRequestLocationAuthorization: @escaping () -> Void = {},
         onSaveOnlineRoute: @escaping (SavedDestination?) -> Void = { _ in },
         onCreateRoute: @escaping () -> Void = {},
-        showRideMap: ((RideMapTrack) -> Bool)? = nil,
+        rideMapAction: RideMapAction? = nil,
         opensSavedMaps: Bool = false,
         onStartTestNavigation: @escaping (String) -> Void
     ) {
@@ -138,7 +139,7 @@ struct SettingsView: View {
         self.locationAccuracyAuthorization = locationAccuracyAuthorization
         self.currentLocation = currentLocation
         self.isNavigationActive = isNavigationActive
-        self.showRideMap = showRideMap
+        self.rideMapAction = rideMapAction
         self.opensSavedMaps = opensSavedMaps
         self.onRequestLocationAuthorization = onRequestLocationAuthorization
         self.offlineMapManager = offlineMapManager
@@ -260,6 +261,7 @@ struct SettingsView: View {
                     stravaCoordinator: stravaIntegrationCoordinator,
                     destinationStore: destinationStore,
                     layout: collectionLayout,
+                    focusedRouteID: $focusedSavedRouteID,
                     onSaveOnlineRoute: onSaveOnlineRoute,
                     onCreateRoute: onCreateRoute,
                     onImportFromKomoot: { presentedSheet = .komootRouteImport },
@@ -362,7 +364,8 @@ struct SettingsView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if focusedSavedMapFilename == nil {
+                // The keyboard needs the room while a map or route is renamed.
+                if focusedSavedMapFilename == nil && focusedSavedRouteID == nil {
                     SettingsJumpBar { destination in
                         withAnimation { proxy.scrollTo(destination.id, anchor: sectionAnchor) }
                     }
@@ -466,8 +469,7 @@ struct SettingsView: View {
             SavedMapShareSheet(url: url)
                 .presentationDetents([.medium])
         case .rideMap(let ride):
-            RideMapSheet(ride: ride, showOnMap: showRideMap)
-                .presentationDetents([.medium, .large])
+            RideMapSheet(ride: ride, mapAction: rideMapAction)
         case .savedRoutePhoto(let presentation):
             SavedRoutePhotoSheet(
                 library: routeLibrary,

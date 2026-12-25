@@ -26,12 +26,16 @@ final class StravaRideUploadService: ObservableObject {
     /// connection upload works with.
     var onStatus: (StravaConnectionStatusV1) -> Void = { _ in }
     var onDisconnect: () -> Void = {}
+    /// iOS asked for Health access and the rider may have given it, whichever
+    /// screen the question came from.
+    var onHealthAccess: () -> Void = {}
     @Published private(set) var candidates: [StravaRideUploadCandidate] = []
     @Published private(set) var healthError = false
     @Published var refreshUnavailable = false
     @Published var deliveryUnavailable = false
     @Published private(set) var ending: StravaConnectionEndingV1?
     private var generation = 0
+    private var rideRefreshes = 0
 
     var hasWork: Bool { settings.automatic || hasOutstandingRides }
     var hasOutstandingRides: Bool {
@@ -43,12 +47,20 @@ final class StravaRideUploadService: ObservableObject {
     /// When an early empty ride can be read from Health once more.
     var nextRecheck: Date? { state.ledger.nextRecheck(settings: settings, now: now()) }
 
+    /// Reads the list of rides. Of two reads under way the later one counts,
+    /// so a read from before a change of access cannot replace it.
     func refreshRides() async {
+        rideRefreshes += 1
+        let refresh = rideRefreshes
         do {
-            candidates = try await healthReader.candidates(endingFrom: Date(timeIntervalSince1970: 946684800))
+            let rides = try await healthReader.candidates(endingFrom: Date(timeIntervalSince1970: 946684800))
                 .sorted { $0.endDate > $1.endDate }
+            guard refresh == rideRefreshes else { return }
+            candidates = rides
             healthError = false
-        } catch { healthError = true }
+        } catch {
+            if refresh == rideRefreshes, !Task.isCancelled { healthError = true }
+        }
     }
 
     private var passRunning = false
@@ -203,6 +215,7 @@ final class StravaRideUploadService: ObservableObject {
     /// Asks iOS for the read permissions upload needs, the route among them.
     func requestHealthAccess() async throws {
         try await healthReader.requestReadAccess()
+        onHealthAccess()
     }
 
     // MARK: Passes
