@@ -728,6 +728,20 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertIn("tools/firmware-signing-requirements.txt", release)
         self.assertNotIn("pip install --upgrade cryptography", release)
 
+    def test_release_and_recovery_pin_pages_upload(self) -> None:
+        release = workflow_source("firmware-release.yml")
+        expected = "uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1"
+        for job in ("publish", "recover-pages"):
+            with self.subTest(job=job):
+                block = mapping_block(release, job, indent=2)
+                uploads = [
+                    line
+                    for step in sequence_mapping_blocks(block, "steps", indent=4)
+                    for line in step.splitlines()
+                    if line.startswith("uses: actions/upload-pages-artifact@")
+                ]
+                self.assertEqual(uploads, [expected])
+
     def test_release_pages_recovery_accepts_only_attested_immutable_assets(self) -> None:
         release = workflow_source("firmware-release.yml")
         recovery = mapping_block(release, "recover-pages", indent=2)
@@ -743,10 +757,6 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertIn("--require-immutable", recovery)
         self.assertIn('gh release verify "${RELEASE_TAG}"', recovery)
         self.assertIn('gh release verify-asset "${RELEASE_TAG}"', recovery)
-        self.assertIn(
-            "actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0",
-            recovery,
-        )
         self.assertIn(
             "actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1",
             recovery,
