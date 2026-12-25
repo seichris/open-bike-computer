@@ -89,18 +89,34 @@ static_assert(sizeof(ulp_insn_t) == sizeof(uint32_t));
 
 // Compare complete words against the SDK initializers. Bit-cast the active
 // 32-bit field struct rather than the enclosing union or an inactive member.
-constexpr ulp_insn_t kSdkStageBranch = I_BSL(-11, 8);
+//
+// Only where the SDK and Espressif's assembler produce the same word. The
+// SDK's stage-counter branches (I_BSL, I_BSGE, I_BSLE) do not: they put a
+// 2-bit condition where the assembler writes a 3-bit selector, and a poll
+// program built on I_BSL did not work on the 1.75 (ulp_fsm_encoding.hpp).
+// Neither the encoder nor the program has them; do not add them back from
+// this header.
 constexpr ulp_insn_t kSdkStore = I_ST(R2, R3, 7);
 constexpr ulp_insn_t kSdkLoad = I_LD(R1, R3, 7);
 constexpr ulp_insn_t kSdkOr = I_ORR(R1, R2, R3);
-static_assert(__builtin_bit_cast(uint32_t, kSdkStageBranch.b) ==
-              ulp_fsm::jumpIfStageLess(-11, 8));
+constexpr ulp_insn_t kSdkBranchLess = I_BL(-11, 8);
+constexpr ulp_insn_t kSdkBranchGreater = I_BG(11, 255);
+constexpr ulp_insn_t kSdkMove = I_MOVR(R2, R3);
 static_assert(__builtin_bit_cast(uint32_t, kSdkStore.st) ==
               ulp_fsm::store(ulp_fsm::r2, ulp_fsm::r3, 7));
 static_assert(__builtin_bit_cast(uint32_t, kSdkLoad.ld) ==
               ulp_fsm::load(ulp_fsm::r1, ulp_fsm::r3, 7));
 static_assert(__builtin_bit_cast(uint32_t, kSdkOr.alu_reg) ==
               ulp_fsm::orRegisters(ulp_fsm::r1, ulp_fsm::r2, ulp_fsm::r3));
+static_assert(__builtin_bit_cast(uint32_t, kSdkBranchLess.b) ==
+              ulp_fsm::jumpIfR0Less(-11, 8));
+static_assert(__builtin_bit_cast(uint32_t, kSdkBranchGreater.b) ==
+              ulp_fsm::jumpIfR0Greater(11, 255));
+// I_MOVR() leaves the second operand field at R0. The assembler repeats the
+// source register there, and so does ulp_fsm::moveRegister().
+static_assert((__builtin_bit_cast(uint32_t, kSdkMove.alu_reg) |
+               (static_cast<uint32_t>(R3) << 4)) ==
+              ulp_fsm::moveRegister(ulp_fsm::r2, ulp_fsm::r3));
 
 static_assert(OPCODE_WR_REG == ulp_fsm::opcode::writeRegister &&
               OPCODE_RD_REG == ulp_fsm::opcode::readRegister &&
@@ -113,8 +129,7 @@ static_assert(OPCODE_WR_REG == ulp_fsm::opcode::writeRegister &&
               OPCODE_LD == ulp_fsm::opcode::load);
 static_assert(SUB_OPCODE_ST == ulp_fsm::kStoreManual && SUB_OPCODE_END == 0);
 static_assert(SUB_OPCODE_ALU_REG == ulp_fsm::alu::registers &&
-              SUB_OPCODE_ALU_IMM == ulp_fsm::alu::immediate &&
-              SUB_OPCODE_ALU_CNT == ulp_fsm::alu::stageCount);
+              SUB_OPCODE_ALU_IMM == ulp_fsm::alu::immediate);
 static_assert(ALU_SEL_ADD == ulp_fsm::alu::add &&
               ALU_SEL_SUB == ulp_fsm::alu::sub &&
               ALU_SEL_AND == ulp_fsm::alu::bitAnd &&
@@ -122,18 +137,11 @@ static_assert(ALU_SEL_ADD == ulp_fsm::alu::add &&
               ALU_SEL_MOV == ulp_fsm::alu::move &&
               ALU_SEL_LSH == ulp_fsm::alu::shiftLeft &&
               ALU_SEL_RSH == ulp_fsm::alu::shiftRight);
-static_assert(ALU_SEL_STAGE_INC == ulp_fsm::alu::stageIncrement &&
-              ALU_SEL_STAGE_DEC == ulp_fsm::alu::stageDecrement &&
-              ALU_SEL_STAGE_RST == ulp_fsm::alu::stageReset);
 static_assert(SUB_OPCODE_B == ulp_fsm::branch::relativeOnR0 &&
-              SUB_OPCODE_BX == ulp_fsm::branch::absolute &&
-              SUB_OPCODE_BS == ulp_fsm::branch::relativeOnStage);
+              SUB_OPCODE_BX == ulp_fsm::branch::absolute);
 static_assert(B_CMP_L == ulp_fsm::branch::r0Less &&
               B_CMP_G == ulp_fsm::branch::r0Greater &&
               B_CMP_E == ulp_fsm::branch::r0Equal);
-static_assert(BS_CMP_L == ulp_fsm::branch::stageLess &&
-              BS_CMP_GE == ulp_fsm::branch::stageGreaterOrEqual &&
-              BS_CMP_LE == ulp_fsm::branch::stageLessOrEqual);
 static_assert(BX_JUMP_TYPE_DIRECT == ulp_fsm::branch::always);
 static_assert(RD_REG_PERIPH_RTC_CNTL == ulp_fsm::peripheral::rtcCntl &&
               RD_REG_PERIPH_RTC_IO == ulp_fsm::peripheral::rtcIo);
@@ -147,10 +155,7 @@ constexpr bool sameRegister(uint32_t address, ulp_fsm::PeripheralRegister reg) {
          ((address / sizeof(uint32_t)) & 0xFF) == reg.word &&
          peripheral == reg.peripheral;
 }
-static_assert(
-    sameRegister(RTC_GPIO_OUT_W1TS_REG, pmu_key_poll::rtc_register::gpioOutSet));
-static_assert(sameRegister(RTC_GPIO_OUT_W1TC_REG,
-                           pmu_key_poll::rtc_register::gpioOutClear));
+static_assert(sameRegister(RTC_GPIO_OUT_REG, pmu_key_poll::rtc_register::gpioOut));
 static_assert(sameRegister(RTC_GPIO_IN_REG,
                            pmu_key_poll::rtc_register::gpioIn));
 static_assert(sameRegister(RTC_CNTL_LOW_POWER_ST_REG,
@@ -173,10 +178,7 @@ static_assert(RTC_IO_TOUCH_PAD14_MUX_SEL_S ==
                   pmu_key_poll::rtc_register::kPadMuxSelectBit &&
               RTC_IO_PAD21_MUX_SEL_S ==
                   pmu_key_poll::rtc_register::kPadMuxSelectBit);
-static_assert(RTC_GPIO_OUT_DATA_W1TS_S ==
-                  pmu_key_poll::rtc_register::kGpioBitBase &&
-              RTC_GPIO_OUT_DATA_W1TC_S ==
-                  pmu_key_poll::rtc_register::kGpioBitBase &&
+static_assert(RTC_GPIO_OUT_DATA_S == pmu_key_poll::rtc_register::kGpioBitBase &&
               RTC_GPIO_IN_NEXT_S == pmu_key_poll::rtc_register::kGpioBitBase);
 static_assert(RTC_CNTL_RDY_FOR_WAKEUP_S ==
               pmu_key_poll::rtc_register::kReadyForWakeupBit);
@@ -198,16 +200,6 @@ constexpr uint32_t kPollSettleUs = 5000;
 RTC_DATA_ATTR uint8_t retainedArmResult =
     static_cast<uint8_t>(policy::ArmResult::NotAttempted);
 
-struct BootSnapshot {
-  uint32_t wakeCause = 0;
-  policy::ArmResult armed = policy::ArmResult::NotAttempted;
-  bool coprocessorTimerWasEnabled = false;
-  bool pollStateRead = false;
-  uint16_t strikes = 0;
-  uint16_t lastReason = 0;
-  uint16_t lastStatus = 0;
-  uint16_t busFaults = 0;
-};
 BootSnapshot bootSnapshot;
 
 bool pmuEventsArmed = false;
@@ -280,10 +272,14 @@ void releaseBusPins() {
 
 // Routes one bus pin to the RTC domain as a released open-drain line. The
 // output latch is set before the output is enabled, so the line never dips.
+// Keep the RTC open-drain configuration in control during sleep. Disable
+// the sleep override so it cannot force output enable when the PMU drives ACK.
 bool lendBusPin(gpio_num_t pin) {
   return rtc_io_number_get(pin) == static_cast<int>(pin) &&
          rtc_gpio_init(pin) == ESP_OK && rtc_gpio_set_level(pin, 1) == ESP_OK &&
          rtc_gpio_set_direction(pin, RTC_GPIO_MODE_INPUT_OUTPUT_OD) ==
+             ESP_OK &&
+         rtc_gpio_set_direction_in_sleep(pin, RTC_GPIO_MODE_DISABLED) ==
              ESP_OK &&
          rtc_gpio_pullup_dis(pin) == ESP_OK &&
          rtc_gpio_pulldown_dis(pin) == ESP_OK;
@@ -354,9 +350,13 @@ void reclaimPinsAtBoot() {
     }
     if (bootSnapshot.armed == policy::ArmResult::Armed) {
       bootSnapshot.strikes = pollWord(kPollProgram.strikesWord);
-      bootSnapshot.lastReason = pollWord(kPollProgram.lastReasonWord);
+      bootSnapshot.lastReason =
+          kPollProgram.reason(pollWord(kPollProgram.lastReasonWord));
+      bootSnapshot.lastBusFault =
+          kPollProgram.faultName(pollWord(kPollProgram.lastBusFaultWord));
       bootSnapshot.lastStatus = pollWord(kPollProgram.lastStatusWord);
       bootSnapshot.busFaults = pollWord(kPollProgram.busFaultsWord);
+      bootSnapshot.nackShift = pollWord(kPollProgram.lastNackShiftWord);
       bootSnapshot.pollStateRead = true;
     }
     releaseBusPins();
@@ -367,6 +367,12 @@ void reclaimPinsAtBoot() {
   if constexpr (kSource != PowerKeyWake::None) {
     (void)rtc_gpio_deinit(kBootPin);
   }
+}
+
+bool formatPollAudit(char *out, std::size_t size) {
+  // Read only the boot snapshot. The I2C bus has already returned to the CPU.
+  return kSource == PowerKeyWake::PmuEventPoll &&
+         bootSnapshot.formatPollAudit(out, size);
 }
 
 void reportBoot() {
@@ -384,11 +390,14 @@ void reportBoot() {
                   bootSnapshot.coprocessorTimerWasEnabled ? 1U : 0U);
     if (bootSnapshot.pollStateRead) {
       Serial.printf(
-          " strikes=%u last_reason=%u last_status=0x%04X bus_faults=%u",
+          " strikes=%u last_reason=%u last_status=0x%04X bus_faults=%u "
+          "last_bus_fault=%s nack_shift=0x%04X",
           static_cast<unsigned>(bootSnapshot.strikes),
           static_cast<unsigned>(bootSnapshot.lastReason),
           static_cast<unsigned>(bootSnapshot.lastStatus),
-          static_cast<unsigned>(bootSnapshot.busFaults));
+          static_cast<unsigned>(bootSnapshot.busFaults),
+          bootSnapshot.lastBusFault,
+          static_cast<unsigned>(bootSnapshot.nackShift));
     }
   }
   Serial.println();

@@ -8,7 +8,7 @@
 // that does not define it to 1 keeps BOOT as the only deep-sleep wake input
 // and compiles none of the wake paths. Until a board passes its physical
 // acceptance (hardware/README.md, "PWR key wake from deep sleep") only its
-// developer *_REMOTE_DEBUG profile sets the flag;
+// developer *_PWR_WAKE_TEST profile sets the flag;
 // tools/tests/test_firmware_profile_config.py keeps it out of every other
 // profile.
 #ifndef PWR_KEY_DEEP_SLEEP_WAKE

@@ -7,13 +7,27 @@
 // RISC-V compiler, and the Arduino core is built with CONFIG_ULP_COPROC_TYPE_FSM,
 // so a program is assembled here instead of in a separate ULP build step.
 //
-// The field layout is the one of `union ulp_insn` in ESP-IDF v5.5
-// components/ulp/ulp_fsm/include/esp32s3/ulp.h (all instructions are one
-// little-endian 32-bit word, first-declared bit-field in the low bits).
+// Every instruction is one little-endian 32-bit word. The words are the ones
+// Espressif's own assembler emits for this chip (esp32ulp-elf-as
+// --mcpu=esp32s3, binutils 2.38_20240113). For this subset, the ESP-IDF v5.5
+// instruction definitions in
+// components/ulp/ulp_fsm/include/esp32s3/ulp.h agree with it for everything
+// offered here except a register move (see moveRegister()).
+//
+// Deliberately not offered: the stage counter and its branch (JUMPS).
+// The SDK's I_BSL/I_BSGE/I_BSLE macros and the ESP32-S3 reference manual
+// (v1.8, 2.5.2.6) describe a 2-bit condition in bits 17:16. The assembler
+// writes a 3-bit selector into bits 17:15 (LT 1, GT 3, EQ 4, LE 5, GE 7), so
+// the macro's "less than" is selector 0, which the assembler never produces.
+// The 1.75 reported a write-address NACK. In simulation a branch that
+// falls through after the first bit reproduces that symptom. Avoid the
+// disputed encoding on both paths by counting with a marker bit in a
+// general register and branching on R0.
+//
 // lib/power/pwr_key_wake.cpp checks the opcode and register constants against
-// that header when it is compiled for the target, and
-// tools/tests/test_pmu_key_poll_program.cpp decodes and runs the same words on
-// the host.
+// the SDK header when it is compiled for the target, and
+// tools/tests/test_pmu_key_poll_program.cpp pins the assembler's words and
+// runs the program on the host.
 //
 // Names stay lower-case on purpose: the SDK header defines R0..R3 and I_*
 // as macros.
@@ -41,7 +55,6 @@ namespace alu {
 // sub_opcode
 constexpr uint32_t registers = 0;
 constexpr uint32_t immediate = 1;
-constexpr uint32_t stageCount = 2;
 // sel
 constexpr uint32_t add = 0;
 constexpr uint32_t sub = 1;
@@ -50,25 +63,16 @@ constexpr uint32_t bitOr = 3;
 constexpr uint32_t move = 4;
 constexpr uint32_t shiftLeft = 5;
 constexpr uint32_t shiftRight = 6;
-// sel for the stage counter
-constexpr uint32_t stageIncrement = 0;
-constexpr uint32_t stageDecrement = 1;
-constexpr uint32_t stageReset = 2;
 }  // namespace alu
 
 namespace branch {
 // sub_opcode
 constexpr uint32_t relativeOnR0 = 0;
 constexpr uint32_t absolute = 1;
-constexpr uint32_t relativeOnStage = 2;
 // cmp for relativeOnR0
 constexpr uint32_t r0Less = 0;
 constexpr uint32_t r0Greater = 1;
 constexpr uint32_t r0Equal = 2;
-// cmp for relativeOnStage
-constexpr uint32_t stageLess = 0;
-constexpr uint32_t stageGreaterOrEqual = 1;
-constexpr uint32_t stageLessOrEqual = 2;
 // type for absolute
 constexpr uint32_t always = 0;
 }  // namespace branch
@@ -154,8 +158,11 @@ constexpr uint32_t aluRegisters(uint32_t sel, uint8_t destReg, uint8_t srcReg,
 constexpr uint32_t moveImmediate(uint8_t destReg, uint16_t value) {
   return aluImmediate(alu::move, destReg, 0, value);
 }
+// The source goes into both operand fields, as the assembler writes it. The
+// SDK's I_MOVR() leaves the second field at R0. Duplicating the source
+// makes the result independent of which operand the chip reads.
 constexpr uint32_t moveRegister(uint8_t destReg, uint8_t srcReg) {
-  return aluRegisters(alu::move, destReg, srcReg, 0);
+  return aluRegisters(alu::move, destReg, srcReg, srcReg);
 }
 constexpr uint32_t addImmediate(uint8_t destReg, uint8_t srcReg,
                                 uint16_t value) {
@@ -172,15 +179,6 @@ constexpr uint32_t shiftLeftImmediate(uint8_t destReg, uint8_t srcReg,
 constexpr uint32_t orRegisters(uint8_t destReg, uint8_t srcReg,
                                uint8_t otherReg) {
   return aluRegisters(alu::bitOr, destReg, srcReg, otherReg);
-}
-
-constexpr uint32_t stage(uint32_t sel, uint8_t value) {
-  return (opcode::alu << 28) | (alu::stageCount << 26) | (sel << 21) |
-         (static_cast<uint32_t>(value) << 4);
-}
-constexpr uint32_t stageReset() { return stage(alu::stageReset, 0); }
-constexpr uint32_t stageIncrement(uint8_t value) {
-  return stage(alu::stageIncrement, value);
 }
 
 // Jump to an absolute word address.
@@ -216,10 +214,4 @@ constexpr uint32_t jumpIfR0Less(int offset, uint16_t threshold) {
 constexpr uint32_t jumpIfR0Greater(int offset, uint16_t threshold) {
   return relative(branch::relativeOnR0, branch::r0Greater, offset, threshold);
 }
-// Jump by `offset` words when the stage counter < threshold.
-constexpr uint32_t jumpIfStageLess(int offset, uint16_t threshold) {
-  return relative(branch::relativeOnStage, branch::stageLess, offset,
-                  threshold);
-}
-
 }  // namespace ulp_fsm

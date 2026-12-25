@@ -1,7 +1,7 @@
 # Bicino v0.3.8 build 112 candidate
 
 The previous release is v0.3.7 build 111 (`b8ed75ee3`). This candidate starts at
-`14445d993586b8284ef02cda7ab0b7db38e251e8` after #1174, #1176 and #1180. The release change bumps the shared
+`de3edc89778e79dbca44fe53d9f497c9c115ebc3` after #1174, #1176, #1180 and #1164. The release change bumps the shared
 revision in `esp32/platformio.ini` and records qualification here. The production
 targets are `WAVESHARE_AMOLED_175_PRODUCTION` and
 `WAVESHARE_AMOLED_206_PRODUCTION`.
@@ -25,6 +25,12 @@ targets are `WAVESHARE_AMOLED_175_PRODUCTION` and
   disabled per [the rollout gates](../fmd-building-pages.md#rollout-gates).
 - Improve recovery from memory pressure and guard sleep, wake and ownership
   reset (#1128, #1134).
+
+The experimental 1.75-inch PWR wake fix in #1164 is included in source.
+Production keeps BOOT-only wake. The short battery wake checks passed on a
+test image. The paired battery comparison and longer hardware checks remain
+open under [the test protocol](../pwr-wake-battery-test.md). Their completion
+was explicitly deferred for the merge. No battery savings are claimed.
 
 The companion work in #1176 and #1180 does not change board firmware.
 Bicino 1.21 (47) is the intended companion for this candidate. Confirm the
