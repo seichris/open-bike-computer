@@ -456,6 +456,7 @@
         "ios-app/BikeComputer/BikeComputer/Views/SavedRouteMapPreview.swift",
         "ios-app/BikeComputer/BikeComputer/Models/RideMapPreview.swift",
         "ios-app/BikeComputer/BikeComputer/Models/RideMapStore.swift",
+        "ios-app/BikeComputer/BikeComputer/Models/RideMapDetail.swift",
         "ios-app/BikeComputer/BikeComputer/Services/StravaConnectionStatus.swift",
         "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadFile.swift",
         "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadLedger.swift",

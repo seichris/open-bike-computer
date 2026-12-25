@@ -20,13 +20,6 @@ extension RideMapStore {
     }
 }
 
-/// Shows a ride on the main map, unless navigation or map planning has it.
-struct RideMapAction {
-    let isBlocked: Bool
-    /// False when the map was taken in the meantime.
-    let show: (RideMapTrack) -> Bool
-}
-
 struct RideMapThumbnail: View {
     @EnvironmentObject private var maps: RideMapStore
     @Environment(\.scenePhase) private var phase
@@ -79,26 +72,10 @@ struct RideMapSheet: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let ride: StravaRideUploadCandidate
     let mapAction: RideMapAction?
-    @State private var track: RideMapTrack?
-    @State private var photo: SavedRoutePhoto?
-    @State private var problem: RideMapProblem?
-    @State private var photoFailed = false
-    /// The map was taken between the last update and the tap.
-    @State private var wasRefused = false
-    @State private var request = Request()
+    @StateObject private var detail = RideMapDetail()
 
-    private struct Request: Equatable {
-        var number = 0
-        /// The rider tapped, so iOS may ask for Health access.
-        var mayAsk = true
-        /// The background ends a read and drops what it found: access can
-        /// change in the Health app. The ride is read again on return.
-        var isInBackground = false
-    }
-
-    private var isLoading: Bool { photo == nil && problem == nil && !photoFailed }
     /// Without a map to look at, its place can go down to the icon.
-    private var smallestMap: CGFloat { photo == nil && !isLoading ? 40 : 90 }
+    private var smallestMap: CGFloat { detail.photo == nil && !detail.isLoading ? 40 : 90 }
 
     var body: some View {
         NavigationStack {
@@ -129,19 +106,17 @@ struct RideMapSheet: View {
         }
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         .presentationDragIndicator(.visible)
-        .task(id: request) { await load() }
-        .onChange(of: phase) { phase in
-            guard request.isInBackground != (phase == .background) else { return }
-            request = Request(number: request.number, mayAsk: false, isInBackground: phase == .background)
-        }
+        .task(id: detail.request) { await detail.load(ride, from: maps) }
+        .onChange(of: phase) { detail.phaseChanged(isInBackground: $0 == .background) }
+        .onChange(of: maps.accessRevision) { detail.accessChanged($0) }
     }
 
     private var mapImage: some View {
         Color(uiColor: .secondarySystemFill)
             .overlay {
-                if let photo {
+                if let photo = detail.photo {
                     Image(decorative: photo.image, scale: photo.scale).resizable().scaledToFill()
-                } else if isLoading {
+                } else if detail.isLoading {
                     ProgressView()
                 } else {
                     Image(systemName: "map").font(.largeTitle).foregroundStyle(.secondary)
@@ -152,33 +127,27 @@ struct RideMapSheet: View {
     }
 
     private var actions: some View {
-        let isBlocked = mapAction?.isBlocked == true || wasRefused
-        return VStack(spacing: 10) {
-            if let problem {
+        VStack(spacing: 10) {
+            if let problem = detail.problem {
                 status(problem.message)
-            } else if photoFailed {
+            } else if detail.photoFailed {
                 status("Couldn’t load the map. Check your internet connection.")
             }
-            if photoFailed || problem?.canRetry == true {
-                Button(problem == .accessNotAsked ? "Allow Health Access" : "Try Again") {
-                    request = Request(number: request.number + 1)
-                }
+            if detail.photoFailed || detail.problem?.canRetry == true {
+                Button(detail.problem == .accessNotAsked ? "Allow Health Access" : "Try Again") { detail.retry() }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("retryRideMap")
             }
-            if let mapAction, problem == nil {
-                if isBlocked {
+            if let mapAction, detail.problem == nil {
+                if detail.isBlocked(mapAction) {
                     status("Finish navigation or map planning before showing this ride.")
                 }
-                Button {
-                    guard let track else { return }
-                    wasRefused = !mapAction.show(track)
-                } label: {
+                Button { detail.show(on: mapAction) } label: {
                     SavedRouteActionLabel(title: "Show on Map", icon: "map")
                 }
                 .buttonStyle(.plain)
-                .disabled(track == nil || mapAction.isBlocked)
-                .opacity(track == nil || mapAction.isBlocked ? 0.5 : 1)
+                .disabled(detail.track == nil || mapAction.isBlocked)
+                .opacity(detail.track == nil || mapAction.isBlocked ? 0.5 : 1)
                 .accessibilityIdentifier("showRideOnMap")
             }
         }
@@ -195,38 +164,6 @@ struct RideMapSheet: View {
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("rideMapStatus")
-    }
-
-    /// Reads the ride, then draws its map. After a failed map the track is
-    /// still here, so only the map is tried again.
-    private func load() async {
-        problem = nil
-        photoFailed = false
-        if request.isInBackground {
-            track = nil
-            photo = nil
-            return
-        }
-        do {
-            let loaded: RideMapTrack
-            if let track {
-                loaded = track
-            } else {
-                loaded = try await maps.track(for: ride, mayAsk: request.mayAsk)
-                try Task.checkCancellation()
-                track = loaded
-            }
-            let image = try await maps.photo(of: loaded)
-            try Task.checkCancellation()
-            photo = image
-        } catch {
-            guard !Task.isCancelled, !(error is CancellationError) else { return }
-            if track == nil {
-                problem = error as? RideMapProblem ?? .unreadable
-            } else {
-                photoFailed = true
-            }
-        }
     }
 }
 

@@ -24,9 +24,11 @@ final class RideMapStore: ObservableObject {
     /// One read and drawing that every row of the same ride waits for.
     private struct Job {
         let id: UUID
-        let accessRevision: Int
         let task: Task<SavedRoutePhoto?, Never>
         var waiters: Set<UUID> = []
+        /// Something changed since this read began, so if it fails the ride
+        /// gets one more look.
+        var isOutdated = false
     }
 
     private struct SlotWaiter {
@@ -97,7 +99,7 @@ final class RideMapStore: ObservableObject {
     private func startJob(for ride: StravaRideUploadCandidate) -> Job {
         let id = UUID()
         let settle = settle, source = source
-        return Job(id: id, accessRevision: accessRevision, task: Task {
+        return Job(id: id, task: Task {
             do {
                 // A row scrolled past quickly never reaches Health.
                 try await Task.sleep(for: settle)
@@ -124,8 +126,7 @@ final class RideMapStore: ObservableObject {
             while recency.count > capacity { thumbnails[recency.removeFirst()] = nil }
             return photo
         case .failure(let error):
-            if job.accessRevision != accessRevision {
-                // Access came while this read was under way.
+            if job.isOutdated {
                 attempts[key, default: 0] += 1
             } else {
                 let isFinal = (error as? RideMapProblem)?.canRetry == false
@@ -158,37 +159,54 @@ final class RideMapStore: ObservableObject {
             accessChanged()
         }
         let source = source, visit = visit
-        do {
-            let track = try await withSlot(isDetail: true) { try await source.track(ride) }
-            // Access can have changed in the Health app since.
-            guard visit == self.visit else { throw CancellationError() }
-            // The route arrived after the row gave up on it.
-            if retryTimes.removeValue(forKey: ride.workoutID) != nil { attempts[ride.workoutID, default: 0] += 1 }
-            return track
-        } catch let problem as RideMapProblem where visit == self.visit {
-            throw problem
-        } catch {
-            guard visit == self.visit, !(error is CancellationError) else { throw CancellationError() }
-            try Task.checkCancellation()
-            throw RideMapProblem.unreadable
+        while true {
+            let revision = accessRevision
+            do {
+                let track = try await withSlot(isDetail: true) { try await source.track(ride) }
+                // Access can have changed in the Health app since.
+                guard visit == self.visit else { throw CancellationError() }
+                // The route arrived after the row gave up on it.
+                retryThumbnail(ride.workoutID)
+                return track
+            } catch {
+                guard visit == self.visit, !(error is CancellationError) else { throw CancellationError() }
+                try Task.checkCancellation()
+                let problem = error as? RideMapProblem ?? .unreadable
+                // An answer about access came while Health still refused.
+                if problem.canRetry, revision != accessRevision { continue }
+                throw problem
+            }
         }
     }
 
     /// The large map of a track already read, so a failed map can be tried
-    /// again without reading Health.
+    /// again without reading Health. Maps can be drawn again then, so a row
+    /// whose own map failed, or is about to, gets one more look.
     func photo(of track: RideMapTrack) async throws -> SavedRoutePhoto {
         let source = source, visit = visit
-        let photo = try await withSlot(isDetail: true) { try await source.photo(track, .detail) }
-        guard visit == self.visit else { throw CancellationError() }
-        return photo
+        do {
+            let photo = try await withSlot(isDetail: true) { try await source.photo(track, .detail) }
+            guard visit == self.visit else { throw CancellationError() }
+            jobs[track.ride.workoutID]?.isOutdated = true
+            retryThumbnail(track.ride.workoutID)
+            return photo
+        } catch {
+            // Whatever came of it, the sheet starts over after the background.
+            guard visit == self.visit else { throw CancellationError() }
+            throw error
+        }
+    }
+
+    private func retryThumbnail(_ key: UUID) {
+        if retryTimes.removeValue(forKey: key) != nil { attempts[key, default: 0] += 1 }
     }
 
     // MARK: Changes
 
     /// iOS asked for access: every ride without a map gets another look.
     func accessChanged() {
-        for key in retryTimes.keys { attempts[key, default: 0] += 1 }
-        retryTimes = [:]
+        for key in retryTimes.keys { retryThumbnail(key) }
+        for key in jobs.keys { jobs[key]?.isOutdated = true }
         accessRevision += 1
     }
 
@@ -196,10 +214,7 @@ final class RideMapStore: ObservableObject {
     /// failed a moment ago keep waiting.
     func retryMissing() {
         let time = now()
-        for (key, retryTime) in retryTimes where time >= retryTime {
-            retryTimes[key] = nil
-            attempts[key, default: 0] += 1
-        }
+        for (key, retryTime) in retryTimes where time >= retryTime { retryThumbnail(key) }
     }
 
     /// The app went to the background: private maps leave memory, and access

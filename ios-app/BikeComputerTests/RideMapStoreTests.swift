@@ -3,7 +3,8 @@ import SwiftUI
 import UIKit
 
 /// Stands in for Health and MapKit: counts what the store asks for and, while
-/// `isHolding`, keeps every read open until the test lets it go.
+/// `isHolding`, keeps every read open until the test lets it go. The question
+/// and the drawings can be held the same way.
 @MainActor
 private final class RideMapSourceDouble {
     private struct Held {
@@ -17,12 +18,16 @@ private final class RideMapSourceDouble {
     var answersQuestion = true
     var problems: [UUID: any Error] = [:]
     var photoFails = false
+    var holdsQuestion = false
+    var holdsDrawings = false
     private(set) var questions = 0
     private(set) var reads: [UUID] = []
     private(set) var drawings: [SavedRoutePhotoKind] = []
     private(set) var active = 0
     private(set) var mostActive = 0
     private var held: [Held] = []
+    private var heldQuestions: [CheckedContinuation<Void, Never>] = []
+    private var heldDrawings: [(kind: SavedRoutePhotoKind, continuation: CheckedContinuation<Void, Never>)] = []
 
     var source: RideMapStore.Source {
         RideMapStore.Source(
@@ -33,8 +38,9 @@ private final class RideMapSourceDouble {
         )
     }
 
-    private func ask() {
+    private func ask() async {
         questions += 1
+        if holdsQuestion { await withCheckedContinuation { heldQuestions.append($0) } }
         if answersQuestion { isAccessAsked = true }
     }
 
@@ -43,16 +49,22 @@ private final class RideMapSourceDouble {
         active += 1
         mostActive = max(mostActive, active)
         defer { active -= 1 }
+        // Health looks at the access when the read begins.
+        let isRefused = !isAccessAsked
         if isHolding {
             await withCheckedContinuation { held.append(Held(ride: ride.workoutID, continuation: $0)) }
         }
         if let problem = problems[ride.workoutID] { throw problem }
+        if isRefused { throw RideMapProblem.accessNotAsked }
         return try RideMapTrack(ride: ride, parts: [RideMapStoreTests.line(0..<3)])
     }
 
-    private func draw(_ track: RideMapTrack, _ kind: SavedRoutePhotoKind) throws -> SavedRoutePhoto {
+    private func draw(_ track: RideMapTrack, _ kind: SavedRoutePhotoKind) async throws -> SavedRoutePhoto {
         drawings.append(kind)
-        if photoFails { throw SavedRoutePhotoError.blankMap }
+        // A drawing begun offline fails, also when it ends online.
+        let fails = photoFails
+        if holdsDrawings { await withCheckedContinuation { heldDrawings.append((kind, $0)) } }
+        if fails { throw SavedRoutePhotoError.blankMap }
         let context = CGContext(
             data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
@@ -64,6 +76,64 @@ private final class RideMapSourceDouble {
         let ready = held.filter { ride == nil || $0.ride == ride }
         held.removeAll { ride == nil || $0.ride == ride }
         for item in ready { item.continuation.resume() }
+    }
+
+    func answer() {
+        let ready = heldQuestions
+        heldQuestions = []
+        for question in ready { question.resume() }
+    }
+
+    func releaseDrawings(_ kind: SavedRoutePhotoKind) {
+        let ready = heldDrawings.filter { $0.kind == kind }
+        heldDrawings.removeAll { $0.kind == kind }
+        for item in ready { item.continuation.resume() }
+    }
+}
+
+/// Runs the ride sheet's model as its view does. `update` stands for a SwiftUI
+/// update, so a test decides how late the sheet hears of something.
+@MainActor
+private final class RideMapSheetDouble {
+    let detail = RideMapDetail()
+    let ride: StravaRideUploadCandidate
+    private let maps: RideMapStore
+    private var request: RideMapDetail.Request?
+    private var revision: Int
+    private var task: Task<Void, Never>?
+    private(set) var loads = 0
+
+    init(_ ride: StravaRideUploadCandidate, maps: RideMapStore) {
+        self.ride = ride
+        self.maps = maps
+        revision = maps.accessRevision
+    }
+
+    func update() {
+        if maps.accessRevision != revision {
+            revision = maps.accessRevision
+            detail.accessChanged(revision)
+        }
+        guard detail.request != request else { return }
+        request = detail.request
+        loads += 1
+        task?.cancel()
+        task = Task { await detail.load(ride, from: maps) }
+    }
+
+    func settled() async { await task?.value }
+
+    /// The app's own order: the store is emptied and the sheet hears of it.
+    func leaveApp() async {
+        detail.phaseChanged(isInBackground: true)
+        maps.clear()
+        update()
+        await settled()
+    }
+
+    func returnToApp() {
+        detail.phaseChanged(isInBackground: false)
+        update()
     }
 }
 
@@ -86,6 +156,10 @@ enum RideMapStoreTests {
         try await testAccessQuestion()
         try await testRetries()
         try await testDetailFailures()
+        try await testRowFollowsAMapDrawnAgain()
+        try await testLateHealthAnswer()
+        try await testSheetInTheBackground()
+        try await testRefusedShowOnMap()
         testFirmwareDot()
         try testWiring()
         return checks
@@ -399,6 +473,292 @@ enum RideMapStoreTests {
               "Trying the map again does not read Health again")
     }
 
+    /// UI-09: offline neither the row nor the sheet gets a map. When the sheet
+    /// has one again, the row follows.
+    private static func testRowFollowsAMapDrawnAgain() async throws {
+        let health = RideMapSourceDouble()
+        let store = store(health)
+        let opened = ride(), other = ride()
+        let key = opened.workoutID
+        health.photoFails = true
+        check(await store.thumbnail(for: opened) == nil, "Offline the row has no map")
+        _ = await store.thumbnail(for: other)
+        let sheet = RideMapSheetDouble(opened, maps: store)
+        sheet.update()
+        await sheet.settled()
+        check(sheet.detail.photoFailed && sheet.detail.track != nil && sheet.detail.problem == nil,
+              "The sheet has the track but no map")
+        check(await store.thumbnail(for: opened) == nil, "The row fails again")
+        let attempts = store.attempts[key, default: 0], reads = health.reads.count
+
+        // Still offline: the row is left alone.
+        sheet.detail.retry()
+        sheet.update()
+        await sheet.settled()
+        check(sheet.detail.photoFailed && store.attempts[key, default: 0] == attempts && health.reads.count == reads,
+              "Another failed map asks nothing of the row or Health")
+
+        health.photoFails = false
+        sheet.detail.retry()
+        sheet.update()
+        await sheet.settled()
+        check(sheet.detail.photo != nil && health.reads.count == reads, "The map comes from the track already read")
+        check(store.attempts[key] == attempts + 1 && store.attempts[other.workoutID] == nil,
+              "The row of this ride gets one more look, no other")
+        check(await store.thumbnail(for: opened) != nil && health.reads.count == reads + 1, "and has its map after one read")
+        _ = try await store.photo(of: sheet.detail.track!)
+        check(store.attempts[key] == attempts + 1, "A row that has its map is not started again")
+        check(health.questions == 0 && store.accessRevision == 0, "None of it asks for access")
+
+        // The row's own drawing began offline and is still under way.
+        let late = ride()
+        let track = try await store.track(for: late, mayAsk: false)
+        health.holdsDrawings = true
+        health.photoFails = true
+        let drawings = health.drawings.count
+        let row = Task { await store.thumbnail(for: late) }
+        try await until("The row's drawing is under way") { health.drawings.count == drawings + 1 }
+        health.photoFails = false
+        let map = Task { try await store.photo(of: track) }
+        try await until("The sheet draws beside it") { health.drawings.count == drawings + 2 }
+        health.releaseDrawings(.detail)
+        _ = try await map.value
+        check(store.attempts[late.workoutID] == nil, "A row still trying is not started twice")
+        health.photoFails = true
+        health.releaseDrawings(.thumbnail)
+        check(await row.value == nil && store.attempts[late.workoutID] == 1, "Its late failure is worth one more look")
+        health.holdsDrawings = false
+        check(await store.thumbnail(for: late) == nil && store.attempts[late.workoutID] == 1,
+              "Failing once more ends it: there is no loop")
+        let after = health.drawings.count
+        _ = await store.thumbnail(for: late)
+        check(health.drawings.count == after && health.mostActive <= 3, "The pause between tries still holds")
+    }
+
+    /// UI-10: the rider leaves with the Health question open, returns, and
+    /// answers only then.
+    private static func testLateHealthAnswer() async throws {
+        func leaveWithQuestionOpen() async throws -> (RideMapSourceDouble, RideMapStore, RideMapSheetDouble) {
+            let health = RideMapSourceDouble()
+            health.isAccessAsked = false
+            health.holdsQuestion = true
+            let store = store(health)
+            let sheet = RideMapSheetDouble(ride(), maps: store)
+            sheet.update()
+            try await until("Opening the ride asks") { health.questions == 1 }
+            await sheet.leaveApp()
+            check(health.reads.isEmpty, "Nothing is read while the question is open")
+            return (health, store, sheet)
+        }
+
+        do {
+            let (health, store, sheet) = try await leaveWithQuestionOpen()
+            sheet.returnToApp()
+            await sheet.settled()
+            check(sheet.detail.problem == .accessNotAsked && health.questions == 1, "Back in the app nothing asks again")
+            let loads = sheet.loads, reads = health.reads.count
+            sheet.update()
+            check(sheet.loads == loads, "Without an answer the sheet waits")
+            health.answer()
+            try await until("The answer arrives") { store.accessRevision == 1 }
+            sheet.update()
+            check(sheet.detail.problem == nil && sheet.detail.isLoading, "The old request for access goes at once")
+            await sheet.settled()
+            check(sheet.detail.photo != nil && health.questions == 1, "The map appears without a tap or a question")
+            sheet.update()
+            sheet.update()
+            await sheet.settled()
+            check(sheet.loads == loads + 1 && health.reads.count == reads + 1, "One answer is one read")
+        }
+        do {
+            // The answer comes while the read after the return is under way.
+            let (health, store, sheet) = try await leaveWithQuestionOpen()
+            health.isHolding = true
+            sheet.returnToApp()
+            try await until("The ride is read again") { health.reads.count == 1 }
+            let loads = sheet.loads
+            health.answer()
+            try await until("The answer arrives in the middle") { store.accessRevision == 1 }
+            sheet.update()
+            check(sheet.loads == loads, "A read under way is not started twice")
+            health.isHolding = false
+            health.release()
+            await sheet.settled()
+            check(sheet.detail.photo != nil && health.reads.count == 2 && health.questions == 1,
+                  "The refusal from before the answer is read again")
+            sheet.update()
+            check(sheet.loads == loads, "and the sheet, hearing of it late, has nothing left to do")
+        }
+        do {
+            // The answer comes in the background.
+            let (health, store, sheet) = try await leaveWithQuestionOpen()
+            let loads = sheet.loads
+            health.answer()
+            try await until("The answer arrives in the background") { store.accessRevision == 1 }
+            sheet.update()
+            check(sheet.loads == loads && health.reads.isEmpty, "Nothing is read in the background")
+            sheet.returnToApp()
+            await sheet.settled()
+            sheet.update()
+            check(sheet.detail.photo != nil && sheet.loads == loads + 1 && health.reads.count == 1,
+                  "The return reads the ride once")
+        }
+        do {
+            // Refused, or closed without an answer: no loop either way.
+            let (health, store, sheet) = try await leaveWithQuestionOpen()
+            health.answersQuestion = false
+            sheet.returnToApp()
+            await sheet.settled()
+            health.answer()
+            try await until("The question is gone") { store.accessRevision == 1 }
+            sheet.update()
+            await sheet.settled()
+            let loads = sheet.loads
+            sheet.update()
+            check(sheet.detail.problem == .accessNotAsked && sheet.loads == loads && health.questions == 1,
+                  "Without an answer the button stays, for the rider to tap")
+            health.holdsQuestion = false
+            health.answersQuestion = true
+            sheet.detail.retry()
+            sheet.update()
+            await sheet.settled()
+            sheet.update()
+            check(sheet.detail.photo != nil && health.questions == 2 && sheet.loads == loads + 1,
+                  "Their tap asks once and reads once")
+        }
+        do {
+            // The sheet's own question must not start a second read either.
+            let health = RideMapSourceDouble()
+            health.isAccessAsked = false
+            let store = store(health)
+            let sheet = RideMapSheetDouble(ride(), maps: store)
+            health.problems[sheet.ride.workoutID] = RideMapProblem.notFound
+            sheet.update()
+            await sheet.settled()
+            sheet.update()
+            await sheet.settled()
+            check(sheet.detail.problem == .notFound && sheet.loads == 1 && health.reads.count == 1,
+                  "An answer the problem already knows of changes nothing")
+            // Turn On in the upload settings, say, while the problem shows.
+            health.problems = [:]
+            store.accessChanged()
+            sheet.update()
+            await sheet.settled()
+            check(sheet.detail.photo != nil && sheet.loads == 2 && health.questions == 1, "A newer one does")
+            health.problems[sheet.ride.workoutID] = RideMapProblem.noTrack
+            let indoor = RideMapSheetDouble(sheet.ride, maps: store)
+            indoor.update()
+            await indoor.settled()
+            store.accessChanged()
+            indoor.update()
+            check(indoor.detail.problem == .noTrack && indoor.loads == 1, "No access gives a ride without GPS a map")
+        }
+    }
+
+    /// UI-12, and what an open sheet keeps across the background.
+    private static func testSheetInTheBackground() async throws {
+        let health = RideMapSourceDouble()
+        let store = store(health)
+        let opened = ride()
+        for fails in [true, false] {
+            let track = try await store.track(for: opened, mayAsk: false)
+            health.holdsDrawings = true
+            health.photoFails = fails
+            let drawings = health.drawings.count
+            let map = Task { try await store.photo(of: track) }
+            try await until("The large map is being drawn") { health.drawings.count == drawings + 1 }
+            store.clear()
+            health.holdsDrawings = false
+            health.releaseDrawings(.detail)
+            var ending: (any Error)?
+            do { _ = try await map.value } catch { ending = error }
+            check(ending is CancellationError, "Neither a map nor its error outlives the background")
+            check(store.attempts.isEmpty, "and no row follows it")
+        }
+        health.photoFails = true
+        do { _ = try await store.photo(of: store.track(for: opened, mayAsk: false)); check(false, "It fails") } catch {
+            check(error is SavedRoutePhotoError, "Without a visit to the background the error is told")
+        }
+
+        health.photoFails = false
+        let sheet = RideMapSheetDouble(opened, maps: store)
+        sheet.update()
+        await sheet.settled()
+        check(sheet.detail.photo != nil, "The sheet shows the ride")
+        await sheet.leaveApp()
+        check(sheet.detail.track == nil && sheet.detail.photo == nil, "The background takes the ride from the sheet")
+        health.holdsDrawings = true
+        health.photoFails = true
+        let drawings = health.drawings.count
+        sheet.returnToApp()
+        try await until("It is drawn again on return") { health.drawings.count == drawings + 1 }
+        await sheet.leaveApp()
+        health.holdsDrawings = false
+        health.photoFails = false
+        health.releaseDrawings(.detail)
+        try await settle()
+        check(!sheet.detail.photoFailed && sheet.detail.problem == nil, "An error from before leaves no message")
+        sheet.returnToApp()
+        await sheet.settled()
+        check(sheet.detail.photo != nil && health.questions == 0, "The sheet starts over without asking")
+
+        // Leaving and returning between two updates is still a new read.
+        let loads = sheet.loads
+        sheet.detail.phaseChanged(isInBackground: true)
+        sheet.detail.phaseChanged(isInBackground: false)
+        sheet.update()
+        check(sheet.loads == loads + 1, "A short visit to the background is not missed")
+        await sheet.settled()
+    }
+
+    /// UI-11: navigation took the map between the last update and the tap.
+    private static func testRefusedShowOnMap() async throws {
+        var isTaken = false
+        var shown = 0
+        // The main screen makes a new action with each of its updates.
+        func action() -> RideMapAction {
+            RideMapAction(isBlocked: isTaken, show: { _ in
+                if !isTaken { shown += 1 }
+                return !isTaken
+            })
+        }
+        let sheet = RideMapSheetDouble(ride(), maps: store(RideMapSourceDouble()))
+        let detail = sheet.detail
+        var current = action()
+        isTaken = true
+        detail.show(on: current)
+        check(!detail.isBlocked(current), "Without a track there is nothing to refuse")
+        isTaken = false
+        sheet.update()
+        await sheet.settled()
+
+        isTaken = true
+        detail.show(on: current)
+        check(detail.isBlocked(current) && shown == 0, "A tap that comes too late says why")
+        current = action()
+        check(detail.isBlocked(current), "The reason stays while the map is taken")
+        isTaken = false
+        current = action()
+        check(!detail.isBlocked(current), "and goes when it is free")
+
+        // The map was taken and free again before the screen updated once.
+        isTaken = true
+        detail.show(on: current)
+        isTaken = false
+        check(detail.isBlocked(current), "Until the update the tap has its reason")
+        current = action()
+        check(!detail.isBlocked(current), "The first update clears it, though it never saw the map taken")
+
+        // Refused, freed, and tapped again before any update.
+        isTaken = true
+        detail.show(on: current)
+        isTaken = false
+        detail.show(on: current)
+        check(shown == 1 && !detail.isBlocked(current), "A second tap that works leaves no reason behind")
+        isTaken = true
+        check(detail.isBlocked(action()), "Later navigation blocks the map as before")
+    }
+
     /// UI-04: the rail clips its content to a rounded shape.
     private static func testFirmwareDot() {
         let rail = RoundedRectangle(cornerRadius: MapControlBadgeLayout.railCornerRadius, style: .continuous)
@@ -441,9 +801,13 @@ enum RideMapStoreTests {
             .components(separatedBy: "structRideMapSheet:View{").first ?? ""
         check(thumbnail.contains("maps.thumbnail(for:ride)") && !thumbnail.contains("mayAsk"),
               "The thumbnail has no way to open the Health question")
-        check(views.contains("ifrequest.isInBackground{track=nilphoto=nilreturn}")
-              && views.contains("Request(number:request.number,mayAsk:false,isInBackground:phase==.background)"),
-              "An open sheet drops its ride in the background and never asks on return")
+        check(views.contains(".task(id:detail.request){awaitdetail.load(ride,from:maps)}")
+              && views.contains(".onChange(of:phase){detail.phaseChanged(isInBackground:$0==.background)}")
+              && views.contains(".onChange(of:maps.accessRevision){detail.accessChanged($0)}"),
+              "The sheet runs its model on each request, visit to the background and answer")
+        check(views.contains("ifdetail.isBlocked(mapAction){status(") && views.contains("Button{detail.show(on:mapAction)}")
+              && content.contains("rideMapAction:RideMapAction(isBlocked:rideMapIsBlocked,show:showRideMap)"),
+              "The main screen hands over a new action with each update")
         // Every Health question of the rides screens, Turn On in the upload
         // settings included, goes through this one function.
         let service = try source("Services/StravaRideUploadService.swift")
@@ -459,7 +823,7 @@ enum RideMapStoreTests {
               "Missing maps get another look after it")
         check(app.contains("UIApplication.didEnterBackgroundNotification).sink{[rideMaps]_inMainActor.assumeIsolated{rideMaps.clear()}}"),
               "The background empties the store")
-        for path in ["Models/RideMapStore.swift", "Models/RideMapPreview.swift", "Views/RideMapViews.swift"] {
+        for path in ["Models/RideMapStore.swift", "Models/RideMapDetail.swift", "Models/RideMapPreview.swift", "Views/RideMapViews.swift"] {
             let text = try source(path)
             check(!text.contains("FileManager") && !text.contains("UserDefaults") && !text.contains("SavedRoutePhotos.store.")
                   && !text.contains("PhoneRouteLibrary") && !text.contains("DiskCache"),
