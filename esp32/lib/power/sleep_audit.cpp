@@ -3,6 +3,7 @@
 #if defined(WAVESHARE_AMOLED_175) || defined(WAVESHARE_AMOLED_206)
 
 #include "sleep_audit_policy.hpp"
+#include "pwr_key_wake.hpp"
 #include "../boot_diagnostics/boot_diagnostics.hpp"
 #include "../ride_diagnostics/ride_diagnostics.hpp"
 #include "../waveshare_board/i2c_bus.hpp"
@@ -138,6 +139,12 @@ void publishBoot() {
     (void)observe("wake", "api_results", id, state);
   }
   (void)observePmic("early_boot", id, earlyPmic);
+#if PWR_KEY_DEEP_SLEEP_WAKE
+  // Keep the poll result with this sleep attempt for battery-only exports.
+  // Emit after the normal observations so missing evidence fails closed.
+  if (resume.previousValid && pwr_key_wake::formatPollAudit(state, sizeof(state)))
+    (void)observe("wake", "pwr_key", id, state);
+#endif
 }
 
 void stageCompleted(boot_diagnostics::Stage stage) {

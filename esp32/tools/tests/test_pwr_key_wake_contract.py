@@ -223,6 +223,20 @@ class PwrKeyWakeContract(unittest.TestCase):
                     (portable, include),
                 )
 
+    def test_bus_pads_are_released_open_drain_in_sleep(self):
+        wake = source("lib/power/pwr_key_wake.cpp")
+        setup = " ".join(body(wake, "bool lendBusPin(gpio_num_t pin)").split())
+        operations = [
+            "rtc_gpio_init(pin)",
+            "rtc_gpio_set_level(pin, 1)",
+            "rtc_gpio_set_direction(pin, RTC_GPIO_MODE_INPUT_OUTPUT_OD)",
+            "rtc_gpio_set_direction_in_sleep(pin, RTC_GPIO_MODE_DISABLED)",
+        ]
+        positions = [setup.index(op + " == ESP_OK") for op in operations]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(setup.count("rtc_gpio_set_direction_in_sleep("), 1)
+        self.assertEqual(setup.count("rtc_gpio_set_direction("), 1)
+
     def test_pmu_helpers_write_only_the_key_event_registers(self):
         pmu = source("lib/waveshare_board/axp2101.cpp")
         enable = body(pmu, "bool writePowerButtonEventEnable(bool enabled)")

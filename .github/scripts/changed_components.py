@@ -107,7 +107,8 @@ FIRMWARE_MANIFEST_PATHS = {
     # Host contract tests pin its slot sizes and pre-write ordering.
     "ios-app/BikeComputer/BikeComputer/Managers/FirmwareUpdateManager.swift",
 }
-RIDE_DIAGNOSTICS_TOOL_PATHS = {"tools/ride_diagnostics.py", "tools/bicino"}
+RIDE_DIAGNOSTICS_TOOL_PATHS = {"tools/ride_diagnostics.py", "tools/bicino",
+                               "tools/battery_ab.py", "tools/battery_overnight.py"}
 SHARED_RIDE_BLE_CONTRACT_PATHS = {
     "protocol/ride-ble-contract-v1.json",
     "tools/generate_ride_ble_contract.py",
@@ -295,6 +296,7 @@ def _classify_known_paths(paths: Iterable[str], *, run_all=False, registry_compo
             or path in FIRMWARE_RELEASE_TOOL_PATHS
             or path in RIDE_DIAGNOSTICS_TOOL_PATHS
             or path.startswith("tools/bicino_diagnostics/")
+            or path.startswith("tools/battery_ab_example/")
             or path.startswith(FIRMWARE_WEB_FLASHER_PREFIX)
         ):
             selected["firmware_host"] = True
