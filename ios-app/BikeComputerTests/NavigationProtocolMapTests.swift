@@ -6223,6 +6223,118 @@ extension NavigationProtocolTests {
                "a transfer observed in another connection adopts no attempt")
     }
 
+    /// A Bicino that restarts while it installs a map finishes the job on its
+    /// own, but the result of the attempt is gone. Its map list then proves the
+    /// installation; anything less keeps the result unknown.
+    @MainActor
+    static func testOfflineMapManagerConfirmsInstallationFromMapList() {
+        let receipt = String(repeating: "a", count: 64)
+        let otherReceipt = String(repeating: "b", count: 64)
+        func map(_ session: String, id: String = "map-1", signed: String? = nil,
+                 available: Bool? = nil) -> DeviceInstalledMap {
+            DeviceInstalledMap(
+                sessionID: session, mapID: id, manifestReceipt: String(repeating: "c", count: 64),
+                signedManifestReceipt: signed ?? session, displayName: "Map", payloadBytes: 1,
+                boundsE7: nil, available: available)
+        }
+        func outcome(from start: String = "unconfirmed", maps: [DeviceInstalledMap], selected: String,
+                     busy: Bool = false, operationID: String? = nil,
+                     then: ((OfflineMapManager, MapLibraryCommandTestBLEManager) -> Void)? = nil) -> String {
+            let suite = "offline-map-list-proof-\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            defaults.set("map-1", forKey: "offlineMap.lastTransfer.mapId")
+            defaults.set(start, forKey: "offlineMap.lastTransfer.outcome")
+            defaults.set(receipt, forKey: "offlineMap.lastTransfer.sessionId")
+            defaults.set(operationID, forKey: "offlineMap.deviceOperationID")
+            let manager = OfflineMapManager(defaults: defaults)
+            let ble = MapLibraryCommandTestBLEManager()
+            ble.publish(maps: maps, selected: selected, command: "", busy: busy)
+            manager.reconcileLastTransfer(bleManager: ble)
+            then?(manager, ble)
+            return manager.lastTransferOutcome
+        }
+
+        assertEqual(outcome(maps: [map(receipt)], selected: receipt) { manager, _ in
+            assert(manager.errorMessage == nil && !manager.hasPendingDeviceActivation &&
+                   manager.statusMessage.hasPrefix("map installed"), "a proven installation reads as installed")
+        }, "installed", "the map list proves a map the restarted Bicino completed and shows")
+        assertEqual(outcome(from: "unknown", maps: [map(receipt)], selected: receipt), "installed",
+                    "a result given up before the list arrived is settled by it")
+
+        assertEqual(outcome(maps: [map(otherReceipt)], selected: otherReceipt), "unknown",
+                    "another version of the same map is no proof")
+        assertEqual(outcome(maps: [map(receipt), map(otherReceipt, id: "map-2")], selected: otherReceipt),
+                    "unknown", "a completed map that is not on the display is no proof")
+        assertEqual(outcome(maps: [map(receipt)], selected: ""), "unknown",
+                    "a pointer to a map the display has not loaded is no proof")
+        assertEqual(outcome(maps: [map(receipt, available: false)], selected: receipt), "unknown",
+                    "a map with damaged files is no proof")
+        assertEqual(outcome(maps: [map(receipt, signed: otherReceipt)], selected: receipt), "unknown",
+                    "a different signature is no proof")
+        assertEqual(outcome(maps: [map(receipt, id: "map-2")], selected: receipt), "unknown",
+                    "a different map is no proof")
+        for settled in ["failed", "cancelled"] {
+            assertEqual(outcome(from: settled, maps: [map(receipt)], selected: receipt), settled,
+                        "the list does not rewrite a \(settled) result")
+        }
+        assertEqual(outcome(maps: [map(receipt)], selected: receipt, operationID: UUID().uuidString),
+                    "unconfirmed", "a missing operation record still needs its own recovery")
+
+        // The list is still being built after the restart: no result yet.
+        assertEqual(outcome(maps: [map(receipt)], selected: receipt, busy: true) { manager, ble in
+            assertEqual(manager.lastTransferOutcome, "unconfirmed", "an unfinished list settles nothing")
+            assert(manager.errorMessage == nil, "waiting for the list is not an error")
+            ble.publish(maps: [map(receipt)], selected: receipt, command: "")
+            manager.reconcileLastTransfer(bleManager: ble)
+        }, "installed", "the finished list settles the result")
+    }
+
+    static func testMapErrorTextIsReadable() {
+        let address = "https://192.0.2.1:8080/map-transfer/sessions/secret-session/install-stream"
+        func transport(_ code: Int, _ text: String?) -> NSError {
+            var info: [String: Any] = [NSURLErrorFailingURLErrorKey: URL(string: address)!]
+            info[NSLocalizedDescriptionKey] = text
+            return NSError(domain: NSURLErrorDomain, code: code, userInfo: info)
+        }
+        let cancelled = transport(NSURLErrorCancelled, "cancelled")
+        let interrupted = "The connection to your Bicino was lost during the upload. " +
+            "The maps already on it are unchanged. Upload this map again."
+        func rider(_ error: Error, started: Bool = true, succeeded: Bool = false) -> String {
+            OfflineMapErrorText.riderMessage(for: MapTransferOutcomePolicy.riderError(
+                for: error, uploadStarted: started, uploadSucceeded: succeeded))
+        }
+        assertEqual(rider(cancelled), interrupted, "a Bicino that lost power during the upload is explained")
+        assertEqual(rider(transport(NSURLErrorNetworkConnectionLost, nil)), interrupted,
+                    "a lost connection during the upload is explained")
+        assertEqual(rider(cancelled, started: false), "The connection was interrupted. Try again.",
+                    "nothing was uploaded yet")
+        assertEqual(rider(cancelled, succeeded: true), "The connection was interrupted. Try again.",
+                    "a finished upload was not interrupted")
+        let rejected = OfflineMapPlatformError.deviceSDCardUnavailable
+        assertEqual(rider(rejected), rejected.localizedDescription, "the Bicino's own answer stays")
+        assertEqual(rider(transport(NSURLErrorFileDoesNotExist, "The file is missing.")), "The file is missing.",
+                    "a problem on the phone is not a lost connection")
+
+        struct Undescribed: Error {}
+        let errors: [Error] = [
+            cancelled, transport(NSURLErrorTimedOut, nil), transport(NSURLErrorTimedOut, "The request timed out."),
+            Undescribed(), NSError(domain: "Some.Domain", code: 7),
+            NSError(domain: "Some.Domain", code: 7, userInfo: [NSLocalizedDescriptionKey: "Failed at \(address)"]),
+            NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError),
+            OfflineMapPlatformError.transferServerProbeFailed(
+                "Bicino-Transfer", "no authenticated pinned HTTP 200 (timed_out, NSURLErrorDomain -1001)"),
+        ]
+        for error in errors {
+            let text = OfflineMapErrorText.riderMessage(for: error)
+            assert(!text.isEmpty && !text.contains("\n") && !text.contains("://") && !text.contains("secret") &&
+                   !text.contains("Domain") && !text.contains("Undescribed") && !text.contains("HTTP"),
+                   "a map error stays free of technical details: \(text)")
+        }
+        assertEqual(OfflineMapErrorText.riderMessage(for: transport(NSURLErrorTimedOut, "The request timed out.")),
+                    "The request timed out.", "readable system text is kept")
+    }
+
     @MainActor
     static func testActivationProgressBelongsToOwnUnfinishedTransfer() {
         // Every activation the device reports, whoever started it: an upload

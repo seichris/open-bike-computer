@@ -877,6 +877,13 @@ nonisolated enum MapActivationReconciler {
 }
 
 nonisolated enum MapActivationTransport {
+    static func isConnectionLoss(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        return isAmbiguousResponseError(error) ||
+            (nsError.domain == NSURLErrorDomain &&
+                [NSURLErrorCancelled, NSURLErrorSecureConnectionFailed].contains(nsError.code))
+    }
+
     static func isAmbiguousResponseError(_ error: Error) -> Bool {
         let nsError = error as NSError
         guard nsError.domain == NSURLErrorDomain else { return false }
@@ -994,6 +1001,18 @@ nonisolated enum MapTransferOutcomePolicy {
             return "unconfirmed"
         }
         return "failed"
+    }
+
+    /// The error the rider sees when a transfer failed. A Bicino that lost
+    /// power or its link mid-upload ends the phone's upload task with a bare
+    /// transport error such as "cancelled", which says nothing about the map.
+    static func riderError(
+        for error: Error,
+        uploadStarted: Bool,
+        uploadSucceeded: Bool
+    ) -> Error {
+        uploadStarted && !uploadSucceeded && MapActivationTransport.isConnectionLoss(error)
+            ? OfflineMapPlatformError.mapUploadInterrupted : error
     }
 }
 
@@ -3051,7 +3070,7 @@ final class OfflineMapManager: ObservableObject {
         do {
             try createJobAndDownload(request: makeCustomBBoxRequest())
         } catch {
-            errorMessage = diagnosticMessage(for: error)
+            errorMessage = riderMessage(for: error)
         }
     }
 
@@ -3252,7 +3271,7 @@ final class OfflineMapManager: ObservableObject {
         }
         currentJob = job
         statusMessage = job.status
-        errorMessage = diagnosticMessage(for: endedForGood)
+        errorMessage = riderMessage(for: endedForGood)
         return true
     }
 
@@ -3668,7 +3687,7 @@ final class OfflineMapManager: ObservableObject {
         do {
             try removeCachedPack(at: packURL)
         } catch {
-            errorMessage = diagnosticMessage(for: error)
+            errorMessage = riderMessage(for: error)
         }
     }
 
@@ -5338,9 +5357,41 @@ final class OfflineMapManager: ObservableObject {
             startActivationReconciliationMonitor(bleManager: bleManager)
             return
         }
+        if confirmShownInstallation(sessionID: sessionID, bleManager: bleManager) {
+            errorMessage = nil
+            return
+        }
+        // The list can still prove the installation, and no upload can start
+        // before it is there. The fresh status is from the current connection.
+        if [.checking, .updating].contains(DeviceMapListState.evaluate(
+            library: bleManager.deviceMapLibrary, isConnected: true, hasFreshStatus: true)) {
+            statusMessage = String(localized: "Waiting for device map status")
+            errorMessage = nil
+            startActivationReconciliationMonitor(bleManager: bleManager)
+            return
+        }
         updateLastTransferOutcome("unknown")
         statusMessage = String(localized: "The device result for this map was not observed. Send it again to verify the installation.")
         errorMessage = nil
+    }
+
+    /// Settles a transfer whose own result was lost, for example because the
+    /// Bicino restarted while it installed the map.
+    ///
+    /// The map pointer alone proves nothing: it moves before the map is loaded.
+    /// The map list does. It holds only installations the Bicino completed, by
+    /// their signed receipt, and it names a map as selected only once this boot
+    /// has loaded it on the display. The attempt's journal record stays
+    /// unresolved, because the list is not the receipt of that attempt.
+    private func confirmShownInstallation(sessionID: String, bleManager: BLEManager) -> Bool {
+        let record = currentDeviceMapOperation
+        guard bleManager.hasFreshMapTransferStatus, record?.usesDurableProtocol != true,
+              record != nil || defaults.string(forKey: "offlineMap.deviceOperationID") == nil,
+              bleManager.deviceMapLibrary?.shows(
+                  mapID: lastTransferMapId, signedManifestReceipt: sessionID) == true else { return false }
+        updateLastTransferOutcome("installed", updateOperationRecord: false)
+        statusMessage = String(localized: "map installed: \(displayName(forMapId: lastTransferMapId))")
+        return true
     }
 
     private func reconcileDurableMapOperation(bleManager: BLEManager) -> Bool {
@@ -5546,13 +5597,19 @@ final class OfflineMapManager: ObservableObject {
             stepCount: bleManager.mapTransferActivationStepCount,
             percentage: bleManager.mapTransferActivationProgress
         )
-        guard lastTransferOutcome == "unconfirmed",
+        guard ["unconfirmed", "unknown"].contains(lastTransferOutcome),
               !lastTransferMapId.isEmpty,
               let sessionId = defaults.string(
                 forKey: OfflineMapDefaults.lastTransferSessionIdKey
               ),
               !sessionId.isEmpty else {
             lastTransferObservedIdleOnAnotherMap = false
+            return
+        }
+        if lastTransferOutcome == "unknown" {
+            // The map list can arrive after the result was given up.
+            lastTransferObservedIdleOnAnotherMap = false
+            _ = confirmShownInstallation(sessionID: sessionId, bleManager: bleManager)
             return
         }
 
@@ -7932,7 +7989,7 @@ final class OfflineMapManager: ObservableObject {
                     : (uploadSucceeded ? String(localized: "Activation confirmation delayed. Reconnecting to device…")
                        : String(localized: "Map upload paused. Tap Upload to resume."))
                 if case OfflineMapPlatformError.mapStreamCompatibilityRejected = error {
-                    errorMessage = diagnosticMessage(for: error)
+                    errorMessage = riderMessage(for: error)
                 } else if DeviceMapLibrary.requiresLibraryAction(error) {
                     // A paused upload refused for SD space/content still needs
                     // the rider's library action before Resume can succeed.
@@ -7943,7 +8000,17 @@ final class OfflineMapManager: ObservableObject {
                 startActivationReconciliationMonitor(bleManager: bleManager)
                 return
             }
-            throw error
+            let riderError = MapTransferOutcomePolicy.riderError(
+                for: error,
+                uploadStarted: activationMayBeInFlight,
+                uploadSucceeded: BackgroundMapUploadStateStore.latest(
+                    mapID: expectedMapId,
+                    sessionID: sessionId,
+                    defaults: defaults
+                )?.succeeded == true
+            )
+            if riderError is OfflineMapPlatformError { recordErrorDetails(error) }
+            throw riderError
         }
     }
 
@@ -9627,24 +9694,30 @@ final class OfflineMapManager: ObservableObject {
         } catch is CancellationError {
             return
         } catch {
-            errorMessage = diagnosticMessage(for: error)
+            errorMessage = riderMessage(for: error)
         }
     }
 
-    private func diagnosticMessage(for error: Error) -> String {
-        if error is OfflineMapPlatformError {
-            return error.localizedDescription
-        }
+    /// The text for the rider. Technical details go to the diagnostics log.
+    private func riderMessage(for error: Error) -> String {
+        recordErrorDetails(error)
+        return OfflineMapErrorText.riderMessage(for: error)
+    }
 
+    private func recordErrorDetails(_ error: Error) {
+        // These describe themselves, and their causes are recorded where they occur.
+        if error is OfflineMapPlatformError { return }
         let nsError = error as NSError
-        var parts = [error.localizedDescription]
-        if nsError.domain != NSCocoaErrorDomain || nsError.code != 0 {
-            parts.append("\(nsError.domain) \(nsError.code)")
+        var fields = [
+            "errorDomain": nsError.domain,
+            "errorCode": String(nsError.code),
+            "mapId": lastTransferMapId,
+        ]
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError {
+            fields["underlyingErrorDomain"] = underlying.domain
+            fields["underlyingErrorCode"] = String(underlying.code)
         }
-        if let failingURL = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL {
-            parts.append(failingURL.absoluteString)
-        }
-        return parts.joined(separator: "\n")
+        diagnosticsRecorder?.record(category: .map, event: "operation_error", fields: fields)
     }
 }
 
