@@ -23,6 +23,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <freertos/task.h>
+#include <esp_heap_caps.h>
 #include <esp_random.h>
 
 namespace map_transfer {
@@ -307,12 +308,21 @@ void MapTransferHttpServer::discardIdleLibraryRefreshLocked(const char *code) {
   libraryScanPolicyError_.clear();
   // Transfer mode only interrupts a refresh. Without the retry, a list that
   // was never read would stay unknown until the rider asks for it.
-  libraryRefreshInterrupted_ = true;
+  libraryRefreshOwed_ = true;
   libraryNeedsNextSlice_ = false;
   if (!libraryFileCheckSubmitted_) librarySubmitted_ = false;
   ++libraryRevision_;
   libraryPageOffset_ = 0;
   operationStatusNotification_ = true;
+}
+
+// The card holds something the list may not show yet. There is one action slot,
+// and a position check can wait in it for as long as a transfer runs. The
+// refresh then stays owed: dropping it would hide an installed map, and the app
+// would upload it again.
+void MapTransferHttpServer::queueLibraryRefreshLocked() {
+  if (libraryAction_.empty()) libraryAction_ = "refresh";
+  else if (libraryAction_ != "refresh" || librarySubmitted_) libraryRefreshOwed_ = true;
 }
 
 void MapTransferHttpServer::beginShutdown() {
@@ -388,6 +398,9 @@ bool MapTransferHttpServer::requestMapLibrary(const std::string &action,
   if (action == "refresh") {
     for (auto &map : libraryMaps_) map.filesChecked = false;
     dropLibraryFileCheckLocked();
+  } else if (libraryAction_ == "refresh") {
+    // This command takes the refresh's slot. Only a removal lists the card too.
+    libraryRefreshOwed_ = true;
   }
   librarySelectionStarted_ = false;
   libraryAction_ = action; librarySession_ = session; libraryReceipt_ = receipt; libraryRequestID_ = requestID;
@@ -587,8 +600,8 @@ void MapTransferHttpServer::submitLibraryTask() {
   std::function<bool()> probe;
   {
     StateGuard guard(*this);
-    if (libraryRefreshInterrupted_ && !libraryShuttingDown_ && libraryAction_.empty()) {
-      libraryRefreshInterrupted_ = false;
+    if (libraryRefreshOwed_ && !libraryShuttingDown_ && libraryAction_.empty()) {
+      libraryRefreshOwed_ = false;
       libraryAction_ = "refresh";
     }
     // Queued only when it can run: the library reports busy until it is done.
@@ -612,6 +625,7 @@ void MapTransferHttpServer::submitLibraryTask() {
     // list that only reports busy never ends, hides the cause and holds back
     // the app's map prompts.
     libraryMaps_.clear(); libraryKnown_ = false; libraryError_ = "library_storage_unavailable";
+    libraryRefreshOwed_ = false;
     if (!libraryRequestID_.empty()) {
       libraryCommandID_ = std::move(libraryRequestID_); libraryCommandError_ = libraryError_;
     }
@@ -1097,6 +1111,8 @@ void MapTransferHttpServer::executeLibraryTask() try {
       libraryScan_ = std::make_unique<MapTransferInstaller::LibraryScan>();
       libraryScan_->known = knownLibraryMaps(&libraryIndexSaved_);
       libraryScanPolicyError_ = policyError;
+      StateGuard guard(*this);
+      libraryRefreshOwed_ = false; // Everything owed so far is on the card already.
     }
     inventory = installer_.resumeMapLibrary(*libraryScan_, inventoryYield_);
     if (inventory.code == "library_deferred") {
@@ -1132,6 +1148,7 @@ void MapTransferHttpServer::executeLibraryTask() try {
       libraryCoverageSelection_ = selectionHealth_.state == "ready" ? selectionHealth_.sessionID : "";
     }
     if (action == "refresh") { libraryAutomaticBlockKnown_ = false; libraryCoverageKnown_ = false; }
+    if (action == "remove" && inventory.ok) libraryRefreshOwed_ = false;
     const std::string previousError = libraryError_;
     if (!result.ok) libraryError_ = result.code;
     else if (!inventory.ok) libraryError_ = inventory.code;
@@ -2166,38 +2183,68 @@ bool MapTransferHttpServer::handleInstallStream(
     return true;
   }
   receiver->setFreeSpaceProbe(streamStorageSpaceProbe_);
+  // One read takes at most the rest of one TLS record. PSRAM is enough here:
+  // the installer copies payload into its own card write buffer.
+  constexpr size_t kReceiveBufferBytes = 4096;
+  std::unique_ptr<std::array<uint8_t, kReceiveBufferBytes>, ActivationWorkspaceDeleter> receiveBuffer;
+  try {
+    receiveBuffer = makeActivationWorkspace<std::array<uint8_t, kReceiveBufferBytes>>();
+  } catch (const std::bad_alloc &) {
+    sendError(client, 503, "stream_resource_unavailable",
+              "could not allocate map stream receiver");
+    return true;
+  }
+  auto &buffer = *receiveBuffer;
   {
     // The upload may write into the folder of a listed map.
     StateGuard guard(*this);
     recheckLibraryMapLocked(sessionId);
   }
   updateStreamInstallState(receiver->snapshot(), true);
-  std::array<uint8_t, 1024> buffer = {};
   Sha256Hasher operationHasher;
   uint64_t remaining = request.contentLength;
   uint32_t lastRead = millis();
   bool cancelled = false;
+  client.resetReceiveStats();
+  uint64_t decryptUs = 0, feedUs = 0;
+  const uint32_t streamStarted = lastRead;
+  StreamMemoryLow memoryLow;
+  memoryLow.sample();
   while (remaining > 0 && !receiver->failed() && !operationAdmissionFailed) {
     if (!transferServer_->isRequestAuthorized(request)) {
       cancelled = true;
       break;
     }
-    const int available = client.available();
-    if (available <= 0) {
-      if (millis() - lastRead > 10000)
+    if (client.available() <= 0) {
+      // A closed connection never delivers another byte. Waiting for one would
+      // block the next attempt and count as network time.
+      if (!client.connected() || millis() - lastRead > 10000)
         break;
-      delay(1);
+      // Wakes with the data instead of polling; short enough to notice a
+      // revoked authorization at once.
+      client.waitReadable(20);
       continue;
     }
-    const size_t count = static_cast<size_t>(std::min<uint64_t>(
-        std::min<uint64_t>(remaining, buffer.size()),
-        static_cast<uint64_t>(available)));
+    // Ask for a full buffer. available() only knows about data that is already
+    // decrypted and reports 1 for an unread record, so its value must not
+    // limit the read: that split every record into misaligned slices.
+    const size_t count = static_cast<size_t>(
+        std::min<uint64_t>(remaining, buffer.size()));
+    const uint64_t waitedUs = client.receiveStats().waitUs;
+    const uint32_t readStartedUs = micros();
     const int read = client.read(buffer.data(), count);
+    const uint32_t readUs = micros() - readStartedUs;
+    const uint64_t socketUs = client.receiveStats().waitUs - waitedUs;
+    if (readUs > socketUs) decryptUs += readUs - socketUs;
     if (read <= 0)
       continue;
-    if (!receiver->feed(buffer.data(), static_cast<size_t>(read)))
+    const uint32_t feedStartedUs = micros();
+    const bool accepted = receiver->feed(buffer.data(), static_cast<size_t>(read));
+    if (accepted && request.mapOperationHeadersPresent)
+      operationHasher.update(buffer.data(), static_cast<size_t>(read));
+    feedUs += static_cast<uint32_t>(micros() - feedStartedUs);
+    if (!accepted)
       break;
-    if (request.mapOperationHeadersPresent) operationHasher.update(buffer.data(),static_cast<size_t>(read));
     remaining -= static_cast<uint64_t>(read);
     lastRead = millis();
     const MapStreamInstallSnapshot &snapshot = receiver->snapshot();
@@ -2208,9 +2255,15 @@ bool MapTransferHttpServer::handleInstallStream(
              kProgressPublishBytes ||
          now - lastPublishedAt >= kProgressPublishMilliseconds)) {
       publishProgress(snapshot);
+      memoryLow.sample();
     }
     delay(0);
   }
+  memoryLow.sample(); // Short uploads end before the first periodic sample.
+  const auto receiveStats = client.receiveStats();
+  receiver->setTransportTimings({millis() - streamStarted, receiveStats.waitUs / 1000,
+      receiveStats.longestWaitUs / 1000, receiveStats.reads, decryptUs / 1000, feedUs / 1000});
+  recordStreamTiming(receiver->snapshot(), memoryLow, receiveStats.bytes);
   // A complete signed body is only prepared. Socket EOF/truncation and
   // cancellation must never finalize a truncated body. Legacy finish publishes
   // boot-eligible state under its grant; operation-aware finish is prepared-only.
@@ -2525,7 +2578,7 @@ void MapTransferHttpServer::acknowledgeActivatedMapRoot(
   pendingMapRootTaken_ = false;
   pendingRendererAcknowledgement_ = false;
   pendingRendererAutomaticExit_ = false;
-  if (loaded && libraryAction_.empty()) libraryAction_ = "refresh";
+  if (loaded) queueLibraryRefreshLocked();
   if (!loaded) {
     libraryError_ = "library_renderer";
     if (!commandID.empty()) {
@@ -2673,7 +2726,7 @@ void MapTransferHttpServer::executeRollback() {
     // against the restored pointer, preserving the earlier policy.
     if (!succeeded) selectionHealth_.failRollback();
     operationStatusNotification_ = true;
-    if (libraryAction_.empty()) libraryAction_ = "refresh";
+    queueLibraryRefreshLocked();
   }
   rollbackFromLibrary_ = false;
   if (!transfer) {
@@ -2940,6 +2993,49 @@ void MapTransferHttpServer::recordStorageWriteFailure(const char *code) try {
                                    "map_storage_write_failed", workspace->fields);
 } catch (const std::bad_alloc &) {
   // The activation result still records its bounded codes.
+}
+
+void MapTransferHttpServer::StreamMemoryLow::sample() {
+  constexpr uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+  freeBytes = std::min(freeBytes, heap_caps_get_free_size(caps));
+  largestBytes = std::min(largestBytes, heap_caps_get_largest_free_block(caps));
+}
+
+// One record per phase, so that a slow upload names its own cause. Also written
+// for interrupted uploads; finalization follows later and is in the status JSON.
+void MapTransferHttpServer::recordStreamTiming(const MapStreamInstallSnapshot &snapshot,
+                                               const StreamMemoryLow &memory,
+                                               uint64_t networkBytes) {
+  const auto &transport = snapshot.transport;
+  char fields[256];
+  const auto record = [&fields](int bytes) {
+    if (bytes <= 0 || static_cast<size_t>(bytes) >= sizeof(fields)) return;
+    Serial.printf("MAP_TRANSFER_TIMING: %s\n", fields);
+    (void)ride_diagnostics::record(ride_diagnostics::Level::Info, "transfer",
+                                   "map_stream_timing", fields);
+  };
+  const auto number = [](uint64_t value) { return static_cast<unsigned long long>(value); };
+  record(std::snprintf(fields, sizeof(fields),
+      "{\"phase\":\"total\",\"durationMs\":%llu,\"bytes\":%llu,\"minimumFreeBytes\":%llu,"
+      "\"minimumLargestBytes\":%llu,\"queueBytes\":%llu}",
+      number(transport.streamMilliseconds), number(snapshot.receivedPayloadBytes),
+      number(memory.freeBytes), number(memory.largestBytes), number(snapshot.writeBufferBytes)));
+  record(std::snprintf(fields, sizeof(fields),
+      "{\"phase\":\"network_wait\",\"durationMs\":%llu,\"eventCount\":%llu,"
+      "\"maximumGapMs\":%llu,\"bytes\":%llu}",
+      number(transport.networkWaitMilliseconds), number(transport.networkReads),
+      number(transport.longestNetworkWaitMilliseconds), number(networkBytes)));
+  const auto step = [&](const char *phase, uint64_t milliseconds, uint64_t count, uint64_t bytes) {
+    record(std::snprintf(fields, sizeof(fields),
+        "{\"phase\":\"%s\",\"durationMs\":%llu,\"eventCount\":%llu,\"bytes\":%llu}",
+        phase, number(milliseconds), number(count), number(bytes)));
+  };
+  step("decrypt", transport.decryptMilliseconds, 0, networkBytes);
+  step("hash", snapshot.hashMilliseconds(), 0, snapshot.receivedPayloadBytes);
+  step("validate", snapshot.validationMilliseconds, 0, snapshot.bytesWritten);
+  step("sd_write", snapshot.sdWriteMilliseconds, snapshot.sdWrites, snapshot.bytesWritten);
+  step("file_commit", snapshot.fileCommitMilliseconds, snapshot.committedFiles, 0);
+  step("checkpoint", snapshot.checkpointMilliseconds, 0, 0);
 }
 
 void MapTransferHttpServer::updateActivationProgress(

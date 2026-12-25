@@ -438,6 +438,14 @@ const char *mapStreamInstallStateCode(MapStreamInstallState state) {
   return "failed";
 }
 
+uint64_t MapStreamInstallSnapshot::hashMilliseconds() const {
+  const uint64_t timed = validationMilliseconds + sdWriteMilliseconds +
+                         fileCommitMilliseconds + checkpointMilliseconds;
+  return transport.feedMilliseconds > timed
+             ? transport.feedMilliseconds - timed
+             : 0;
+}
+
 uint8_t MapStreamInstallSnapshot::step() const { return currentStep; }
 
 uint8_t MapStreamInstallSnapshot::totalSteps() const { return 3; }
@@ -481,7 +489,21 @@ std::string MapStreamInstallSnapshot::json(bool compact) const {
              jsonEscape(signedManifestReceipt) + "\"";
   }
   if (!compact) {
-    value += ",\"timings\":{\"sdWriteMilliseconds\":" +
+    value += ",\"timings\":{\"streamMilliseconds\":" +
+             std::to_string(transport.streamMilliseconds) +
+             ",\"networkWaitMilliseconds\":" +
+             std::to_string(transport.networkWaitMilliseconds) +
+             ",\"networkReads\":" + std::to_string(transport.networkReads) +
+             ",\"longestNetworkWaitMilliseconds\":" +
+             std::to_string(transport.longestNetworkWaitMilliseconds) +
+             ",\"decryptMilliseconds\":" +
+             std::to_string(transport.decryptMilliseconds) +
+             ",\"hashMilliseconds\":" + std::to_string(hashMilliseconds()) +
+             ",\"validationMilliseconds\":" +
+             std::to_string(validationMilliseconds) +
+             ",\"sdWrites\":" + std::to_string(sdWrites) +
+             ",\"writeBufferBytes\":" + std::to_string(writeBufferBytes) +
+             ",\"sdWriteMilliseconds\":" +
              std::to_string(sdWriteMilliseconds) +
              ",\"fileCommitMilliseconds\":" +
              std::to_string(fileCommitMilliseconds) +
@@ -669,6 +691,7 @@ bool MapStreamInstallSession::onManifest(
     return fail("operation_id","invalid map operation identity");
   closeCurrentFile(true);
   nextFileIndex_ = 0;
+  preparedDirectory_.clear();
   status_.sequence++;
   if (status_.sequence == 0)
     status_.sequence = 1;
@@ -693,6 +716,10 @@ bool MapStreamInstallSession::onManifest(
     if (!available) return fail("stream_storage_unavailable", "SD storage is busy or unavailable; try again shortly");
     if (*available < required)
       return fail("stream_sd_full", "remove a map from Maps on this Bike Computer before installing another");
+  }
+  if (prepared && status_.durableFilePrefix < status_.totalFiles) {
+    writeBuffer_.reserve(maximumWriteBufferBytes_);
+    status_.writeBufferBytes = static_cast<uint32_t>(writeBuffer_.capacity());
   }
   publishStatus();
   return prepared;
@@ -729,11 +756,14 @@ MapStreamInstallSession::onFileBegin(const MapStreamFileView &file,
   }
   const std::string destination = filePath(inactiveRoot(), file);
   currentPartPath_ = destination + ".part";
-  if (!storage_->createDirectories(dirnameOf(destination)) ||
+  const std::string directory = dirnameOf(destination);
+  if ((directory != preparedDirectory_ &&
+       !storage_->createDirectories(directory)) ||
       !storage_->removeTree(currentPartPath_)) {
     fail("stream_file_prepare", "could not prepare map file destination");
     return MapStreamFileAction::Reject;
   }
+  preparedDirectory_ = directory;
   currentFd_ = storage_->openWrite(currentPartPath_);
   if (currentFd_ < 0) {
     fail("stream_file_open", "could not open map file for writing");
@@ -758,15 +788,44 @@ bool MapStreamInstallSession::onFileData(const MapStreamFileView &,
     status_.bytesSkipped += size;
     return true;
   }
+  const uint64_t validationStarted = now_();
   if (!currentMapValidator_ || !currentMapValidator_->feed(data, size))
     return fail("stream_renderer_format",
                 "map block is not structurally valid for the renderer");
+  const uint64_t validationFinished = now_();
+  if (validationFinished >= validationStarted)
+    status_.validationMilliseconds += validationFinished - validationStarted;
+  if (writeBuffer_.capacity() == 0)
+    return writePayload(data, size);
+  while (size != 0) {
+    const size_t count =
+        std::min(size, writeBuffer_.capacity() - writeBuffer_.used);
+    std::memcpy(writeBuffer_.data() + writeBuffer_.used, data, count);
+    writeBuffer_.used += count;
+    data += count;
+    size -= count;
+    if (writeBuffer_.used == writeBuffer_.capacity() && !flushPayload())
+      return false;
+  }
+  return true;
+}
+
+bool MapStreamInstallSession::flushPayload() {
+  if (writeBuffer_.used == 0)
+    return true;
+  // Emptied first: a failed write ends this file, so nothing may be kept.
+  const size_t size = std::exchange(writeBuffer_.used, 0);
+  return writePayload(writeBuffer_.data(), size);
+}
+
+bool MapStreamInstallSession::writePayload(const uint8_t *data, size_t size) {
   const uint64_t writeStarted = now_();
   if (currentFd_ < 0 || !storage_->write(currentFd_, data, size))
     return fail("stream_file_write", "could not write map payload to SD");
   const uint64_t writeFinished = now_();
   if (writeFinished >= writeStarted)
     status_.sdWriteMilliseconds += writeFinished - writeStarted;
+  status_.sdWrites++;
   status_.bytesWritten += size;
   return true;
 }
@@ -798,6 +857,9 @@ bool MapStreamInstallSession::onFileEnd(const MapStreamFileView &file,
   currentMapValidator_.reset();
   if (currentFd_ < 0)
     return fail("stream_file_sync", "map file descriptor is unavailable");
+  // The parser has matched the whole file's SHA-256 before this callback.
+  if (!flushPayload())
+    return false;
   const uint64_t commitStarted = now_();
   const bool synced = storage_->syncFile(currentFd_);
   const bool closed = storage_->closeFile(currentFd_);
@@ -815,6 +877,7 @@ bool MapStreamInstallSession::onFileEnd(const MapStreamFileView &file,
   const uint64_t commitFinished = now_();
   if (commitFinished >= commitStarted)
     status_.fileCommitMilliseconds += commitFinished - commitStarted;
+  status_.committedFiles++;
   currentPartPath_.clear();
   currentFile_ = -1;
   status_.completedFiles = static_cast<uint32_t>(index + 1);
@@ -830,6 +893,8 @@ bool MapStreamInstallSession::onComplete(
     return fail("stream_completion_mismatch",
                 "completed map payload does not match the manifest");
   }
+  // Finalization needs the internal memory more than an empty buffer does.
+  writeBuffer_.release();
   status_.state = MapStreamInstallState::Finalizing;
   status_.currentStep = 2;
   status_.finalizationCompleted = 0;
@@ -850,6 +915,7 @@ bool MapStreamInstallSession::onComplete(
 
 void MapStreamInstallSession::onAbort(MapStreamParserError error) {
   closeCurrentFile(true);
+  writeBuffer_.release();
   if (status_.state == MapStreamInstallState::Ready ||
       status_.state == MapStreamInstallState::Failed)
     return;
@@ -1243,6 +1309,7 @@ bool MapStreamInstallSession::removeStalePartFiles(const std::string &path) {
 }
 
 void MapStreamInstallSession::closeCurrentFile(bool removePart) {
+  writeBuffer_.used = 0;
   if (currentFd_ >= 0) {
     storage_->closeFile(currentFd_);
     currentFd_ = -1;

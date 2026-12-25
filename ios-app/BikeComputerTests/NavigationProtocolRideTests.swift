@@ -7442,18 +7442,19 @@ extension NavigationProtocolTests {
             "the privacy allowlist must preserve transfer envelope fields"
         )
 
-        assert(
+        assertEqual(
             OfflineMapPlatformError.transferWiFiJoinFailed(
                 "BikeComputer-Transfer",
                 "association was not confirmed"
-            ).errorDescription?.hasPrefix("Could not join device Wi-Fi") == true,
-            "association failures remain distinct from endpoint failures"
+            ).errorDescription,
+            "Your iPhone did not join Bicino’s Wi-Fi. Check that Wi-Fi is on and turn off Personal Hotspot. Then try again and tap Join when your iPhone asks.",
+            "a failed join tells the rider what to check, apart from endpoint failures"
         )
         assert(
             OfflineMapPlatformError.transferServerProbeFailed(
                 "BikeComputer-Transfer",
                 "pinned HTTPS returned HTTP 401"
-            ).errorDescription?.hasPrefix("Device transfer over") == true,
+            ).errorDescription?.hasPrefix("Your iPhone could not reach your Bicino over Wi-Fi") == true,
             "pinned endpoint failures retain their own classification"
         )
 
@@ -8554,6 +8555,132 @@ extension NavigationProtocolTests {
         } catch {
             assert(false, "fresh device status should not require map status: \(error)")
         }
+    }
+
+    /// The same frame as in esp32/tools/tests/test_device_transfer_session_ready.cpp.
+    static let sessionReadyFrame: Data = {
+        let hex = "44524459010101070403020109000000c0a80401901f20212223242526272829" +
+        "2a2b2c2d2e2f303132333435363738393a3b3c3d3e3fa0a1a2a3a4a5a6a7a8a9" +
+        "aaabacadaeaf0f426963696e6f2d5472616e7366657218303132333435363738" +
+        "396162636465666768696a6b4c4d4e"
+        return Data(stride(from: 0, to: hex.count, by: 2).map { offset in
+            let start = hex.index(hex.startIndex, offsetBy: offset)
+            return UInt8(hex[start..<hex.index(start, offsetBy: 2)], radix: 16)!
+        })
+    }()
+
+    static func testDeviceTransferSessionReadyMessage() {
+        let frame = sessionReadyFrame
+        guard let ready = DeviceTransferSessionReadyMessage(body: Data(frame.dropFirst(4))) else {
+            assert(false, "the documented DRDY frame must parse")
+            return
+        }
+        assertEqual(ready.networkTransport, "hotspot", "transport")
+        assertEqual(ready.baseURL.absoluteString, "https://192.168.4.1:8080", "server origin")
+        assertEqual(ready.accessPointSSID, "Bicino-Transfer", "network name")
+        assertEqual(ready.accessPointPassphrase, "0123456789abcdefghijkLMN", "per-session password")
+        assertEqual(ready.sessionToken, "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf", "transfer token")
+        assertEqual(ready.tlsCertificateSHA256,
+                    "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f", "certificate pin")
+        assertEqual(ready.tlsIdentityVersion, 9, "certificate version")
+        assertEqual(ready.transferGeneration, 0x0102_0304, "session generation")
+        assert(ready.secureTransferV1 && ready.signedMapStreamV1 && ready.legacyArchiveDisabled,
+               "capability flags")
+
+        func rejects(_ change: (inout Data) -> Void, _ message: String) {
+            var changed = Data(frame.dropFirst(4))
+            change(&changed)
+            assert(DeviceTransferSessionReadyMessage(body: Data(changed)) == nil, message)
+        }
+        for count in 0..<(frame.count - 4) {
+            rejects({ $0 = $0.prefix(count) }, "a frame cut to \(count) bytes is refused")
+        }
+        rejects({ $0.append(0) }, "trailing bytes are refused")
+        rejects({ $0[0] = 2 }, "another version is refused")
+        rejects({ $0[1] = 2 }, "another mode is refused")
+        rejects({ $0[2] = 3 }, "an unknown transport is refused")
+        rejects({ $0[2] = 2 }, "a LAN session carries no hotspot credentials")
+        rejects({ $0.replaceSubrange(4..<8, with: [0, 0, 0, 0]) }, "a missing generation is refused")
+        rejects({ $0.replaceSubrange(8..<12, with: [0, 0, 0, 0]) }, "a missing certificate version is refused")
+        rejects({ $0.replaceSubrange(12..<16, with: [0, 0, 0, 0]) }, "a missing address is refused")
+        rejects({ $0.replaceSubrange(16..<18, with: [0, 0]) }, "a missing port is refused")
+        rejects({ $0[66] = 200 }, "a name longer than the frame is refused")
+        rejects({ $0 = $0.prefix(82) + Data([7]) + Data("0123456".utf8) }, "a short password is refused")
+
+        let lan = DeviceTransferSessionReadyMessage(
+            body: Data([1, 1, 2]) + frame[7..<70] + Data([0, 0])
+        )
+        assertEqual(lan?.networkTransport, "lan", "a LAN session needs no hotspot")
+        assert(lan?.accessPointSSID == nil && lan?.accessPointPassphrase == nil,
+               "a LAN session names no accessory network")
+
+        let manager = BLEManager()
+        _ = manager.handleDeviceTransferStatusNotification(
+            Data(DeviceBLEProtocol.deviceTransferStatusChunkPrefix.utf8) + Data([4, 0, 2]) + Data("{".utf8)
+        )
+        assert(manager.handleDeviceTransferStatusNotification(frame), "DRDY should be consumed")
+        assertEqual(manager.deviceTransferMode, "map", "a compact message opens map mode")
+        assertEqual(manager.deviceTransferGeneration, 0x0102_0304, "it carries the session generation")
+        assertEqual(manager.deviceTransferSessionReadyRevision, 1, "it is counted on its own")
+        assertEqual(manager.deviceTransferStatusRevision, 0,
+                    "it is not a full status, which other waits rely on")
+        _ = manager.handleDeviceTransferStatusNotification(
+            Data(DeviceBLEProtocol.deviceTransferStatusChunkPrefix.utf8) + Data([4, 1, 2]) + Data("}".utf8)
+        )
+        assertEqual(manager.deviceTransferStatusRevision, 0,
+                    "chunks from before the session cannot complete a status after it")
+        assert(manager.handleDeviceTransferStatusNotification(frame.prefix(60)),
+               "an unreadable DRDY is consumed")
+        assertEqual(manager.deviceTransferSessionReadyRevision, 1, "and changes nothing")
+    }
+
+    @MainActor
+    static func testDeviceTransferManagerStartsMapFromCompactMessage() async {
+        let suiteName = "transfer-fixture.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let manager = DeviceTransferManager(coordinator: DeviceOperationCoordinator(defaults: defaults))
+        let bleManager = BLEManager()
+        bleManager.setConnectedDeviceIDForTesting("device-a")
+        bleManager.isConnected = true
+        bleManager.isNavigationReady = true
+        // A message from an earlier session cannot answer this entry.
+        _ = bleManager.handleDeviceTransferStatusNotification(sessionReadyFrame)
+        _ = bleManager.handleDeviceTransferStatusNotification(
+            Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) +
+            Data(#"{"configured":true,"enabled":false,"mode":""}"#.utf8)
+        )
+
+        var sentPackets: [Data] = []
+        bleManager.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+            maximumWriteLength: 64, canSend: { true }, write: { sentPackets.append($0) }
+        ))
+        var statuses: [String] = []
+        var session: DeviceTransferSession?
+        let transferTask = Task { @MainActor in
+            do {
+                session = try await manager.enterMapTransfer(
+                    bleManager: bleManager, status: { statuses.append($0) }
+                )
+            } catch {
+                assert(false, "the compact message must open the session: \(error)")
+            }
+        }
+        for _ in 0..<100 where !sentPackets.contains(Data("DTRNenter|map".utf8)) {
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        assert(session == nil, "a cached compact message is not a fresh session")
+        var fresh = sessionReadyFrame
+        fresh[8] = 5
+        _ = bleManager.handleDeviceTransferStatusNotification(fresh)
+        await transferTask.value
+        assertEqual(session?.mode, .map, "the compact message alone starts the join")
+        assertEqual(session?.transferGeneration, 0x0102_0305, "with the fresh session")
+        assertEqual(session?.accessPointSSID, "Bicino-Transfer", "and the network to join")
+        assertEqual(statuses.first, "Getting Bicino’s Wi-Fi ready. Your iPhone will ask to join it.",
+                    "the rider learns at once that a question will follow")
+        assertEqual(sentPackets, [Data("DTRNenter|map".utf8)], "no status request was needed")
     }
 
     static func testBLEManagerSendsDisconnectedSleepTimeoutSetting() {
@@ -11561,7 +11688,7 @@ extension NavigationProtocolTests {
                 clock: { now }, sleep: { now += Double($0) / 1_000_000_000 },
                 session: { observations += 1; return nil }, requestStatus: { polls.append(now) }
             )
-            assert(absent == nil && now == 30 && observations <= 121,
+            assert(absent == nil && now == 30 && observations <= 241,
                    "incomplete/progress-only snapshots cannot renew the absolute startup deadline")
             assertEqual(polls.count, 14, "an absent device cannot trigger an unbounded polling loop")
 

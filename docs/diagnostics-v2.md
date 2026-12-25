@@ -534,6 +534,23 @@ elapsed/remaining time. `metricsAvailable` and `transactionCount` distinguish
 missing URLSession metrics from observed connection/TLS fields; absent metrics
 must not be interpreted as proof that no network load occurred.
 
+To split the wait before a map upload, read these records in order. Each
+`durationMs` counts from the point named here.
+
+| Record | Counts from | Meaning |
+| --- | --- | --- |
+| `transfer_requested` | - | The rider's request reached the transfer manager. |
+| `session_ready` | `transfer_requested` | The session arrived; `origin` is `compact` (`DRDY`) or `full_status` (`DSTS`). |
+| `wifi_apply`, phase `requested` | `transfer_requested` | iOS was asked to join. A retry counts from the same request. |
+| `wifi_apply`, phase `prompt_shown` | `requested` | The app became inactive: iOS's own time before its Join message. |
+| `wifi_apply`, phase `prompt_closed` | `requested` | The app became active again; the difference is the rider's time. |
+| `wifi_apply`, phase `returned` | `requested` | iOS answered. |
+| `wifi_observation` | `returned` | Time until the phone was seen on the network, or gave up. |
+
+The Join message belongs to iOS, so the app only sees itself become inactive.
+Control Center, a call or another alert during the wait looks the same. Missing
+prompt phases mean that iOS did not ask or that the app was already inactive.
+
 Firmware `wifi.readiness` records driver-start return separately from AP_START,
 netif-up, configured address, DHCP server status/error and actual listener state.
 `wifi.events` carries boot-lifetime AP start/stop, client join/leave and IP-lease
@@ -693,6 +710,32 @@ authenticated owner link while a transfer session is enabled and when it ends;
 a link that has yet to authenticate keeps the phone's own parameters, and a new link is recognised by its connect time, not only its NimBLE handle (handles are reused). A transfer that still ends with
 "connection ended after N of M bytes (network error -1005)" on the phone
 therefore pairs with an `expired` grace or with a non-transfer mode.
+
+### Where a map upload spends its time
+
+Each map stream request ends with one `transfer map_stream_timing` record per
+`phase`, also when the upload was interrupted. A closed connection ends the request at
+once and adds no waiting time; a silent one ends it after ten seconds. The same values are in the
+`timings` object of the authenticated map status and, on builds with serial
+output, in `MAP_TRANSFER_TIMING` lines.
+
+| `phase` | `durationMs` | Other fields |
+| --- | --- | --- |
+| `total` | The whole body, from the first read to the last | `bytes` payload, `minimumFreeBytes` and `minimumLargestBytes` internal memory sampled during the upload, `queueBytes` the card write buffer (0 = direct writes) |
+| `network_wait` | Waiting for the socket, including the rest of a partly received TLS record | `eventCount` socket reads, `maximumGapMs` longest time without a byte, `bytes` received ciphertext |
+| `decrypt` | TLS decryption | `bytes` as above |
+| `hash` | SHA-256, manifest parsing and copies: what the parser took beyond the phases below. On a resumed upload also reading back the files that were already installed | `bytes` payload |
+| `validate` | Renderer format validation | `bytes` written payload |
+| `sd_write` | Writing payload to the card | `eventCount` writes, `bytes` |
+| `file_commit` | fsync, close, rename and directory sync | `eventCount` files written by this upload |
+| `checkpoint` | Resume journal | |
+
+The phases run one after another in the transfer task, so their sum is close to
+`total`. The network stack keeps receiving during the other phases, up to one
+TCP receive window, which `network_wait` therefore does not show. The device
+only receives, so lwIP measures no round trip. When `network_wait` dominates,
+the receive window divided by the measured speed is an upper bound for it.
+Finalization and activation follow later and are not part of `total`.
 
 ## I2C retry attribution on remote-debug firmware
 

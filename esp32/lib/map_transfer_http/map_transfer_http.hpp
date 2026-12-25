@@ -146,6 +146,7 @@ private:
   uint8_t libraryRetryStreak_ = 0;
   void scheduleLibraryRetry(uint32_t baseMs);
   void discardIdleLibraryRefreshLocked(const char *code);
+  void queueLibraryRefreshLocked();
   bool libraryShuttingDown_ = false;
   bool libraryRetryPending();
   uint64_t libraryAutomaticBlock_ = 0;
@@ -284,7 +285,7 @@ private:
   std::string libraryNoFallbackSession_;
   bool libraryFileCheckSubmitted_ = false;
   bool libraryFileCheckStale_ = false; // Its slice must drop what it has read.
-  bool libraryRefreshInterrupted_ = false;
+  bool libraryRefreshOwed_ = false;
   bool libraryIndexSaved_ = false; // Storage worker only.
   std::string libraryScanPolicyError_;
   firmware_update::DeviceOperationOwner *operationOwner_ = nullptr;
@@ -306,6 +307,14 @@ private:
       const device_transfer::HttpRequest &request) override;
   bool handleInstallStream(const device_transfer::HttpRequest &request,
                            device_transfer::TransferClient &client);
+  // Lowest internal memory seen while one upload was running.
+  struct StreamMemoryLow {
+    size_t freeBytes = SIZE_MAX;
+    size_t largestBytes = SIZE_MAX;
+    void sample();
+  };
+  void recordStreamTiming(const MapStreamInstallSnapshot &snapshot,
+                          const StreamMemoryLow &memory, uint64_t networkBytes);
   void handleStatus(device_transfer::TransferClient &client);
   bool sendJson(device_transfer::TransferClient &client, int status, const std::string &body);
   void sendError(device_transfer::TransferClient &client, int status, const std::string &code,

@@ -344,6 +344,7 @@ enum DeviceBLEProtocol {
     static let deviceTransferControlPrefix = "DTRN"
     static let deviceTransferStatusPrefix = "DSTS"
     static let deviceTransferStatusChunkPrefix = "DSTC"
+    static let deviceTransferSessionReadyPrefix = "DRDY"
     static let rendererMetricsRequestPrefix = "RDMS"
     static let rendererMetricsResponsePrefix = "RDMT"
     static let rendererMetricsChunkPrefix = "RDMC"
@@ -1346,6 +1347,9 @@ class BLEManager: NSObject, ObservableObject {
     @Published private(set) var diagnosticsCaptureStatus: DiagnosticsCaptureStatus?
     @Published private(set) var diagnosticsLiveTail: DiagnosticsFirmwareLiveTail?
     @Published private(set) var deviceTransferStatusRevision: UInt64 = 0
+    /// Counts compact session messages. They fill in only the session fields,
+    /// so they never count as a fresh device status.
+    private(set) var deviceTransferSessionReadyRevision: UInt64 = 0
     @Published private(set) var deviceTransferResourceSnapshot:
         DeviceTransferResourceSnapshot?
     @Published private(set) var deviceTransferWiFiStartFailure:
@@ -8675,6 +8679,7 @@ class BLEManager: NSObject, ObservableObject {
         deviceTransferLastErrorMessage = nil
         deviceTransferLastErrorSequence = nil
         deviceTransferStatusRevision = 0
+        deviceTransferSessionReadyRevision = 0
         deviceTransferResourceSnapshot = nil
         deviceTransferWiFiStartFailure = nil
         firmwareMaintenanceActive = false
@@ -13762,11 +13767,46 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         if prefix == DeviceBLEProtocol.deviceTransferStatusChunkPrefix {
             return handleDeviceTransferStatusChunk(data)
         }
+        if prefix == DeviceBLEProtocol.deviceTransferSessionReadyPrefix {
+            applyDeviceTransferSessionReady(Data(data.dropFirst(4)))
+            return true
+        }
         guard prefix == DeviceBLEProtocol.deviceTransferStatusPrefix else {
             return false
         }
 
         return applyDeviceTransferStatusBody(Data(data.dropFirst(4)))
+    }
+
+    /// The compact message leaves out everything but the session itself. A
+    /// full status follows it and remains the only source of the rest.
+    private func applyDeviceTransferSessionReady(_ body: Data) {
+        guard let ready = DeviceTransferSessionReadyMessage(body: body) else {
+            log("Ignored an unreadable device transfer session message")
+            return
+        }
+        // Chunks composed before the session was ready describe older state.
+        deviceTransferStatusChunkTransferID = nil
+        deviceTransferStatusChunkCount = 0
+        deviceTransferStatusChunks.removeAll(keepingCapacity: true)
+        deviceTransferMode = "map"
+        deviceTransferBaseURL = ready.baseURL
+        deviceTransferAccessPointSSID = ready.accessPointSSID
+        deviceTransferAccessPointPassphrase = ready.accessPointPassphrase
+        deviceTransferNetworkTransport = ready.networkTransport
+        deviceTransferNetworkSSID = ready.accessPointSSID
+        deviceTransferUsedHotspotFallback = false
+        deviceTransferHotspotFallbackReason = nil
+        deviceTransferSessionToken = ready.sessionToken
+        deviceTransferGeneration = ready.transferGeneration
+        deviceTransferTLSIdentityVersion = ready.tlsIdentityVersion
+        deviceTransferTLSCertificateSHA256 = ready.tlsCertificateSHA256
+        supportsSecureDeviceTransferV1 = ready.secureTransferV1
+        supportsSignedMapStreamV1 = ready.signedMapStreamV1
+        deviceTransferLegacyArchivePolicy =
+            ready.legacyArchiveDisabled ? "disabled" : nil
+        deviceTransferSessionReadyRevision &+= 1
+        log("Device transfer session is ready")
     }
 
     private func handleDeviceTransferStatusChunk(_ data: Data) -> Bool {

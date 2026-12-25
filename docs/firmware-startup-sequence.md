@@ -48,6 +48,10 @@ Boot and runtime activation share `activateVectorMapFolderOnStorageOwner()`.
 It probes one block and the block/font contract, then switches the renderer
 root on the same storage owner.
 
+- Before the probe, the renderer frees the shown map's cached blocks and
+  decoded glyph bitmaps: beside a dense city there would be too little PSRAM to
+  read the new map. The frame on the display stays. If the new map is refused,
+  the next draw loads the old blocks again.
 - The probe hands its validated street-label font to the root switch instead
   of validating the same file twice.
 - The font's glyph index is read in 16 KiB batches instead of one read per
