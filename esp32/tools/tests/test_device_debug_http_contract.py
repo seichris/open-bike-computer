@@ -620,6 +620,21 @@ class DeviceDebugHttpContractTests(unittest.TestCase):
         ]
         self.assertIn("disp_rotation_buf != nullptr", readiness)
 
+    def test_strips_turn_a_whole_frame_only_for_a_reader(self):
+        flush = PANEL[
+            PANEL.index("void my_disp_flush") :
+            PANEL.index("// TOUCH DRIVER")
+        ]
+        gate = flush.index("captureWanted() || panel_video::capturing()")
+        # Nothing may be offered that was not turned first.
+        self.assertLess(gate, flush.index("lv_draw_sw_rotate("))
+        self.assertLess(flush.index("lv_draw_sw_rotate("),
+                        flush.index("offerPanelFrame("))
+        self.assertEqual(flush.count("offerPanelFrame("), 1)
+        self.assertEqual(flush.count("panel_video::offer("), 1)
+        # Other images do not spend a second full frame of PSRAM on it.
+        self.assertIn("bufSize, kSentInStrips && DEVICE_REMOTE_DEBUG,", PANEL)
+
     def test_physical_override_survives_pointer_mutex_contention(self):
         sample = INPUT[
             INPUT.index("PointerSample PointerInputRuntime::sample") :

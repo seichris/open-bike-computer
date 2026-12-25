@@ -36,6 +36,7 @@
 #include "../../tft/tft.hpp"
 #include "../../gui/src/guiLayout.hpp"
 #include "../../gui/src/navigationContentMode.hpp"
+#include "../../panel/panel_send_gate.hpp"
 #include "../../power_management/power_management.hpp"
 #include "../../power_metrics/power_metrics.hpp"
 #include "../../renderer_diagnostics/renderer_diagnostics.hpp"
@@ -193,6 +194,12 @@ bool shouldCancelMapRenderWork() {
         runtime_watchdog_diagnostics::heartbeat(
             runtime_watchdog_diagnostics::Role::MapRender,
             gMapRenderActiveSequence.load(std::memory_order_relaxed));
+        vTaskDelay(pdMS_TO_TICKS(1));
+        gMapRenderLastIdleReleaseUs = micros();
+      }
+      // A frame on its way to the panel is read from PSRAM as it goes. Drawing
+      // there at the same time made some frames late enough to tear.
+      while (panel_send_gate::sending.load(std::memory_order_acquire)) {
         vTaskDelay(pdMS_TO_TICKS(1));
         gMapRenderLastIdleReleaseUs = micros();
       }

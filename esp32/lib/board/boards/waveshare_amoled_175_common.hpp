@@ -34,6 +34,8 @@ constexpr uint8_t d0 = 4;
 constexpr uint8_t d1 = 5;
 constexpr uint8_t d2 = 6;
 constexpr uint8_t d3 = 7;
+// LCD_TE: high in the pause between two scans of the panel.
+constexpr uint8_t tearingEffect = 13;
 // Arduino_CO5300 panel gap (column offset 1) from the vendor examples.
 constexpr uint8_t columnOffset = 6;
 // waveshare_board::display rotation index the firmware starts with, and
@@ -43,6 +45,9 @@ constexpr bool rotation90Enabled = true;
 // RGB565 colour panel that animates at the LVGL frame rate.
 constexpr bool monochrome = false;
 constexpr bool animations = true;
+// Frames go through a block of internal memory that a map upload can borrow
+// from (panel_strip_sender.hpp).
+constexpr bool lendsUploadMemory = true;
 }  // namespace display
 
 namespace i2c {

@@ -2183,6 +2183,7 @@ bool MapTransferHttpServer::handleInstallStream(
     return true;
   }
   receiver->setFreeSpaceProbe(streamStorageSpaceProbe_);
+  receiver->setWriteMemoryLoan(streamWriteMemoryLoan_);
   // One read takes at most the rest of one TLS record. PSRAM is enough here:
   // the installer copies payload into its own card write buffer.
   constexpr size_t kReceiveBufferBytes = 4096;
