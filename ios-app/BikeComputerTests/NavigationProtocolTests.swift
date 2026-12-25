@@ -903,6 +903,9 @@ struct NavigationProtocolTests {
         }
         if CommandLine.arguments.contains("--map-operation-recovery-only") {
             await testUnknownInstalledMapRetryBypassesSelection()
+            await testMapTransferOutcomeBelongsToItsOwnMap()
+            testMapTransferBeforeUploadIsNotPendingAfterRestart()
+            await testRecoveredInstalledMapKeepsOtherMapsRecord()
             testOfflineMapManagerKeepsLegacyBindingAcrossSameBootReconnect()
             testOfflineMapManagerRecoversDurableOperationIndependentlyOfSummary()
             await testOfflineMapManagerRetiresOnlyFencedUnavailablePrecommit()
@@ -1248,6 +1251,9 @@ struct NavigationProtocolTests {
         await testOtherManagersSerializeWithPassiveMapCleanup()
         await testTerminalJournalCleanupConvergesFromFreshIdleStatus()
         await testUnknownInstalledMapRetryBypassesSelection()
+        await testMapTransferOutcomeBelongsToItsOwnMap()
+        testMapTransferBeforeUploadIsNotPendingAfterRestart()
+        await testRecoveredInstalledMapKeepsOtherMapsRecord()
         testOfflineMapManagerResendsUnobservedLegacyResult()
         testOfflineMapManagerKeepsLegacyBindingAcrossSameBootReconnect()
         testOfflineMapManagerReconcilesInterruptedActivation()
