@@ -4348,6 +4348,18 @@ bool MapTransferInstaller::canReturnTo(const ActiveMapSelection &selection) cons
       contentsState(selection.root) != root_state::ContentsState::Damaged;
 }
 
+// What the card says about a map that is about to be selected: nothing when its
+// contents are proven, otherwise that the full read is still owed.
+InstallStatus MapTransferInstaller::recordContentsCheck(const InstalledMap &map,
+                                                        bool contentsProven) const {
+  if (contentsProven ? clearContentsMarker(map.root)
+                     : map.contents == root_state::ContentsState::Pending ||
+                           writeContentsMarker(map.root, root_state::kContentsPending))
+    return {true, "recorded", ""};
+  noteStorageWriteFailure("contents_marker", 0);
+  return fail("library_selection", "map selection could not be recorded");
+}
+
 InstallStatus MapTransferInstaller::selectInstalledMap(
     const std::string &sessionId, const std::string &receipt, bool contentsProven) const {
   if (hasInterruptedActivation()) return fail("library_busy", "map activation needs recovery");
@@ -4371,13 +4383,9 @@ InstallStatus MapTransferInstaller::selectInstalledMap(
     contentsProven = true;
   }
   // Before the pointer moves, so that no power cut can lose what is owed.
-  if (contentsProven ? !clearContentsMarker(w->map.root)
-                     : w->map.contents != root_state::ContentsState::Pending &&
-                           !writeContentsMarker(w->map.root, root_state::kContentsPending)) {
-    noteStorageWriteFailure("contents_marker", 0);
-    return fail("library_selection", "map selection could not be recorded");
-  }
-  return switchToInstalledMap(w->map, targetMetadata(w->manifest), w->previous);
+  status = recordContentsCheck(w->map, contentsProven);
+  if (!status.ok) return status;
+  return switchToInstalledMap(w->map, w->manifest, w->previous);
 }
 
 InstallStatus MapTransferInstaller::leaveDamagedMap(
@@ -4397,26 +4405,28 @@ InstallStatus MapTransferInstaller::leaveDamagedMap(
   if (!canReturnTo(target) || !readCompleteMap(target.sessionId, w->map, w->manifest).ok ||
       w->map.mapId != target.mapId)
     return fail("library_no_fallback", "no intact map to go back to");
-  if (w->map.contents != root_state::ContentsState::Pending &&
-      !writeContentsMarker(w->map.root, root_state::kContentsPending)) {
-    noteStorageWriteFailure("contents_marker", 0);
-    return fail("library_selection", "map selection could not be recorded");
-  }
+  status = recordContentsCheck(w->map, false);
+  if (!status.ok) return status;
   // The damaged map becomes the previous one. If the renderer refuses the
   // other map, its rollback names what is still on screen.
-  status = switchToInstalledMap(w->map, targetMetadata(w->manifest), shown);
+  status = switchToInstalledMap(w->map, w->manifest, shown);
   if (!status.ok) return status;
   return readActiveMap(shown);
 }
 
 InstallStatus MapTransferInstaller::switchToInstalledMap(
-    const InstalledMap &map, const MapTargetMetadata &target,
+    const InstalledMap &map, const MapManifest &manifest,
     const ActiveMapSelection &previous) const {
-  struct Workspace { ActiveMapSelection next, actual; };
-  const auto w = makeActivationWorkspace<Workspace>();
+  // The metadata is built in place, off this task's small stack.
+  struct Workspace {
+    explicit Workspace(const MapManifest &source) : target(targetMetadata(source)) {}
+    MapTargetMetadata target;
+    ActiveMapSelection next, actual;
+  };
+  const auto w = makeActivationWorkspace<Workspace>(manifest);
   auto &next = w->next;
   next.mapId = map.mapId; next.sessionId = map.sessionId; next.root = map.root;
-  next.target = target;
+  next.target = std::move(w->target);
   if (!map.signedManifestReceipt.empty()) {
     next.manifestReceipt = map.manifestReceipt; next.signedManifestReceipt = map.signedManifestReceipt;
   }

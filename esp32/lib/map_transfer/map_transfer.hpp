@@ -500,9 +500,11 @@ private:
   FileContents readFileContents(ContentsCheck &check, const InventoryYield &shouldYield) const;
   bool writeContentsMarker(const std::string &root, const char *text) const;
   bool clearContentsMarker(const std::string &root) const;
+  __attribute__((noinline)) InstallStatus recordContentsCheck(
+      const InstalledMap &map, bool contentsProven) const;
   bool canReturnTo(const ActiveMapSelection &selection) const;
   __attribute__((noinline)) InstallStatus switchToInstalledMap(
-      const InstalledMap &map, const MapTargetMetadata &target,
+      const InstalledMap &map, const MapManifest &manifest,
       const ActiveMapSelection &previous) const;
   InstallStatus readCompleteMap(const std::string &sessionId, InstalledMap &map,
                                 MapManifest &manifest) const;
