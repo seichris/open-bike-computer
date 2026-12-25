@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <mbedtls/net_sockets.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -35,6 +36,15 @@ struct HttpResponseWriteDiagnostics {
   uint32_t activeTlsWriteUs = 0;
   uint32_t noProgressWaitMs = 0;
   uint32_t intentionalDelayMs = 0;
+};
+
+// Time spent waiting for the socket, separate from TLS decryption. A read of
+// one TLS record can wait several times for the rest of that record.
+struct TransferReceiveStats {
+  uint64_t waitUs = 0;
+  uint32_t longestWaitUs = 0; // Longest time without a received byte.
+  uint32_t reads = 0;
+  uint64_t bytes = 0;
 };
 
 enum class TransferTlsFailureStage : uint8_t {
@@ -162,6 +172,12 @@ public:
   bool begin(WiFiClient &accepted, const TransferTlsIdentity &identity,
              uint32_t handshakeTimeoutMs = 5000);
   int available();
+  // Blocks until the socket has data, was closed, or the time is over. Call it
+  // after available() returned 0. It never returns at once without a cause, so
+  // a polling caller cannot starve lower-priority tasks.
+  void waitReadable(uint32_t timeoutMs);
+  void resetReceiveStats() { receive_.gapUs = 0; receive_.stats = {}; }
+  const TransferReceiveStats &receiveStats() const { return receive_.stats; }
   int read();
   int read(uint8_t *buffer, size_t length);
   size_t write(const uint8_t *buffer, size_t length);
@@ -234,6 +250,24 @@ public:
   explicit operator bool() { return connected() != 0; }
 
 private:
+  // The TLS library's transport callback context. Its socket functions cast it
+  // to their own context, which therefore has to be the first member.
+  struct ReceiveContext {
+    mbedtls_net_context socket{-1};
+    uint32_t gapUs = 0; // Waited since the last received byte.
+    TransferReceiveStats stats;
+    void noteWait(uint32_t elapsedUs, size_t received) {
+      stats.waitUs += elapsedUs;
+      gapUs += elapsedUs;
+      if (gapUs > stats.longestWaitUs) stats.longestWaitUs = gapUs;
+      if (received == 0) return;
+      gapUs = 0;
+      stats.reads++;
+      stats.bytes += received;
+    }
+  };
+  static int receiveFromSocket(void *context, unsigned char *buffer, size_t length);
+  ReceiveContext receive_;
   WiFiClient socketOwner_;
   esp_tls *tls_ = nullptr;
   int socket_ = -1;
