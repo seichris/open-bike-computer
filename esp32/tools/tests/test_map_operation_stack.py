@@ -261,6 +261,11 @@ int main() {
                 (('finalizeOperation',), 1024),
                 (('readMapLibrary',), 768),
                 (('selectInstalledMap',), 1024),
+                (('switchToInstalledMap',), 512),
+                (('leaveDamagedMap',), 512),
+                (('resumeContentsCheck',), 768),
+                (('openContentsCheck',), 512),
+                (('readFileContents',), 512),
                 (('removeInstalledMap',), 1536),
                 (('installedMapCovers',), 512),
                 (('mapRootHasBlock',), 512),
@@ -283,7 +288,8 @@ int main() {
                     f'MapTransferInstaller::{method}(',
                 ))
 
-            reader = installed_reader_frame('readInstalledMap')
+            reader = (installed_reader_frame('readInstalledMap') +
+                      installed_reader_frame('readCompleteMap'))
             metadata = installed_reader_frame('readInstalledMapMetadata')
             availability = installed_reader_frame('finishInstalledMapAvailability')
             self.assertLessEqual(reader + max(metadata, availability), 1024,

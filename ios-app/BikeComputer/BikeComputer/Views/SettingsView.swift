@@ -1523,6 +1523,7 @@ private struct SavedMapsSettingsSection: View {
         }
         .onChange(of: bleManager.deviceMapLibrary) { library in
             manager.updateDeviceMapLibrary(library)
+            manager.reconcileLastTransfer(bleManager: bleManager)
         }
         .onChange(of: bleManager.mapTransferActiveMapId) { _ in
             manager.reconcileLastTransfer(bleManager: bleManager)

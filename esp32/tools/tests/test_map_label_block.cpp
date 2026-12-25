@@ -86,7 +86,60 @@ static std::vector<uint8_t> fixture(uint8_t version = 3, uint8_t kind = 0,
   return data;
 }
 
+// Checks a block against its font the way an install does: as a stream.
+static bool streamed(const std::vector<uint8_t> &data, size_t chunk,
+                     map_block_format::LabelReferences &references) {
+  references.reset();
+  map_block_format::StreamValidator validator("block.fmb", &references);
+  for (size_t offset = 0; offset < data.size(); offset += chunk)
+    if (!validator.feed(data.data() + offset, std::min(chunk, data.size() - offset)))
+      return false;
+  return validator.finish();
+}
+
+// The streamed check and the renderer's decoder accept the same blocks and
+// report the same references: every byte of the label sections is changed in
+// turn, under a correct checksum.
+static void testStreamedReferencesMatchTheDecoder() {
+  static map_block_format::LabelReferences references;
+  const auto valid = fixture(3, 1, 2, 7);
+  const auto parsed = map_block_format::ValidatedBlock::parse(valid.data(), valid.size());
+  assert(parsed);
+  size_t accepted = 0, rejected = 0, inconsistent = 0;
+  for (uint8_t type = 1; type <= 3; ++type) {
+    const auto section = parsed->section(static_cast<map_block_format::SectionType>(type));
+    for (size_t offset = section.offset; offset < section.offset + section.length; ++offset) {
+      for (int value = 0; value < 256; ++value) {
+        auto data = valid;
+        data[offset] = static_cast<uint8_t>(value);
+        const std::vector<uint8_t> changed(
+            data.begin() + section.offset,
+            data.begin() + section.offset + section.length);
+        std::vector<uint8_t> checksum;
+        append32(checksum, crc32(changed));
+        std::copy(checksum.begin(), checksum.end(),
+                  data.begin() + 31 + 8 + (type - 1) * 16 + 12);
+        map_label_block::Block block;
+        const bool decoded = map_label_block::decode(data.data(), data.size(), 1, block);
+        assert(streamed(data, 5, references) == decoded);
+        if (!decoded) {
+          ++rejected;
+          inconsistent += map_block_format::validate(data.data(), data.size());
+          continue;
+        }
+        ++accepted;
+        assert(references.profileFingerprint == block.profileFingerprint);
+        assert(references.highestGlyphId == block.highestGlyphId);
+        assert(references.highestLanguageId == block.highestLanguageId);
+      }
+    }
+  }
+  // The change set covers blocks only the reference check refuses.
+  assert(accepted > 1000 && rejected > 1000 && inconsistent > 0);
+}
+
 int main() {
+  testStreamedReferencesMatchTheDecoder();
   const auto data = fixture();
   map_label_block::Block block;
   std::string error;

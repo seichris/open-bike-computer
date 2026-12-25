@@ -410,6 +410,41 @@ bool HttpTransferServer::isSessionEnabled() const {
   return enabled;
 }
 
+SessionStart HttpTransferServer::sessionStart(SessionReady &ready) const {
+  lockState();
+  const bool enabled = enabled_;
+  const bool listening = sessionListening_;
+  const bool hotspot = startedAp_;
+  NetworkOperationOwner *networkOwner = networkOperationOwner_;
+  ready.port = port_;
+  ready.transferGeneration = transferGeneration_;
+  ready.sessionToken = sessionToken_;
+  ready.ssid = hotspot ? apSsid_ : "";
+  ready.passphrase = hotspot ? apPassphrase_ : "";
+  unlockState();
+  if (!enabled)
+    return SessionStart::Stopped;
+  if (!listening || networkOwner == nullptr)
+    return SessionStart::Starting;
+  ready.transport =
+      hotspot ? SessionTransport::Hotspot : SessionTransport::Lan;
+  const IPAddress address(hotspot ? networkOwner->accessPointIPAddress()
+                                  : networkOwner->stationIPAddress());
+  for (size_t index = 0; index < ready.address.size(); ++index)
+    ready.address[index] = address[index];
+  lockTlsIdentity();
+  ready.tlsCertificateSha256 = tlsIdentityStore_.active().certificateSha256;
+  ready.tlsIdentityVersion = tlsIdentityStore_.active().version;
+  unlockTlsIdentity();
+  // The same values status() reports for a session with a valid identity.
+  ready.secureTransferV1 =
+      ready.tlsIdentityVersion != 0 &&
+      validTlsCertificateSha256(ready.tlsCertificateSha256);
+  ready.signedMapStreamV1 = true;
+  ready.legacyArchiveDisabled = true;
+  return SessionStart::Ready;
+}
+
 bool HttpTransferServer::suspendFirmwareAuthenticatedBleSession() {
   lockState();
   if (!enabled_ || commitBoundary_.active()) {
@@ -647,6 +682,7 @@ bool HttpTransferServer::setEnabled(bool enabled, std::string mode) {
 #endif
         startedAp_ = false;
         startedStation_ = false;
+        sessionListening_ = false;
         hotspotFallback_ = false;
         hotspotFallbackReason_.clear();
         networkTransport_ = "starting";
@@ -975,6 +1011,9 @@ bool HttpTransferServer::startNetwork() {
   observeResources("network_ready");
   if (firmware_maintenance::active())
     firmware_maintenance::setStage(firmware_maintenance::Stage::Ready);
+  lockState();
+  sessionListening_ = true;
+  unlockState();
   signalStatusChanged();
   return true;
 }

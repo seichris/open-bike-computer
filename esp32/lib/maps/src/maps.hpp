@@ -618,6 +618,8 @@ private:
   map_probe_diagnostics::Result
   probeVectorMapFolderOnStorageOwner(const std::string &folder,
                                      map_font_asset::Asset *validatedFont = nullptr);
+  // Deletes every cached block of the shown map; the next draw loads them.
+  void dropCachedBlocks();
   bool switchVectorMapFolderOnStorageOwner(
       const std::string &folder, map_font_asset::Asset *validatedFont = nullptr,
       uint8_t probedBlockVersion = 0);

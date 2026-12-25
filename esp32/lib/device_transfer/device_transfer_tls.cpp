@@ -20,8 +20,10 @@
 #include <array>
 #include <cerrno>
 #include <climits>
+#include <cstddef>
 #include <cstring>
 #include <limits>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -671,9 +673,42 @@ bool TransferClient::begin(WiFiClient &accepted,
     socketOwner_.stop();
     return false;
   }
+  // Same socket functions as the TLS library installed, with the time spent
+  // waiting for the peer measured separately from decryption.
+  receive_ = {};
+  receive_.socket.fd = socket_;
+  auto *context =
+      static_cast<mbedtls_ssl_context *>(esp_tls_get_ssl_context(tls_));
+  if (context != nullptr)
+    mbedtls_ssl_set_bio(context, &receive_, mbedtls_net_send,
+                        &TransferClient::receiveFromSocket, nullptr);
   connected_ = true;
   interruptLease_.publish(socket_);
   return true;
+}
+
+int TransferClient::receiveFromSocket(void *context, unsigned char *buffer,
+                                      size_t length) {
+  static_assert(std::is_standard_layout<ReceiveContext>::value &&
+                    offsetof(ReceiveContext, socket) == 0,
+                "the TLS socket functions read their own context first");
+  auto &receive = *static_cast<ReceiveContext *>(context);
+  const uint32_t startedUs = micros();
+  const int result = mbedtls_net_recv(context, buffer, length);
+  receive.noteWait(micros() - startedUs,
+                   result > 0 ? static_cast<size_t>(result) : 0);
+  return result;
+}
+
+void TransferClient::waitReadable(uint32_t timeoutMs) {
+  const uint32_t startedUs = micros();
+  int ready = -1;
+  pollfd descriptor{socket_, POLLIN, 0};
+  if (connected_ && socket_ >= 0)
+    ready = ::poll(&descriptor, 1, static_cast<int>(timeoutMs));
+  if (ready < 0 || (ready > 0 && (descriptor.revents & POLLIN) == 0))
+    vTaskDelay(std::max<TickType_t>(1, pdMS_TO_TICKS(1)));
+  receive_.noteWait(micros() - startedUs, 0);
 }
 
 int TransferClient::available() {

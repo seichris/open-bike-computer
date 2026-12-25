@@ -28,6 +28,8 @@ public:
   bool finish();
   bool failed() const { return failed_; }
   const Metadata &metadata() const { return metadata_; }
+  // Complete, like metadata(), once finish() accepted the file.
+  const std::array<std::string, kMaximumLanguages> &languages() const { return languages_; }
 
 private:
   enum class State { Header, Languages, Faces, Index, Payload, Complete };

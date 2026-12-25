@@ -1390,6 +1390,7 @@ nonisolated enum OfflineMapPlatformError: LocalizedError {
     case firmwareMapStreamUnsupported
     case mapStreamCompatibilityRejected(MapInstallProtocolRejection)
     case backgroundMapUploadInProgress
+    case mapUploadInterrupted
     case mapActivationFailed(String)
     case deviceMapLibraryCommandFailed(String)
     case transferWiFiJoinFailed(String, String)
@@ -1446,15 +1447,20 @@ nonisolated enum OfflineMapPlatformError: LocalizedError {
             }
         case .backgroundMapUploadInProgress:
             return String(localized: "Another map upload is already in progress. Wait for it to finish before transferring a different map.")
+        case .mapUploadInterrupted:
+            return String(localized: "The connection to your Bicino was lost during the upload. The maps already on it are unchanged. Upload this map again.")
         case .mapActivationFailed(let message):
             return MapActivationFailureText.readable(for: message) ??
                 String(localized: "Map activation failed: \(message)")
         case .deviceMapLibraryCommandFailed(let message):
             return message
-        case .transferWiFiJoinFailed(let ssid, let message):
-            return String(localized: "Could not join device Wi-Fi \(ssid): \(message)")
-        case .transferServerProbeFailed(let ssid, let message):
-            return String(localized: "Device transfer over \(ssid) failed: \(message)")
+        case .transferWiFiJoinFailed:
+            // The transfer diagnostics keep the platform error and its code.
+            return String(localized: "Your iPhone did not join Bicino’s Wi-Fi. Check that Wi-Fi is on and turn off Personal Hotspot. Then try again and tap Join when your iPhone asks.")
+        case .transferServerProbeFailed:
+            // The associated values are for the log: they name the network and
+            // the transport error.
+            return String(localized: "Your iPhone could not reach your Bicino over Wi-Fi. Keep Bicino nearby and try again.")
         case .invalidPack(let message):
             return String(localized: "Invalid map pack: \(message)")
         case .unsupportedPackCompression(let path):
@@ -1543,6 +1549,25 @@ nonisolated enum OfflineMapPlatformError: LocalizedError {
             }
             return String(localized: "Map server returned \(status): \(body)")
         }
+    }
+}
+
+/// What the rider reads when a map action fails: one plain sentence, never an
+/// error domain, a code or an address.
+nonisolated enum OfflineMapErrorText {
+    static func riderMessage(for error: Error) -> String {
+        if let description = (error as? LocalizedError)?.errorDescription { return description }
+        let nsError = error as NSError
+        let description = nsError.localizedDescription
+        // iOS describes a cancelled request with the bare word "cancelled", and
+        // an error without its own text by naming the domain and the code.
+        let isReadable = !description.contains(nsError.domain) && !description.contains("://")
+        if nsError.domain == NSURLErrorDomain {
+            return isReadable && nsError.code != NSURLErrorCancelled ? description
+                : String(localized: "The connection was interrupted. Try again.")
+        }
+        return isReadable ? description
+            : String(localized: "This map action did not finish. Try again.")
     }
 }
 
@@ -1876,9 +1901,9 @@ nonisolated struct DeviceMapLibrary: Codable, Equatable, Sendable {
     var commandID: String? = nil
     var commandError: String? = nil
     var coverage: DeviceMapCoverage? = nil
-    /// False while the Bicino still compares the files of the listed maps with
-    /// their manifests. The list is usable meanwhile: the Bicino verifies every
-    /// file of a map again before it uses that map.
+    /// False while the Bicino still compares the file sizes of the listed maps
+    /// with their manifests. The list is usable meanwhile: the Bicino checks a
+    /// map again when it is selected and reads it in full afterwards.
     var filesChecked: Bool? = nil
     var isComplete: Bool { known && !busy && isValid && (offset ?? 0) == 0 && maps.count == (total ?? maps.count) }
     var isValid: Bool {
@@ -1898,6 +1923,14 @@ nonisolated struct DeviceMapLibrary: Codable, Equatable, Sendable {
         guard isComplete, !manifestReceipt.isEmpty else { return nil }
         return maps.first { $0.isAvailable && $0.mapID == mapID && $0.manifestReceipt == manifestReceipt &&
             $0.signedManifestReceipt == signedManifestReceipt }
+    }
+    /// Whether the Bicino completed the installation of this exact signed map
+    /// and shows it. A signed map's session ID is its signed manifest receipt.
+    func shows(mapID: String, signedManifestReceipt: String) -> Bool {
+        isComplete && selectedSessionID == signedManifestReceipt && maps.contains {
+            $0.isAvailable && $0.sessionID == signedManifestReceipt && $0.mapID == mapID &&
+                $0.signedManifestReceipt == signedManifestReceipt
+        }
     }
     static func command(_ action: String, map: DeviceInstalledMap? = nil, requestID: String? = nil) -> Data? {
         if action == "select" || action == "remove" {
