@@ -25,6 +25,13 @@ catalog's `TOPOGRAPHY_PROMOTION_ENABLED` remains `0` in staging and production
 until the paired-artifact and hardware qualification is recorded. This is one
 global release switch, not an installation allowlist.
 
+## Availability during Coolify replacements
+
+Both map API channels use a [host-side deployment handoff](handoff/README.md).
+Follow the runbook when provisioning a new host, changing proxy or storage
+settings, or shipping an incompatible migration. Changing these helper files
+in Git does not install them or trigger a deployment.
+
 ## One-time GitHub configuration
 
 In repository **Settings > Actions > General > Workflow permissions**, enable
