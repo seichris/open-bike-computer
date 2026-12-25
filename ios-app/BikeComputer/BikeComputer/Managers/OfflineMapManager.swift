@@ -5541,6 +5541,7 @@ final class OfflineMapManager: ObservableObject {
         }
         updateActivationProgress(
             status: bleManager.mapTransferActivationStatus,
+            sessionID: bleManager.mapTransferActivationSessionId,
             step: bleManager.mapTransferActivationStep,
             stepCount: bleManager.mapTransferActivationStepCount,
             percentage: bleManager.mapTransferActivationProgress
@@ -5609,6 +5610,8 @@ final class OfflineMapManager: ObservableObject {
         )
         updateSavedMapDeviceState(
             mapID: lastTransferMapId,
+            sessionID: sessionId,
+            reportedSessionID: bleManager.mapTransferActivationSessionId,
             sequence: bleManager.mapTransferActivationSequence,
             state: bleManager.mapTransferActivationStatus,
             step: bleManager.mapTransferActivationStep,
@@ -5644,7 +5647,9 @@ final class OfflineMapManager: ObservableObject {
                 )
             }
             lastTransferObservedIdleOnAnotherMap = deviceIsIdleOnAnotherMap
-            switch bleManager.mapTransferActivationStatus {
+            // Another session's activation is not described as this transfer's.
+            switch bleManager.mapTransferActivationSessionId == sessionId
+                ? bleManager.mapTransferActivationStatus : "" {
             case "receiving":
                 statusMessage = String(localized: "Map upload continues on device")
             case "paused":
@@ -6305,9 +6310,11 @@ final class OfflineMapManager: ObservableObject {
         syncCatalogLibraryIfNeeded()
     }
 
-    func recordTransferObservationForTesting(connectionEpoch: UInt64, bootID: String? = nil) {
+    func recordTransferObservationForTesting(connectionEpoch: UInt64, bootID: String? = nil,
+                                             outcome: String? = nil) {
         lastTransferConnectionEpoch = connectionEpoch
         lastTransferBootID = bootID
+        if let outcome { lastTransferOutcome = outcome }
     }
 
     func useMapOperationStoreForTesting(_ store: DeviceMapOperationStore) {
@@ -7744,6 +7751,8 @@ final class OfflineMapManager: ObservableObject {
                     ) ?? 0
                     updateSavedMapDeviceState(
                         mapID: expectedMapId,
+                        sessionID: sessionId,
+                        reportedSessionID: activation.sessionId,
                         sequence: activation.sequence,
                         state: activation.status ?? "paused",
                         step: activation.step,
@@ -7976,6 +7985,8 @@ final class OfflineMapManager: ObservableObject {
         )
         updateSavedMapDeviceState(
             mapID: mapID,
+            sessionID: sessionID,
+            reportedSessionID: activationSessionID,
             sequence: activationSequence,
             state: activationStatus ?? "receiving",
             step: activationStep,
@@ -7984,6 +7995,7 @@ final class OfflineMapManager: ObservableObject {
         )
         updateActivationProgress(
             status: activationStatus ?? "receiving",
+            sessionID: activationSessionID,
             step: activationStep,
             stepCount: activationStepCount,
             percentage: activationProgress
@@ -8359,12 +8371,15 @@ final class OfflineMapManager: ObservableObject {
                 let activation = status.activation
                 updateActivationProgress(
                     status: activation?.status,
+                    sessionID: activation?.sessionId,
                     step: activation?.step,
                     stepCount: activation?.steps,
                     percentage: activation?.progress
                 )
                 updateSavedMapDeviceState(
                     mapID: expectedMapId,
+                    sessionID: sessionId,
+                    reportedSessionID: activation?.sessionId,
                     sequence: activation?.sequence,
                     state: activation?.status ?? "idle",
                     step: activation?.step,
@@ -8419,12 +8434,15 @@ final class OfflineMapManager: ObservableObject {
                 bleManager.requestMapTransferStatus()
                 updateActivationProgress(
                     status: bleManager.mapTransferActivationStatus,
+                    sessionID: bleManager.mapTransferActivationSessionId,
                     step: bleManager.mapTransferActivationStep,
                     stepCount: bleManager.mapTransferActivationStepCount,
                     percentage: bleManager.mapTransferActivationProgress
                 )
                 updateSavedMapDeviceState(
                     mapID: expectedMapId,
+                    sessionID: sessionId,
+                    reportedSessionID: bleManager.mapTransferActivationSessionId,
                     sequence: bleManager.mapTransferActivationSequence,
                     state: bleManager.mapTransferActivationStatus,
                     step: bleManager.mapTransferActivationStep,
@@ -8477,12 +8495,23 @@ final class OfflineMapManager: ObservableObject {
         )
     }
 
+    /// Projects the device's activation as the progress of the transfer the
+    /// summary names. The device reports every activation this way, also a
+    /// switch to an installed map or an upload by another app, so only the
+    /// session of a transfer that has not finished counts.
     private func updateActivationProgress(
         status: String?,
+        sessionID: String?,
         step: Int?,
         stepCount: Int?,
         percentage: Int?
     ) {
+        guard ["preparing", "uploading", "activating", "unconfirmed"].contains(lastTransferOutcome),
+              let sessionID, !sessionID.isEmpty,
+              sessionID == defaults.string(forKey: OfflineMapDefaults.lastTransferSessionIdKey) else {
+            activationProgress = nil
+            return
+        }
         activationProgress = MapActivationProgressPresentation.make(
             status: status,
             step: step,
@@ -8523,7 +8552,7 @@ final class OfflineMapManager: ObservableObject {
                 return
             }
         }
-        updateActivationProgress(
+        activationProgress = MapActivationProgressPresentation.make(
             status: metadata.lastDeviceState,
             step: metadata.lastDeviceStep,
             stepCount: metadata.lastDeviceStepCount,
@@ -8842,14 +8871,19 @@ final class OfflineMapManager: ObservableObject {
         refreshCachedMapRecord(for: packURL)
     }
 
+    /// Saves what the device reports about one map's transfer. A report that
+    /// names another session says nothing about it; an idle device names none.
     private func updateSavedMapDeviceState(
         mapID: String,
+        sessionID: String,
+        reportedSessionID: String?,
         sequence: UInt32?,
         state: String,
         step: Int?,
         stepCount: Int?,
         progress: Int?
     ) {
+        if let reportedSessionID, !reportedSessionID.isEmpty, reportedSessionID != sessionID { return }
         for url in transferArtifactURLs(mapID: mapID) {
             guard var metadata = SavedMapArtifactMetadataStore.load(for: url) else { continue }
             if metadata.lastDeviceSequence == sequence,
