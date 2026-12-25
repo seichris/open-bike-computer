@@ -80,6 +80,7 @@ FIRMWARE_WORKFLOW_PATHS = {
     ".github/workflows/speaker-firmware.yml",
 }
 MAP_WORKFLOW_PATHS = {
+    ".github/workflows/map-platform-deploy.yml",
     ".github/workflows/map-platform-ci.yml",
     ".github/scripts/dispatch_promotion_ci.py",
     ".github/workflows/map-platform-image.yml",

@@ -1,0 +1,31 @@
+name: Map deployment webhook
+
+on:
+  push:
+    branches: [main]
+  # Exercise Coolify's watch paths with deployment explicitly skipped.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    if: github.repository == 'seichris/open-bike-computer' && github.ref == 'refs/heads/main' && !github.event.deleted
+    runs-on: ubuntu-latest
+    environment: map-deployment
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Need both ends of a multi-commit push, including merges.
+          fetch-depth: 0
+          sparse-checkout: map-platform/deploy
+          persist-credentials: false
+      - name: Send only the net changes to the deployment locks
+        env:
+          BEFORE: ${{ github.event.before }}
+          MAP_WEBHOOK_SECRET: ${{ secrets.MAP_WEBHOOK_SECRET }}
+          PRODUCTION_APP: ${{ vars.PRODUCTION_APP }}
+          DEVELOPMENT_APP: ${{ vars.DEVELOPMENT_APP }}
+        run: python3 -I map-platform/deploy/notify_coolify.py
