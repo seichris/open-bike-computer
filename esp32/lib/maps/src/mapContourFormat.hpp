@@ -33,6 +33,11 @@ public:
     return valid;
   }
   bool finish() const { return !failed_ && state_ == State::Complete && pointsSeen_ == declaredPoints_; }
+  // Totals of the section; complete once finish() accepted it.
+  uint16_t minorInterval() const { return minor_; }
+  uint16_t indexInterval() const { return index_; }
+  uint32_t records() const { return records_; }
+  uint32_t points() const { return pointsSeen_; }
 private:
   enum class State { Header, Record, Points, Complete };
   State state_ = State::Header;
@@ -40,7 +45,7 @@ private:
   uint8_t record_[14]{};
   size_t collected_ = 0, pointByte_ = 0, previousLength_ = 0;
   uint16_t minor_ = 0, index_ = 0, recordsRemaining_ = 0, pointCount_ = 0, pointsRemaining_ = 0;
-  uint32_t declaredPoints_ = 0, pointsSeen_ = 0;
+  uint32_t declaredPoints_ = 0, pointsSeen_ = 0, records_ = 0;
   std::array<int32_t, 6> key_{}, previousKey_{};
   std::array<int32_t, 4> bounds_{};
   std::array<uint8_t, kMaximumRecordPoints * 4> previousPoints_{};
@@ -49,7 +54,7 @@ private:
   uint16_t u16(size_t i) const { return uint16_t(record_[i]) | (uint16_t(record_[i + 1]) << 8); }
   int16_t s16(size_t i) const { return static_cast<int16_t>(u16(i)); }
   bool header() {
-    minor_ = u16(2); index_ = u16(4); recordsRemaining_ = u16(6);
+    minor_ = u16(2); index_ = u16(4); records_ = recordsRemaining_ = u16(6);
     declaredPoints_ = uint32_t(u16(8)) | (uint32_t(u16(10)) << 16);
     if (record_[0] != 1 || record_[1] ||
         !((minor_ == 20 && index_ == 100) || (minor_ == 50 && index_ == 250)) ||

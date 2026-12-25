@@ -27,9 +27,12 @@ enum class Marker : uint8_t {
   Consumed,
   // Completed-library evidence kept while a same-content operation owns the root.
   LibraryRetained,
+  // The map was selected before its contents were read, or they are damaged.
+  // Says nothing about the installation; its text is a ContentsState.
+  ContentsCheck,
 };
 
-constexpr std::size_t kMarkerCount = 6;
+constexpr std::size_t kMarkerCount = 7;
 
 constexpr const char *fileName(Marker marker) {
   switch (marker) {
@@ -39,8 +42,30 @@ constexpr const char *fileName(Marker marker) {
   case Marker::OperationReady: return ".operation-ready";
   case Marker::Consumed: return ".activation-consumed";
   case Marker::LibraryRetained: return ".library-retained";
+  case Marker::ContentsCheck: return ".contents-check";
   }
   return "";
+}
+
+// What is known about the payload bytes of an installed map. Only the debts
+// are on the card: a stored "good" could not notice a later change.
+enum class ContentsState : uint8_t {
+  // No marker: proven by the installation or by the last check.
+  Settled,
+  // Read in full during this boot, whose card cannot be exchanged. RAM only.
+  Proven,
+  // Selected before a full read; the background check still owes it.
+  Pending,
+  // A full read found bytes that differ from the manifest.
+  Damaged,
+};
+
+constexpr const char *kContentsPending = "pending\n";
+constexpr const char *kContentsDamaged = "damaged\n";
+
+// An unreadable marker still says that a read is owed.
+inline ContentsState parseContentsMarker(const std::string &text) {
+  return text == kContentsDamaged ? ContentsState::Damaged : ContentsState::Pending;
 }
 
 // A marker counts as present when its file or its ".bak" copy is a regular

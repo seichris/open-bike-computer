@@ -578,11 +578,13 @@ public:
   unsigned cancellations=0;
   bool isMapFound=true;
   void cancelNearbySearch() { ++cancellations; }
+  void dropCachedBlocks();
   bool switchVectorMapFolderOnStorageOwner(
       const std::string &, map_font_asset::Asset *validatedFont = nullptr,
       uint8_t probedBlockVersion = 0);
 };
 '''
+        fixture += fragment(source, "void Maps::dropCachedBlocks()")
         fixture += fragment(source, "bool Maps::switchVectorMapFolderOnStorageOwner(")
         fixture += r'''
 int main(int argc, char **argv) {

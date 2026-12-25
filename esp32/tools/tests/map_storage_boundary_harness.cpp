@@ -177,6 +177,8 @@ struct Asset {
   uint16_t glyphCount() const { return 1; }
   uint8_t languageCount() const { return 1; }
   bool healthy() const { return true; }
+  void releaseBitmaps() { ++bitmapReleases; }
+  unsigned bitmapReleases = 0;
 
 private:
   void reset() {
@@ -265,6 +267,7 @@ struct Polyline : Polygon {
 };
 
 uint8_t binaryFormatVersion = 3;
+bool rejectBlock = false;
 
 class Maps {
 public:
@@ -288,7 +291,8 @@ public:
     std::vector<MapBlock *> blocks;
   } memCache;
   struct {
-    void invalidate() {}
+    unsigned invalidations = 0;
+    void invalidate() { ++invalidations; }
   } preparedScene;
   struct {
     void clear() {}
@@ -364,9 +368,11 @@ public:
   MapBlock *validBlock() {
     auto *block = new MapBlock();
     block->formatVersion = binaryFormatVersion;
-    block->readCode = map_probe_diagnostics::Code::Ok;
+    if (!rejectBlock)
+      block->readCode = map_probe_diagnostics::Code::Ok;
     return block;
   }
+  size_t cachedBlocksAtRead = 0;
   unsigned buildingPageDirectoryReads = 0;
   // Production reads the block's own "<base>.fmd" sidecar, beside the block
   // on the same storage root; the boundary checks here concern the block.
@@ -382,6 +388,7 @@ public:
   map_probe_diagnostics::Result
   probeVectorMapFolderOnStorageOwner(const std::string &folder,
                                      map_font_asset::Asset *validatedFont = nullptr);
+  void dropCachedBlocks();
   bool switchVectorMapFolderOnStorageOwner(
       const std::string &folder, map_font_asset::Asset *validatedFont = nullptr,
       uint8_t probedBlockVersion = 0);
@@ -400,6 +407,8 @@ public:
 #define readdir(...) countedReaddir(__VA_ARGS__)
 // PRODUCTION_RENDERER
 Maps::MapBlock *Maps::readMapBlockBinary(int, size_t, const std::string &, uint32_t &) {
+  // An activation must have released the shown map's blocks by now.
+  cachedBlocksAtRead = memCache.blocks.size();
   MapReadBuffer staging(0); // Production allocates its read buffer first.
   return validBlock();
 }
@@ -458,6 +467,31 @@ Outcome exercise(const std::string &root, bool mapStorage) {
           map_probe_diagnostics::Code::ResourceRejected);
     CHECK(maps.isMapFound && maps.vectorMapFolder == String((root + "/VECTMAP/").c_str()));
     failBuffer = false;
+    // The shown map gives its blocks and glyph bitmaps back before the new map
+    // is read, whether or not that map is then accepted. A refused one leaves
+    // the old root, font and frame, and nothing that still counts as cached.
+    for (const bool accepted : {false, true}) {
+      Maps shown;
+      shown.bindMapStorageRoot(root.c_str());
+      for (int index = 0; index < 4; ++index)
+        shown.memCache.blocks.push_back(new Maps::MapBlock());
+      shown.cachedBlockCount = 4;
+      shown.isMapFound = true;
+      const unsigned invalidations = shown.preparedScene.invalidations;
+      const unsigned releases = shown.labelFontAsset.bitmapReleases;
+      shown.cachedBlocksAtRead = 99;
+      rejectBlock = !accepted;
+      CHECK(shown.activateVectorMapFolderOnStorageOwner(tree).loaded() == accepted);
+      rejectBlock = false;
+      CHECK(shown.cachedBlocksAtRead == 0);
+      CHECK(shown.memCache.blocks.empty() && shown.cachedBlockCount == 0);
+      CHECK(shown.preparedScene.invalidations > invalidations);
+      if (!accepted) {
+        CHECK(shown.labelFontAsset.bitmapReleases == releases + 1);
+        CHECK(shown.isMapFound &&
+              shown.vectorMapFolder == String((root + "/VECTMAP/").c_str()));
+      }
+    }
   }
   outcome.probe = maps.probeVectorMapFolderOnStorageOwner(tree).code;
   outcome.switched = maps.switchVectorMapFolderOnStorageOwner(tree);
@@ -560,8 +594,9 @@ int main(int argc, char **argv) {
   CHECK(sd.activationFontOpens == 1);
   CHECK(sd.controlAdmitted && sd.activationAdmitted);
   CHECK(sd.nearby == map_nearby_storage::Status::Ok);
-  // Index and coverage once for the separate switch, once for the activation.
-  CHECK(map_nearby_storage::cursors == 1 && map_nearby_storage::indexReads == 4);
+  // Index and coverage once for the separate switch and for each of the two
+  // accepted activations.
+  CHECK(map_nearby_storage::cursors == 1 && map_nearby_storage::indexReads == 6);
   CHECK(fsCalls > 0);
 
   // No-card boot: the same complete tree stands in for files on FFat. No

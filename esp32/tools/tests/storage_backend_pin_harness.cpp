@@ -218,6 +218,8 @@ struct FakeMapTransfer {
   }
   bool setEnabled(bool value) { return enabled = value; }
 } mapTransferHttp;
+static bool sessionReadyArmed = false;
+static void armMapSessionReady() { sessionReadyArmed = true; }
 namespace ride_diagnostics {
 enum class Level { Info, Warning };
 bool record(Level, const char *, const char *, const char *) { return true; }
@@ -287,6 +289,7 @@ void requestMapDownload(Storage &bootStorageForRequest) {
   mapTransferHttp.errorCode.clear();
   mapTransferHttp.errorMessage.clear();
   mapTransferHttp.enabled = false;
+  sessionReadyArmed = false;
   handleTransferAction(ble_transfer::Action::EnableMap);
 }
 
@@ -402,27 +405,32 @@ void mapDownloadUsesOnlyTheBootCard() {
   CHECK(map_transfer::installers == 1);
   requestMapDownload(storage);
   CHECK(mapTransferHttp.enabled && mapTransferHttp.errorCode.empty());
+  CHECK(sessionReadyArmed);
 
   // A full or locked map namespace is refused, but the card stays in use for
   // maps and diagnostics and the next request probes it again.
   mapTransferHttp.namespaceWritable = false;
   requestMapDownload(storage);
   CHECK(mapTransferHttp.errorCode == "sd_unwritable" && !mapTransferHttp.enabled);
+  CHECK(!sessionReadyArmed);
   CHECK(storage.getSdLoaded() && storage.getDiagnosticsSdLoaded());
   mapTransferHttp.namespaceWritable = true;
   requestMapDownload(storage);
   CHECK(mapTransferHttp.enabled && mapTransferHttp.errorCode.empty());
+  CHECK(sessionReadyArmed);
 
   // A removed card is refused with a restart hint and is never remounted,
   // even after it is reinserted.
   cardInserted = false;
   requestMapDownload(storage);
   CHECK(mapTransferHttp.errorCode == "sd_unavailable" && !mapTransferHttp.enabled);
+  CHECK(!sessionReadyArmed);
   CHECK(mapTransferHttp.errorMessage.find("restart") != std::string::npos);
   CHECK(!storage.getSdLoaded());
   cardInserted = true;
   requestMapDownload(storage);
   CHECK(mapTransferHttp.errorCode == "sd_unavailable" && !mapTransferHttp.enabled);
+  CHECK(!sessionReadyArmed);
   CHECK(removableMounts == 1 && removableUnmounts == 0);
   CHECK(FFat.begins == 0 && FFat.ends == 0);
 }
@@ -443,10 +451,12 @@ void noCardMapRequestsNeverReachFfat() {
   mapTransferHttp.writableProbes = 0;
   requestMapDownload(storage);
   CHECK(mapTransferHttp.errorCode == "sd_unavailable" && !mapTransferHttp.enabled);
+  CHECK(!sessionReadyArmed);
   CHECK(mapTransferHttp.errorMessage.find("restart") != std::string::npos);
   cardInserted = true;
   requestMapDownload(storage);
   CHECK(mapTransferHttp.errorCode == "sd_unavailable" && !mapTransferHttp.enabled);
+  CHECK(!sessionReadyArmed);
   CHECK(mapTransferHttp.writableProbes == 0);
   CHECK(FFat.mounted && FFat.begins == 1 && FFat.ends == 0);
   CHECK(removableMounts == 1 && removableUnmounts == 0);

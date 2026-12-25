@@ -25,6 +25,24 @@ largest-contiguous PSRAM, map-block cache, temporary
 building workspace, and SD latency remain runtime concerns. No battery claim is
 derived from these sizes.
 
+## Activating a map while another is shown
+
+A new map is checked and selected while the renderer still holds the shown one.
+A dense city leaves about 1.3 MB of PSRAM free, less than one dense block and
+its decoded records need, so an activation must not load a block:
+
+- `MapTransferInstaller::validateLabelContracts` streams every block, building
+  page, font and index through one workspace of about 43 KB. The workspace holds a
+  16 KiB read buffer and the 24 KiB table of label runs, and does not grow with
+  a block. Beside it are a building-page directory (at most 49 KiB while it is
+  parsed), 32 bytes per block with places, 8 bytes per font bitmap, and the
+  parsed manifest, which grows with the number of files.
+- The renderer frees its own block and glyph caches before it reads the new
+  map; see [Map activation work](firmware-startup-sequence.md#map-activation-work).
+
+`tools/tests/test_map_activation_memory.cpp` holds an activation to 96 KiB with
+blocks and pages close to the format limits.
+
 ## Rendering ownership and cadence
 
 The LVGL task owns visible objects, the front RGB565 frame, the live route

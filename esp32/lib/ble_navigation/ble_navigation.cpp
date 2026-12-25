@@ -264,6 +264,10 @@ static ble_link_snapshot::Recipient pendingDeviceTransferStatusRecipient{};
 static std::atomic<bool> pendingDeviceTransferStatusContinuation{false};
 // Only the Arduino owner task touches the chunk stream and this refresh bit.
 static bool pendingDeviceTransferStatusRefresh = false;
+// Arduino-task owned: a map entry whose compact DRDY message is still owed.
+static bool pendingMapSessionReady = false;
+static ble_link_snapshot::Recipient pendingMapSessionReadyRecipient{};
+static uint32_t pendingMapSessionReadySinceMs = 0;
 static map_transfer_status_protocol::ChunkTransmission
     pendingRendererDiagnosticsChunks;
 static ble_link_snapshot::Recipient pendingRendererDiagnosticsRecipient{};
@@ -5011,6 +5015,71 @@ static void notifyGenericTransferStatus(NimBLECharacteristic *pChar) {
   }
 }
 
+// BEGIN map session ready
+// A map status and a device status take about twenty notifications each and
+// leave in queue order, one per owner-loop pass. Composed before the listener
+// is up they carry no address and only delay the phone's Wi-Fi join, so hold
+// them until the session details are queued, the start failed, or this passes.
+constexpr uint32_t kMapSessionReadyHoldMs = 2000;
+
+static bool mapSessionStartHoldsStatus() {
+  return pendingMapSessionReady &&
+         millis() - pendingMapSessionReadySinceMs < kMapSessionReadyHoldMs;
+}
+
+static void armMapSessionReady() {
+  pendingMapSessionReadyRecipient = ownerLink().recipient();
+  pendingMapSessionReadySinceMs = millis();
+  pendingMapSessionReady = true;
+}
+
+static void pumpPendingMapSessionReady() {
+  if (!pendingMapSessionReady)
+    return;
+  // Only the owner session that entered map mode receives the credentials.
+  const bool entryOwner =
+      bleSessionAuthenticated &&
+      ownerLink().owns(pendingMapSessionReadyRecipient) &&
+      mapTransferStatusCharacteristic != nullptr;
+  device_transfer::SessionReady ready;
+  const auto start = entryOwner ? deviceTransferHttp.sessionStart(ready)
+                                : device_transfer::SessionStart::Stopped;
+  if (start == device_transfer::SessionStart::Starting)
+    return;
+  if (start == device_transfer::SessionStart::Ready) {
+    const std::string frame =
+        device_transfer::session_ready_protocol::encodeMapSession(ready);
+    if (!frame.empty() &&
+        map_transfer_status_protocol::fitsAuthenticatedNotification(
+            frame.size(), ownerLink().mtu, kDeferredNotificationBytes)) {
+      const bool queued =
+          deferredNotificationAvailableCapacity(NotificationKind::Control) >
+              0 &&
+          notifyAuthenticatedNavigation(
+              mapTransferStatusCharacteristic,
+              reinterpret_cast<const uint8_t *>(frame.data()), frame.size(),
+              NotificationKind::Control, pendingMapSessionReadyRecipient);
+      if (!queued && mapSessionStartHoldsStatus())
+        return; // Queue or ownership lock busy; retry on the next pass.
+      if (queued) {
+        // A status begun before the listener was up has no address and must
+        // not follow this message.
+        resetPendingDeviceTransferStatusChunks();
+        Serial.printf("BLE Device Transfer: session ready notified "
+                      "(%u bytes, %lu ms after entry)\n",
+                      static_cast<unsigned>(frame.size()),
+                      static_cast<unsigned long>(
+                          millis() - pendingMapSessionReadySinceMs));
+      }
+    }
+  }
+  pendingMapSessionReady = false;
+  // Answers the entry and every status request held since.
+  queueTransferControl(ble_transfer::Action::None,
+                       ble_transfer::NotifyMap | ble_transfer::NotifyGeneric);
+}
+// END map session ready
+
 static void notifyRendererDiagnosticsStatus(NimBLECharacteristic *pChar) {
 #if FIRMWARE_DIAGNOSTICS
   const auto recipient = ownerLink().recipient();
@@ -5496,6 +5565,7 @@ static void processPendingTransferControl() {
     // A BLE authorization boundary must additionally discard any plaintext
     // token or hotspot secret that belonged to the previous session.
     resetPendingDeviceTransferStatusChunks();
+    pendingMapSessionReady = false;
   }
 
   if (request.disconnectCleanup) {
@@ -5617,6 +5687,7 @@ static void processPendingTransferControl() {
       Serial.println("BLE Map Transfer: enter rejected, transfer is busy");
     } else if (transferStatus.enabled && transferStatus.mode == "map") {
       Serial.println("BLE Map Transfer: enter already applied");
+      armMapSessionReady();
     } else if (mapTransferHttp.activationSnapshot().running) {
       mapTransferHttp.setLastError(
           "activation_busy", "map activation is still using map storage");
@@ -5651,6 +5722,8 @@ static void processPendingTransferControl() {
             "BLE Map Transfer: enter rejected, SD card is not writable");
       } else {
         const bool enabled = mapTransferHttp.setEnabled(true);
+        if (enabled)
+          armMapSessionReady();
         Serial.printf("BLE Map Transfer: enter applied, enabled=%d\n",
                       enabled);
         (void)ride_diagnostics::record(
@@ -5814,10 +5887,12 @@ static void processPendingTransferControl() {
     break;
   }
 
-  if (request.notifications & ble_transfer::NotifyMap) {
+  // pumpPendingMapSessionReady answers statuses held here.
+  const bool holdStatus = mapSessionStartHoldsStatus();
+  if (!holdStatus && (request.notifications & ble_transfer::NotifyMap)) {
     notifyMapTransferStatus(mapTransferStatusCharacteristic);
   }
-  if (request.notifications & ble_transfer::NotifyGeneric) {
+  if (!holdStatus && (request.notifications & ble_transfer::NotifyGeneric)) {
     // A status poll must finish any in-flight DSTC stream. The iPhone polls
     // once per second while entering transfer mode; restarting a multi-chunk
     // response on each poll can prevent it from ever receiving a complete
@@ -9647,8 +9722,11 @@ void BLENavigationServer::process() {
   processPendingTransferControl();
   if (mapTransferHttp.takeOperationStatusNotification())
     queueTransferControl(ble_transfer::Action::None, ble_transfer::NotifyMap);
-  pumpPendingMapTransferStatusChunks();
-  if (pendingMapAvailabilityStatus.load(std::memory_order_acquire) &&
+  pumpPendingMapSessionReady();
+  if (!mapSessionStartHoldsStatus())
+    pumpPendingMapTransferStatusChunks();
+  if (!mapSessionStartHoldsStatus() &&
+      pendingMapAvailabilityStatus.load(std::memory_order_acquire) &&
       !pendingMapTransferStatusChunks.active() && bleSessionAuthenticated &&
       ownerLink().signedIn() &&
       mapTransferStatusCharacteristic != nullptr &&
