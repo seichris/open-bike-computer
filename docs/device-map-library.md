@@ -31,6 +31,18 @@ and follows the normal validated installation path. A missing library capability
 preserves compatibility with older firmware. Unresolved uploads still require
 their own durable reconciliation; inventory is not a new upload receipt.
 
+One case has no other answer: the Bicino restarted (or the app did) while a
+legacy, non-operation install ran, so its terminal activation status can no
+longer be bound to the attempt. The app then treats the map as installed when a
+complete inventory lists exactly that signed receipt and map ID as available and
+names it as `selectedSessionID`. The inventory holds completed installations
+only, and the firmware reports a selected session only after this boot loaded it
+in the renderer, so this is more than the map pointer, which moves before that.
+While the inventory is still being read the app waits; if it does not prove the
+installation, the result stays unknown and the row offers **Retry**. The
+attempt's journal record stays unresolved either way, and durable operations
+always need their own receipt.
+
 The upload action waits for that inventory after every connection. Before it is
 complete, the app cannot tell a new map from one the card already holds, and a
 wrong guess sends a whole map again over Wi-Fi. While it waits, Saved Maps says
@@ -154,13 +166,59 @@ overwrites a damaged copy. Reinstalling the same version returns 409
 for **Files need repair** entries before a fresh install. Protected roots and
 other versions in the same slot return 409 `stream_session_conflict`.
 
-Removal first renames a verified, unprotected version to a deletion tombstone.
+Removal renames a verified version, once nothing protects it, to a deletion
+tombstone.
 Boot and refresh cleanup reclaim tombstones after an interrupted recursive delete.
 A bounded first 32-entry inventory remains removable even if external SD changes
 have added more versions.
 
 The previous selection, independent selection anchors, and interrupted
-transactions remain protected. Explicit removal refuses protected maps. Completed
+transactions remain protected from every automatic cleanup. An explicit removal
+may still take a map that is only kept for recovery (the previous selection or a
+map that a selection anchor names). The firmware first proves the selected map:
+
+- no activation is interrupted and no operation is waiting for its commit;
+- the renderer shows the selected map (`ready`), with no acknowledgement open
+  and no read error since;
+- the selected map's receipts match and all its files are present in full size;
+- both selection anchors are readable by this firmware.
+
+If one of these fails, removal returns `library_in_use` (`library_busy` for an
+interrupted activation) and changes nothing. Otherwise it rewrites the recovery
+records, one at a time and each with a readback, and only then removes the files:
+
+1. The older anchor slot becomes the newest anchor. It names only the selected
+   map. The next switch keeps this record as it is.
+2. The other slot names only the newest map that is still kept, or the selected
+   map again if there is none. A record counts only while every map it names is
+   intact, so with one map per record, damage to one map cannot take the way
+   back to the other.
+3. The pointer is rewritten if the removed map was its previous selection. The
+   map from step 2 becomes the previous selection.
+4. The map directory is renamed to its tombstone and deleted.
+
+A power cut before step 4 leaves every map installed, and after any step the
+same map stays selected: if the pointer is lost, the anchor of step 1 restores
+the same map. Maps that no record names any more stay installed; the rider can
+select or remove them. A kept map with missing files is skipped as a fallback,
+because recovery could not use it.
+What the rider gives up is the way back to the removed map. After the last kept
+map is removed, a selected map that is damaged later has no replacement until
+another map is installed or selected.
+
+The checks compare receipts and file sizes. They do not read the maps in full,
+which would take minutes for a large city: selecting a map proved its contents,
+and recovery proves them again before it restores one.
+
+If every map that the anchors name is damaged, the card has no selection
+(`selection_anchor_unusable`). That does not block installing or selecting
+another map. The damaged map can be removed, even while nothing is selected.
+That rewrites the records in the same way for any recorded map that is left, or
+deletes them, so that the same map can be installed again. The first write then
+replaces a record that names the removed map, so a record for another map stays
+readable until the new one is written.
+
+The selected map itself is never removable. Completed
 versions persist until explicitly removed; an update does not destroy its older
 version. Invalid/staging state still uses the existing bounded recovery rules.
 
@@ -218,6 +276,8 @@ allocation recovery and maximal BLE inventory page size. Review follow-ups add:
 - full-card rejection resolving only its own operation, with removal still permitted;
 - retention of an identical, aged-out version through failed re-activation and reboot discard;
 - damaged-copy and protected-copy reinstall refusals, and removal-then-reinstall repair;
+- removal of kept maps: refusal while the selected map is unproven, promotion of the next fallback, skipped
+  damaged fallbacks, a moved card, and a power cut at every write step with two and with four maps;
 - bounded owner-dispatch backoff without revision churn;
 - renderer health after failed manual and automatic switches, including rollback failure;
 - the manual-Use journal at every pointer/policy crash boundary, policy-write failure and renderer rollback;
@@ -233,8 +293,10 @@ Physical acceptance remains required separately for the 1.75 and 2.06 boards:
    verify switch/download prompt routing, Cancel, route-corridor holes and explicit selection.
 4. Interrupt an update and selection, then cold boot and verify recovery without
    admitting uncommitted content or losing another completed map.
-5. Remove an unprotected map explicitly; confirm selected/recovery maps cannot
-   be removed and iPhone/cloud copies remain available.
+5. Remove a recently used map right after switching away from it, then the last
+   other map. Confirm that the shown map stays on screen, cannot be removed itself
+   and is still selected after a full power cut during a removal, and that
+   iPhone/cloud copies remain available.
 6. Restart with many dense maps, once standing still and once with a moving map.
    Measure the time from the connection until the upload arrows are active, and
    confirm that the first map and the moving map draw as fast as before.

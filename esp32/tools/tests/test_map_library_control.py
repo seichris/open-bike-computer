@@ -96,6 +96,7 @@ struct Installer {
   bool mapRootHasBlock(const std::string&,int32_t,int32_t){return currentCovers;}
   bool installedMapCovers(const InstalledMap&,int32_t,int32_t){return candidateCovers;}
   int writeFailureClears=0;
+  std::string shownRoot;
   void clearStorageWriteFailure(){++writeFailureClears;}
   // Storage order: S settles the selected and previous maps, U moves the
   // pointer, L reads the inventory.
@@ -103,7 +104,7 @@ struct Installer {
   InstallStatus settleResult{true,"stream_settle_none",""};
   InstallStatus settleSelectionStreamMaps(){calls+='S';return settleResult;}
   InstallStatus selectInstalledMap(const std::string&s,const std::string&){
-    assert(writeFailureClears==selectAttempts+1); // Each Use records only its own writes.
+    assert(writeFailureClears==selectAttempts+removeAttempts+1); // Each Use records only its own writes.
     calls+='U';++selectAttempts;
     if(!selectionError.empty())return {false,selectionError,""};
     ++selected;previous=active;active.root="/VECTMAP/.maps/"+s;active.sessionId=s;active.mapId="city";
@@ -113,9 +114,14 @@ struct Installer {
     if(!rollbackWorks)return {false,"active_rollback_unavailable",""};
     active=previous;return {true,"active_rolled_back",""};
   }
-  InstallStatus removeInstalledMap(const std::string&s,const std::string&){
-    // Production refuses the canonical selection and rollback roots.
-    if(active.root=="/VECTMAP/.maps/"+s||previous.root=="/VECTMAP/.maps/"+s)return {false,"library_in_use",""};
+  int removeAttempts=0;
+  InstallStatus removeInstalledMap(const std::string&s,const std::string&,const std::string&shown){
+    ++removeAttempts;shownRoot=shown;
+    assert(writeFailureClears==selectAttempts+removeAttempts); // So does each removal.
+    // Production refuses the canonical selection, and releases the rollback
+    // root only while the renderer shows that selection.
+    if(active.root=="/VECTMAP/.maps/"+s||(previous.root=="/VECTMAP/.maps/"+s&&(shown.empty()||shown!=active.root)))
+      return {false,"library_in_use",""};
     ++removed;gone.push_back(s);return {true,"ok",""};
   }
   bool pruneObsoleteInstalledMaps(const std::string& = "", const MapTransferInstaller::InventoryYield& = nullptr){return true;}
@@ -205,7 +211,7 @@ public:
   bool (*inventoryYield_)()=nullptr;
   std::unique_ptr<MapTransferInstaller::LibraryScan> libraryScan_;
   std::unique_ptr<MapTransferInstaller::LibraryFileCheck> libraryFileCheck_;
-  bool libraryFileCheckSubmitted_=false,libraryFileCheckStale_=false,libraryRefreshInterrupted_=false,libraryIndexSaved_=false;
+  bool libraryFileCheckSubmitted_=false,libraryFileCheckStale_=false,libraryRefreshOwed_=false,libraryIndexSaved_=false;
   bool libraryActionSubmittedLocked()const{return librarySubmitted_&&!libraryFileCheckSubmitted_;}
   bool libraryFilesUncheckedLocked()const;
   bool libraryWorkQueuedLocked()const;
@@ -241,6 +247,7 @@ public:
   void beginShutdown();
   bool hasActiveSleepHoldWork() const;
   void discardIdleLibraryRefreshLocked(const char*);
+  void queueLibraryRefreshLocked();
   bool libraryRetryPending();
   void scheduleLibraryRetry(uint32_t);
   void considerAutomaticMap(int32_t,int32_t,bool);
@@ -795,6 +802,59 @@ int main(){using namespace map_transfer;
     s.considerMapSuggestion(0,0,false);assert(s.libraryAction_=="suggest");settle(s);
     assert(s.libraryMaps_.size()==3&&s.installer_.scans==1);
   }
+  // The renderer shows a freshly installed map that the list does not hold yet.
+  const auto fresh=[]{auto m=city();m.sessionId=m.mapId="new";m.root="/VECTMAP/.maps/new";return m;};
+  const auto installFresh=[&](MapTransferHttpServer&s){
+    s.installer_.added={fresh()};s.installer_.card=s.libraryMaps_;
+    s.installer_.active.root=fresh().root;s.installer_.active.sessionId="new";
+    s.pendingMapRoot_=fresh().root;s.pendingMapSessionId_=s.pendingMapId_="new";
+    s.pendingRendererAcknowledgement_=s.pendingMapRootTaken_=true;
+    s.acknowledgeActivatedMapRoot(fresh().root,true);
+  };
+  const auto lists=[](const MapTransferHttpServer&s,const std::string&session){
+    return std::any_of(s.libraryMaps_.begin(),s.libraryMaps_.end(),[&](const auto&m){return m.sessionId==session;});
+  };
+  // A position check queued while the transfer runs waits for its end. It does
+  // not cost the installed map its place in the list, even if it then fails.
+  for(const bool automatic:{false,true})for(const bool refused:{false,true}){
+    reset();MapTransferHttpServer s;liveHome(s);s.owner.result=ESP_OK;s.installer_.currentCovers=true;
+    s.server.enabled=true;
+    if(automatic)s.considerAutomaticMap(0,0,false);else s.considerMapSuggestion(0,0,false);
+    assert(s.libraryAction_==(automatic?"automatic-select":"suggest"));
+    s.submitLibraryTask();assert(!s.queuedWork_);
+    installFresh(s);assert(!lists(s,"new"));
+    s.server.enabled=false;
+    if(refused){
+      s.owner.result=ESP_ERR_INVALID_STATE;s.submitLibraryTask();assert(s.runQueued()&&!lists(s,"new"));
+      s.owner.result=ESP_OK;clockMs+=30000;
+    }
+    settle(s);assert(lists(s,"new")&&s.libraryMaps_.size()==3&&s.installer_.scans==1);
+    assert(s.libraryAction_.empty()&&field(s,"\"busy\":false"));
+    settle(s);assert(s.installer_.scans==1); // Owed once, read once.
+  }
+  {
+    // The same check does not lose the refresh after a failed switch either.
+    reset();MapTransferHttpServer s;liveHome(s);s.owner.result=ESP_OK;s.installer_.currentCovers=true;
+    assert(s.requestMapLibrary("select","city",std::string(64,'b')));s.executeLibraryTask();
+    s.installer_.added={fresh()};s.installer_.card=s.libraryMaps_;s.libraryAction_="suggest";
+    failRendererAndRollback(s,city().root);s.rollbackKind_=MapTransferHttpServer::RollbackKind::None;
+    settle(s);assert(lists(s,"new")&&s.installer_.scans==1);
+  }
+  // A command that replaces a refresh before or while it reads leaves it owed.
+  // A removal reads the list itself, so each command costs one reading.
+  for(const char*command:{"manual","auto","select","remove"})for(const bool started:{false,true}){
+    reset();MapTransferHttpServer s;liveHome(s);s.owner.result=ESP_OK;installFresh(s);
+    assert(s.libraryAction_=="refresh");
+    if(started){
+      s.inventoryYield_=[]{return true;};s.submitLibraryTask();
+      assert(s.runQueued()&&s.libraryScan_&&!lists(s,"new"));s.inventoryYield_=nullptr;
+    }
+    const int before=s.installer_.scans;
+    s.installer_.selectionError="library_missing";
+    assert(s.requestMapLibrary(command,"city",std::string(64,'b')));
+    settle(s);assert(lists(s,"new")&&s.libraryAction_.empty());
+    assert(s.installer_.scans==before+1);
+  }
   {
     // An upload into a listed map's folder has that map read again, so an
     // unfinished one leaves the list.
@@ -883,6 +943,22 @@ int main(){using namespace map_transfer;
     for(const std::string session:{"city","home"}){
       assert(stuck.requestMapLibrary("remove",session,std::string(64,'b'),std::string(32,'d')));stuck.executeLibraryTask();
       assert(stuck.libraryCommandError_=="library_in_use");
+    }
+    assert(stuck.installer_.shownRoot.empty());
+    {
+      // The previous map is released once the renderer shows the selected one,
+      // not while its acknowledgement is open or after a read error.
+      reset();MapTransferHttpServer kept;liveHome(kept);
+      kept.installer_.previous.root=city().root;
+      const auto removeCity=[&](char id){
+        assert(kept.requestMapLibrary("remove","city",std::string(64,'b'),std::string(32,id)));kept.executeLibraryTask();
+        return kept.libraryCommandError_;
+      };
+      assert(kept.selectionHealth_.degrade(home().root));
+      assert(removeCity('1')=="library_in_use"&&kept.installer_.shownRoot.empty());
+      kept.selectionHealth_.select(home().root,"","home","home",true);
+      assert(removeCity('2').empty()&&kept.installer_.shownRoot==home().root&&kept.installer_.removed==1);
+      assert(kept.storageWriteCodes.back()=="library_removed");
     }
     // Unknown renderer state is not promoted by a failed switch.
     reset();MapTransferHttpServer unknown;liveHome(unknown);unknown.selectionHealth_.select(home().root,"","home","home",false);

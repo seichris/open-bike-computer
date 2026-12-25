@@ -2600,10 +2600,10 @@ The authenticated `2A6E` framed command channel carries these control commands:
 | `MTRN` | iOS -> ESP32 | `library-page\|offset` | Read four cached entries at offsets 0, 4, 8, ... without filesystem access. |
 | `MTRN` | iOS -> ESP32 | `library-auto` / `library-manual` | Legacy automatic/manual policy commands; current GPS updates only suggest maps. |
 | `MTRN` | iOS -> ESP32 | `library-select\|sessionID\|manifestReceipt` | Verify and select an exact completed installation; disables automatic selection. |
-| `MTRN` | iOS -> ESP32 | `library-remove\|sessionID\|manifestReceipt` | Remove an exact unselected installation, subject to recovery protection. |
+| `MTRN` | iOS -> ESP32 | `library-remove\|sessionID\|manifestReceipt` | Remove an exact unselected installation. A map kept for recovery needs the selected map proven first. |
 | `MSTS` | iOS -> ESP32 | empty | Request current map-transfer status. |
 | `MSTC` | ESP32 -> iOS | Framed UTF-8 JSON chunk | Current map-transfer status notification. |
-| `DTRN` | iOS -> ESP32 | `enter\|map` | Preferred atomic map-mode entry; publishes both map status and generic device-transfer status. |
+| `DTRN` | iOS -> ESP32 | `enter\|map` | Preferred atomic map-mode entry; publishes the compact `DRDY` session message once the listener is up, then map status and generic device-transfer status. |
 | `DTRN` | iOS -> ESP32 | `prepare\|firmware` | Validate OTA eligibility, write a one-shot maintenance request, acknowledge `reboot_pending`, then reboot. |
 | `DTRN` | iOS -> ESP32 | `enter\|firmware` | Enter firmware-update transfer mode after reconnecting and authenticating in maintenance boot. Normal boot rejects this command. |
 | `DTRN` | iOS -> ESP32 | `enter\|debug` | Enter opt-in real-device browser-debug mode when CAP2 bit `16` is present. |
@@ -2625,6 +2625,7 @@ The authenticated `2A6E` framed command channel carries these control commands:
 | `DSTS` | iOS -> ESP32 | empty | Request generic device-transfer status and the current HTTPS credential/pin. |
 | `DSTS` | ESP32 -> iOS | UTF-8 JSON | Complete generic device-transfer status when it fits one authenticated notification. |
 | `DSTC` | ESP32 -> iOS | Framed UTF-8 JSON chunk | Chunked generic device-transfer status. |
+| `DRDY` | ESP32 -> iOS | Binary, one frame | Compact map-transfer session: what the phone needs to join and authenticate, sent ahead of the statuses. |
 
 With persistent ride diagnostics, `DSTS` includes `diagnosticsPolicy`, the
 device's observed effective policy, not an acknowledgement of a queued write:
@@ -2669,13 +2670,27 @@ session and must not depend on a later write-without-response readiness callback
 to leave the shared command queue. Firmware exposing only
 write-without-response remains supported through CoreBluetooth flow control.
 
-For an accessory AP session (`baseUrl` host `192.168.4.1`), iOS clears any
-failed saved configuration for the advertised `apSsid`, waits for the AP to
-settle, applies one persistent background-transfer configuration, and verifies
-the token-authenticated, certificate-pinned HTTPS status endpoint. Only transient NetworkExtension
-errors receive one bounded retry. A failed or unreachable join removes the
-configuration, exits transfer mode, and surfaces the exact error domain and
-code; bulk upload never starts on an unverified network path.
+For an accessory AP session (`baseUrl` host `192.168.4.1`), iOS first asks
+which configurations the app has saved. A saved one for the advertised `apSsid`,
+or no answer within a second, is removed and given 0.5 seconds to settle; with
+none saved the app applies at once. It then applies one persistent
+background-transfer configuration and verifies the token-authenticated,
+certificate-pinned HTTPS status endpoint. Only transient NetworkExtension errors
+and an accepted configuration that did not join receive one bounded retry, after
+their settle delay.
+
+iOS can accept a configuration almost at once, without asking the rider, and
+never join, for example while the iPhone shares its Personal Hotspot. An
+acceptance within 1.5 seconds without the Join message gets six seconds to
+appear on the network, then three probes over about three seconds, instead of
+the normal 12 and 20 seconds. The one retry follows the same rule. A phone that
+was asked, or that iOS answered later, keeps the full windows.
+
+A failed or unreachable join removes the configuration and exits transfer mode.
+When the phone was never on the network and had no route to it, the app reports
+a failed join and what to check, not a server failure. The error domain and code
+stay in the transfer diagnostics; bulk upload never starts on an unverified
+network path.
 
 Map stream app-build attestation remains fail closed. A transport-only app
 update may resume an already downloaded stream only when its complete prior
@@ -2710,6 +2725,50 @@ Polling does not restart an incomplete stream. A changed body uses a new
 transfer id, so chunks from different snapshots cannot be combined. Mode
 transitions and BLE authorization boundaries discard the incomplete stream and
 its pending follow-up before publishing status for the new state.
+
+### Compact map session message
+
+A full `DSTS` takes about twenty notifications, and a map status about as many.
+`DRDY` carries only the session, in one authenticated notification, so the phone
+can ask iOS to join Bicino's Wi-Fi while the statuses are still on their way.
+It uses the same encrypted channel, owner checks and per-session secrets as
+`DSTS`, and neither side writes its contents to a log.
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 0 | 4 | ASCII `DRDY` |
+| 4 | 1 | Version, `1` |
+| 5 | 1 | Mode, `1` (map) |
+| 6 | 1 | Transport: `1` hotspot, `2` LAN |
+| 7 | 1 | Flags: bit 0 `secureTransferV1`, bit 1 `signedMapStreamV1`, bit 2 legacy archives disabled |
+| 8 | 4 | `transferGeneration`, nonzero |
+| 12 | 4 | TLS `identityVersion`, nonzero |
+| 16 | 4 | IPv4 address octets, in order |
+| 20 | 2 | Port |
+| 22 | 32 | SHA-256 of the leaf certificate |
+| 54 | 16 | Session token; its lowercase hexadecimal form is `sessionToken` |
+| 70 | 1 | Network name length, 1-32 (`0` for LAN) |
+| 71 | n | Network name, UTF-8 |
+| 71 + n | 1 | Password length, 8-63 (`0` for LAN) |
+| 72 + n | m | Password, UTF-8 |
+
+Integers are little-endian and the frame ends exactly after the password. With
+the name `Bicino-Transfer` and the 24-character session password it is 111
+bytes, or 136 with the 22-byte protection and the 3-byte ATT header. Pairing
+already requires an MTU of 185.
+
+After `DTRNenter|map` succeeds, firmware holds the map and device statuses until
+`DRDY` is queued or the network start fails, for at most two seconds. Composed
+earlier they have no address and only fill the queue. Both statuses then follow
+and remain the only source of everything else. If the frame cannot be sent, the
+full `DSTS` still opens the session. Only the owner session that entered map
+mode receives `DRDY`; a mode change, a disconnect or a new owner session drops
+it. Firmware, debug and diagnostics entry do not use it.
+
+iOS accepts a `DRDY` received after its enter request, applies the same checks
+as to `DSTS`, and starts joining. It ignores any other version, mode or length
+and waits for the full status. A `DRDY` never counts as a fresh device status:
+cleanup, recovery and error reports still wait for `DSTS`.
 
 Firmware-update clients require `capabilities.firmwareMaintenanceV1`. Before
 downloading or rebooting, iOS checks `firmware.otaEligible`,
@@ -2778,7 +2837,9 @@ exactly 32 lowercase hexadecimal characters, whose `transferGeneration` is
 nonzero, and whose `tls` and
 `capabilities` objects advertise a valid certificate fingerprint,
 `secureTransferV1`, `signedMapStreamV1`, and `legacyArchivePolicy: "disabled"`.
-A status cached before the enter request is not sufficient. The app pins the
+The compact `DRDY` message meets the same requirements, with its flags in place
+of the `capabilities` object. A status or message cached before the enter
+request is not sufficient. The app pins the
 exact leaf certificate from that response and sends the token as
 `X-BikeComputer-Transfer-Token` on every local HTTPS request.
 
@@ -3807,8 +3868,13 @@ activation still block it. Selection retains the prior
 map, rechecks file checksums and reader contracts, and uses the existing canonical
 pointer/readback/recovery mechanism. The renderer must acknowledge the new root
 before `selectedSessionID` identifies it as in use. Selection does not issue or
-rewrite an upload operation's Installed receipt. Removal cannot delete selected,
-rollback, transaction, selection-anchor or live-renderer roots. Selection anchors
+rewrite an upload operation's Installed receipt. Removal cannot delete
+selected, transaction or live-renderer roots. A root that is only kept as the
+rollback or in a selection anchor can be removed while the renderer shows the
+selected map and that map's files are complete: firmware rewrites the anchors and
+the pointer without it before deleting its files (see
+[Device map library](device-map-library.md)). Otherwise the command returns
+`library_in_use` and changes nothing. Selection anchors
 and the operation ledger are bound to the device that wrote them. On a card moved
 from another Bike Computer, that board's anchors protect no root and block no
 selection. This board's anchors replace them one slot at a time and are

@@ -307,12 +307,21 @@ void MapTransferHttpServer::discardIdleLibraryRefreshLocked(const char *code) {
   libraryScanPolicyError_.clear();
   // Transfer mode only interrupts a refresh. Without the retry, a list that
   // was never read would stay unknown until the rider asks for it.
-  libraryRefreshInterrupted_ = true;
+  libraryRefreshOwed_ = true;
   libraryNeedsNextSlice_ = false;
   if (!libraryFileCheckSubmitted_) librarySubmitted_ = false;
   ++libraryRevision_;
   libraryPageOffset_ = 0;
   operationStatusNotification_ = true;
+}
+
+// The card holds something the list may not show yet. There is one action slot,
+// and a position check can wait in it for as long as a transfer runs. The
+// refresh then stays owed: dropping it would hide an installed map, and the app
+// would upload it again.
+void MapTransferHttpServer::queueLibraryRefreshLocked() {
+  if (libraryAction_.empty()) libraryAction_ = "refresh";
+  else if (libraryAction_ != "refresh" || librarySubmitted_) libraryRefreshOwed_ = true;
 }
 
 void MapTransferHttpServer::beginShutdown() {
@@ -388,6 +397,9 @@ bool MapTransferHttpServer::requestMapLibrary(const std::string &action,
   if (action == "refresh") {
     for (auto &map : libraryMaps_) map.filesChecked = false;
     dropLibraryFileCheckLocked();
+  } else if (libraryAction_ == "refresh") {
+    // This command takes the refresh's slot. Only a removal lists the card too.
+    libraryRefreshOwed_ = true;
   }
   librarySelectionStarted_ = false;
   libraryAction_ = action; librarySession_ = session; libraryReceipt_ = receipt; libraryRequestID_ = requestID;
@@ -554,8 +566,8 @@ void MapTransferHttpServer::submitLibraryTask() {
   std::function<bool()> probe;
   {
     StateGuard guard(*this);
-    if (libraryRefreshInterrupted_ && !libraryShuttingDown_ && libraryAction_.empty()) {
-      libraryRefreshInterrupted_ = false;
+    if (libraryRefreshOwed_ && !libraryShuttingDown_ && libraryAction_.empty()) {
+      libraryRefreshOwed_ = false;
       libraryAction_ = "refresh";
     }
     if (!libraryWorkQueuedLocked()) return;
@@ -575,6 +587,7 @@ void MapTransferHttpServer::submitLibraryTask() {
     // list that only reports busy never ends, hides the cause and holds back
     // the app's map prompts.
     libraryMaps_.clear(); libraryKnown_ = false; libraryError_ = "library_storage_unavailable";
+    libraryRefreshOwed_ = false;
     if (!libraryRequestID_.empty()) {
       libraryCommandID_ = std::move(libraryRequestID_); libraryCommandError_ = libraryError_;
     }
@@ -891,11 +904,19 @@ void MapTransferHttpServer::executeLibraryTask() try {
     if (!settled.ok && policyError.empty()) policyError = settled.code;
   }
   if (result.ok && action == "remove") {
+    // A map kept for recovery can go once the renderer shows the selected map.
+    std::string shownRoot;
     { StateGuard guard(*this);
       if (selectionHealth_.root == "/VECTMAP/.maps/" + session)
         result = {false, "library_in_use", "live renderer still uses this map"};
+      else if (selectionHealth_.state == "ready" && !pendingRendererAcknowledgement_)
+        shownRoot = selectionHealth_.root;
     }
-    if (result.ok) result = installer_.removeInstalledMap(session, receipt);
+    if (result.ok) {
+      installer_.clearStorageWriteFailure();
+      result = installer_.removeInstalledMap(session, receipt, shownRoot);
+      recordStorageWriteFailure(result.ok ? "library_removed" : result.code.c_str());
+    }
   }
   std::vector<InstalledMap> maps, known;
   InstallStatus inventory{true, "ok", ""};
@@ -920,6 +941,8 @@ void MapTransferHttpServer::executeLibraryTask() try {
       libraryScan_ = std::make_unique<MapTransferInstaller::LibraryScan>();
       libraryScan_->known = knownLibraryMaps(&libraryIndexSaved_);
       libraryScanPolicyError_ = policyError;
+      StateGuard guard(*this);
+      libraryRefreshOwed_ = false; // Everything owed so far is on the card already.
     }
     inventory = installer_.resumeMapLibrary(*libraryScan_, inventoryYield_);
     if (inventory.code == "library_deferred") {
@@ -953,6 +976,7 @@ void MapTransferHttpServer::executeLibraryTask() try {
       libraryCoverageSelection_ = selectionHealth_.state == "ready" ? selectionHealth_.sessionID : "";
     }
     if (action == "refresh") { libraryAutomaticBlockKnown_ = false; libraryCoverageKnown_ = false; }
+    if (action == "remove" && inventory.ok) libraryRefreshOwed_ = false;
     const std::string previousError = libraryError_;
     if (!result.ok) libraryError_ = result.code;
     else if (!inventory.ok) libraryError_ = inventory.code;
@@ -2364,7 +2388,7 @@ void MapTransferHttpServer::acknowledgeActivatedMapRoot(
   pendingMapRootTaken_ = false;
   pendingRendererAcknowledgement_ = false;
   pendingRendererAutomaticExit_ = false;
-  if (loaded && libraryAction_.empty()) libraryAction_ = "refresh";
+  if (loaded) queueLibraryRefreshLocked();
   if (!loaded) {
     libraryError_ = "library_renderer";
     if (!commandID.empty()) {
@@ -2512,7 +2536,7 @@ void MapTransferHttpServer::executeRollback() {
     // against the restored pointer, preserving the earlier policy.
     if (!succeeded) selectionHealth_.failRollback();
     operationStatusNotification_ = true;
-    if (libraryAction_.empty()) libraryAction_ = "refresh";
+    queueLibraryRefreshLocked();
   }
   rollbackFromLibrary_ = false;
   if (!transfer) {
