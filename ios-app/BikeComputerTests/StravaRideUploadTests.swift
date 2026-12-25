@@ -427,6 +427,7 @@ struct StravaRideUploadTests {
         testANewAnswerKindLeavesOneRideAlone()
         testAnUnknownEndingStillEnds()
         testPiecesOfARide()
+        testWhyARideMapHasNoTrack()
         testReasonsAndWaits()
         testClaimsHold24HoursOnThePhonesClock()
         testRidesAreBoundToTheirAuthorization()
@@ -2429,6 +2430,32 @@ struct StravaRideUploadTests {
         expectEqual(StravaRideRouteMark(metadataValue: "notSaid"), .notSaid, "nor does a stray word")
         expectEqual(StravaRideRouteMark(metadataValue: 1), .notSaid, "nor a number")
         expect(!StravaRideRouteMark.none.expectsRoute && StravaRideRouteMark.notSaid.expectsRoute, "what to wait for")
+    }
+
+    /// Why a ride map has no track: what the sheet says and whether it offers
+    /// another try hang on this.
+    static func testWhyARideMapHasNoTrack() {
+        func why(
+            _ mark: StravaRideRouteMark = .saved, points: Bool = false, complete: Bool = true,
+            onPhone: Bool = false, notAsked: Bool = false, after seconds: TimeInterval = 60
+        ) -> RideMapProblem? {
+            .missingRoute(mark: mark, hasPoints: points, isComplete: complete, recordedOnPhone: onPhone,
+                          accessNotAsked: notAsked, secondsSinceEnd: seconds)
+        }
+        for mark in [StravaRideRouteMark.saved, .none, .unknown, .notSaid] {
+            expectEqual(why(mark, points: true, notAsked: true), nil, "a whole route is shown whatever the mark says")
+        }
+        expectEqual(why(.none), .noTrack, "no GPS was recorded")
+        expectEqual(why(.none, notAsked: true), .noTrack, "and no permission would change that")
+        expectEqual(why(notAsked: true), .accessNotAsked, "iOS still has to ask")
+        expectEqual(why(points: true, complete: false, notAsked: true), .accessNotAsked, "also with a part here")
+        expectEqual(why(points: true, complete: false, after: 86_400), .syncing, "a part is never drawn as the whole")
+        expectEqual(why(.none, complete: false), .syncing, "a route on its way outweighs the mark")
+        for mark in [StravaRideRouteMark.saved, .unknown, .notSaid] {
+            expectEqual(why(mark), .syncing, "a Watch route can arrive after the ride")
+            expectEqual(why(mark, after: StravaRidePieces.unreadableAfterSeconds), .notFound, "not hours later")
+            expectEqual(why(mark, onPhone: true), .notFound, "an iPhone ride waits for no Watch")
+        }
     }
 
     static func testUploadRequestAndBody() {

@@ -4,7 +4,9 @@ struct StravaRidesSection: View {
     @EnvironmentObject private var uploads: StravaRideUploadService
     @EnvironmentObject private var strava: StravaIntegrationCoordinator
     @Environment(\.scenePhase) private var phase
+    @EnvironmentObject private var rideMaps: RideMapStore
     @State private var count = 10
+    let showMap: (StravaRideUploadCandidate) -> Void
     let showOptions: () -> Void
     let showConnection: () -> Void
     @State private var decision: Decision?
@@ -30,7 +32,10 @@ struct StravaRidesSection: View {
             status
             ForEach(uploads.candidates.prefix(count), id: \.workoutID) { ride in
                 TimelineView(.periodic(from: .now, by: 60)) { context in
-                    rideRow(ride, at: context.date)
+                    HStack(alignment: .top, spacing: 12) {
+                        RideMapThumbnail(ride: ride) { showMap(ride) }
+                        rideRow(ride, at: context.date)
+                    }
                 }
             }
             if uploads.candidates.count > count {
@@ -63,7 +68,13 @@ struct StravaRidesSection: View {
         .task(id: phase) {
             guard phase == .active else { return }
             await uploads.refreshRides()
+            rideMaps.retryMissing()
             uploads.onRequest(true)
+        }
+        // After any Health question, also from the upload settings or a ride
+        // map: rides from the Watch may be in reach only now.
+        .onChange(of: rideMaps.accessRevision) { _ in
+            Task { await uploads.refreshRides() }
         }
         .alert(item: $decision) { item in
             Alert(title: Text(item.title), message: Text(verbatim: item.question.message),
@@ -178,7 +189,6 @@ struct StravaRidesSection: View {
             defer { requestingAccess = false }
             do {
                 try await uploads.requestHealthAccess()
-                await uploads.refreshRides()
                 uploads.onRequest(true)
                 healthNotice = explain
             } catch { healthNotice = true }

@@ -27,18 +27,20 @@ nonisolated struct SavedRoutePhotoGeometryRequest: Equatable, Sendable {
         guard points.count >= 2, points.allSatisfy({ $0.isValid }) else {
             throw SavedRoutePhotoError.invalidGeometry
         }
-        let converted = points.map { point -> RouteCoordinateV1 in
-            guard CoordinateConverter.isInChina(lat: point.latitude, lon: point.longitude) else {
-                return point
-            }
-            let shifted = CoordinateConverter.wgs84ToGCJ02(lat: point.latitude, lon: point.longitude)
-            return RouteCoordinateV1(latitude: shifted.lat, longitude: shifted.lon)
-        }
+        let converted = points.map(\.mapDisplayCoordinate)
         guard converted.allSatisfy({ $0.isValid }),
               converted.contains(where: { $0 != converted[0] }) else {
             throw SavedRoutePhotoError.invalidGeometry
         }
         return converted
+    }
+}
+
+extension RouteCoordinateV1 {
+    nonisolated var mapDisplayCoordinate: RouteCoordinateV1 {
+        guard CoordinateConverter.isInChina(lat: latitude, lon: longitude) else { return self }
+        let shifted = CoordinateConverter.wgs84ToGCJ02(lat: latitude, lon: longitude)
+        return RouteCoordinateV1(latitude: shifted.lat, longitude: shifted.lon)
     }
 }
 

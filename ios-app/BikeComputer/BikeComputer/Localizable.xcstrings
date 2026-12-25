@@ -81,6 +81,86 @@
         }
       }
     },
+    "Allow Bicino to read workouts and workout routes in Health to see this map." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erlaube Bicino, Trainings und Trainingsrouten in Health zu lesen, um diese Karte zu sehen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite que Bicino lea los entrenamientos y sus rutas en Salud para ver este mapa."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autorisez Bicino à lire les entraînements et leurs itinéraires dans Santé pour voir cette carte."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consenti a Bicino di leggere gli allenamenti e i loro percorsi in Salute per vedere questa mappa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请允许 Bicino 读取“健康”中的体能训练和体能训练路线，以查看此地图。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請允許 Bicino 讀取「健康」中的體能訓練和體能訓練路線，以查看此地圖。"
+          }
+        }
+      }
+    },
+    "Allow Health Access" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Health-Zugriff erlauben"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir acceso a Salud"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autoriser l’accès à Santé"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consenti accesso a Salute"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许访问“健康”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許存取「健康」"
+          }
+        }
+      }
+    },
     "Allowed" : {
       "localizations" : {
         "de" : {
@@ -721,6 +801,46 @@
         }
       }
     },
+    "Couldn’t load the map. Check your internet connection." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Karte konnte nicht geladen werden. Prüfe deine Internetverbindung."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo cargar el mapa. Comprueba tu conexión a internet."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de charger la carte. Vérifiez votre connexion internet."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile caricare la mappa. Controlla la connessione a internet."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法加载地图。请检查互联网连接。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法載入地圖。請檢查網際網路連線。"
+          }
+        }
+      }
+    },
     "Deleted on Strava" : {
       "localizations" : {
         "de" : {
@@ -877,6 +997,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "不要傳送"
+          }
+        }
+      }
+    },
+    "Finish navigation or map planning before showing this ride." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beende zuerst die Navigation oder Kartenplanung, um die Fahrt anzuzeigen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Termina la navegación o la planificación antes de mostrar esta actividad."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminez la navigation ou la planification avant d’afficher cette sortie."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Termina la navigazione o la pianificazione prima di mostrare questa uscita."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先结束导航或地图规划，再显示此次骑行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先結束導航或地圖規劃，再顯示此次騎乘。"
           }
         }
       }
@@ -1077,6 +1237,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "尚無騎乘"
+          }
+        }
+      }
+    },
+    "No route found in Health. Check workout route access, or wait for your Watch to sync." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine Route in Health gefunden. Prüfe den Zugriff auf Trainingsrouten oder warte, bis deine Watch synchronisiert ist."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se encontró ninguna ruta en Salud. Comprueba el acceso a las rutas de entrenamiento o espera a que se sincronice tu Watch."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucun itinéraire trouvé dans Santé. Vérifiez l’accès aux itinéraires d’entraînement ou attendez la synchronisation de votre Watch."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessun percorso trovato in Salute. Controlla l’accesso ai percorsi di allenamento o attendi la sincronizzazione del Watch."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在“健康”中未找到路线。请检查体能训练路线权限，或等待手表同步。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「健康」中找不到路線。請檢查體能訓練路線權限，或等待手錶同步。"
           }
         }
       }
@@ -1601,6 +1801,46 @@
         }
       }
     },
+    "Ride Map" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fahrtkarte"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mapa de la actividad"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Carte de la sortie"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mappa dell’uscita"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "骑行地图"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "騎乘地圖"
+          }
+        }
+      }
+    },
     "Ride upload" : {
       "localizations" : {
         "de" : {
@@ -1677,6 +1917,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "騎乘"
+          }
+        }
+      }
+    },
+    "Screens" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anzeigen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pantallas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Écrans"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schermi"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏幕"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "螢幕"
           }
         }
       }
@@ -2441,6 +2721,46 @@
         }
       }
     },
+    "This ride has no GPS track to show." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Für diese Fahrt gibt es keine GPS-Strecke."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta actividad no tiene un recorrido GPS que mostrar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette sortie n’a aucun tracé GPS à afficher."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa uscita non ha un tracciato GPS da mostrare."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此次骑行没有可显示的 GPS 轨迹。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此次騎乘沒有可顯示的 GPS 軌跡。"
+          }
+        }
+      }
+    },
     "This ride will stay without a map on Strava." : {
       "localizations" : {
         "de" : {
@@ -2477,6 +2797,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "本次騎乘在 Strava 上將不會顯示地圖。"
+          }
+        }
+      }
+    },
+    "This route is still arriving from your Watch. Keep it nearby and try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Strecke wird noch von deiner Watch übertragen. Halte sie in der Nähe und versuche es erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este recorrido aún se está transfiriendo desde tu Watch. Mantenlo cerca e inténtalo de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce tracé est encore en cours de transfert depuis votre Watch. Gardez-la à proximité et réessayez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo tracciato è ancora in arrivo dal tuo Watch. Tienilo vicino e riprova."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此路线仍在从手表传输。请将手表放在附近，然后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此路線仍在從手錶傳輸。請將手錶放在附近，然後再試一次。"
           }
         }
       }

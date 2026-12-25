@@ -45,6 +45,7 @@ struct BikeComputerApp: App {
             .environment(\.komootService, appDelegate.bicinoServiceSession)
             .environmentObject(appDelegate.social)
             .environmentObject(appDelegate.stravaRideUpload.service)
+            .environmentObject(appDelegate.rideMaps)
             .environmentObject(appDelegate.stravaIntegrationCoordinator)
         }
     }
@@ -79,6 +80,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
     let bicinoServiceSession: BicinoServiceSession
     let stravaIntegrationCoordinator: StravaIntegrationCoordinator
     let stravaRideUpload: StravaRideUploadCoordinator
+    let rideMaps: RideMapStore
     let routeElevationService: RouteElevationService
     let destinationStore: SavedDestinationStore
     let locationManager: CurrentLocationManager
@@ -192,6 +194,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
             // A ride still being recorded is not finished in Health yet.
             isRecordingRide: { workoutStore.presentation.isWorkoutActive }
         )
+        rideMaps = RideMapStore(reader: stravaRideUpload.service.healthReader)
         routeElevationService = RouteElevationService(
             fetcher: RouteElevationClient(serviceSession: bicinoServiceSession),
             sidecars: routeLibrary
@@ -588,9 +591,14 @@ class AppDelegate: NSObject, UIApplicationDelegate {
 
     private func bindStravaRideUpload() {
         let upload = stravaRideUpload
+        upload.service.onHealthAccess = { [weak rideMaps] in rideMaps?.accessChanged() }
         // Health and the upload record open again when the phone is unlocked.
         NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)
             .sink { [weak upload] _ in upload?.activate() }
+            .store(in: &cancellables)
+        // Ride maps show private places. They are read from Health again.
+        NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
+            .sink { [rideMaps] _ in MainActor.assumeIsolated { rideMaps.clear() } }
             .store(in: &cancellables)
         // A ride that just ended is in Health a moment later.
         workoutSessionCoordinator.store.$presentation.map(\.isWorkoutActive).removeDuplicates()
