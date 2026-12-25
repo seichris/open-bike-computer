@@ -185,10 +185,18 @@ struct MapRouteStretch: Equatable {
 struct MapSavedRouteOverlay {
     let identity: AnyHashable
     let polyline: MKPolyline
+    /// Separate lines keep gaps in recordings across workout pauses.
+    var additionalSegments: [MKPolyline] = []
+
+    var bounds: MKMapRect {
+        additionalSegments.reduce(polyline.boundingMapRect) { $0.union($1.boundingMapRect) }
+    }
+
     /// Where a saved Bicino route is walked or crosses by ferry.
     var stretches: [MapRouteStretch] = []
 
     var finishCoordinate: CLLocationCoordinate2D {
+        let polyline = additionalSegments.last ?? self.polyline
         guard polyline.pointCount > 0 else { return polyline.coordinate }
 
         var coordinate = CLLocationCoordinate2D()
@@ -779,6 +787,7 @@ struct MapViewContainer: UIViewRepresentable {
         var hasSetInitialRegion = false
         private(set) var lastAppliedAppearance: IPhoneMapAppearance?
         private(set) var displayedSavedRouteIdentity: AnyHashable?
+        private var additionalSegments: [MKPolyline] = []
         private(set) var displayedSavedRouteOverlay: MKPolyline?
         private(set) var displayedSavedRouteFinishAnnotation: SavedRouteFinishAnnotation?
         private(set) var displayedSavedRouteStretches: [MapRouteStretch] = []
@@ -1151,6 +1160,8 @@ struct MapViewContainer: UIViewRepresentable {
         func removeSavedRouteOverlay(from mapView: MKMapView) -> Bool {
             let overlay = displayedSavedRouteOverlay
             if let overlay { mapView.removeOverlay(overlay) }
+            mapView.removeOverlays(additionalSegments)
+            additionalSegments = []
             mapView.removeOverlays(displayedSavedRouteStretches.map(\.polyline))
             displayedSavedRouteStretches = []
             let finishAnnotation = displayedSavedRouteFinishAnnotation
@@ -1171,7 +1182,9 @@ struct MapViewContainer: UIViewRepresentable {
                 removeSavedRouteOverlay(from: mapView)
                 displayedSavedRouteIdentity = preview.identity
                 displayedSavedRouteOverlay = preview.polyline
+                additionalSegments = preview.additionalSegments
                 mapView.addOverlay(preview.polyline, level: .aboveRoads)
+                mapView.addOverlays(additionalSegments, level: .aboveRoads)
                 // The marks lie on the route line, so they are added after it.
                 displayedSavedRouteStretches = preview.stretches
                 mapView.addOverlays(preview.stretches.map(\.polyline), level: .aboveRoads)
@@ -1191,7 +1204,7 @@ struct MapViewContainer: UIViewRepresentable {
             guard let bottomPadding, bottomPadding.isFinite,
                   mapView.bounds.width > 0, mapView.bounds.height > 0,
                   savedRouteCamera.select(preview.identity) else { return }
-            let bounds = preview.polyline.boundingMapRect
+            let bounds = preview.bounds
             let width = max(bounds.width, 100)
             let height = max(bounds.height, 100)
             let fittingBounds = MKMapRect(
@@ -1690,7 +1703,7 @@ struct MapViewContainer: UIViewRepresentable {
             for overlay: MKOverlay,
             displayScale: CGFloat
         ) {
-            if let saved = displayedSavedRouteOverlay, overlay === saved {
+            if overlay === displayedSavedRouteOverlay || additionalSegments.contains(where: { overlay === $0 }) {
                 renderer.strokeColor = .systemBlue
                 renderer.lineWidth = Self.savedRouteLineWidth
                 renderer.alpha = 0.65

@@ -21,6 +21,43 @@ nonisolated enum StravaRideRouteMark: String, Equatable, Sendable {
     var expectsRoute: Bool { self != .none }
 }
 
+/// Why a ride's map has no track to draw now. Health hides a refused read
+/// permission, so it looks the same as a route that is not there.
+nonisolated enum RideMapProblem: Error, Equatable, Sendable {
+    /// iOS has not asked for the read permission yet.
+    case accessNotAsked
+    /// The recorder saved no route, or the route never moves. Asking Health
+    /// again cannot change that.
+    case noTrack
+    /// A Watch ride that ended recently, or a route of which only a part is
+    /// here: the rest can still arrive.
+    case syncing
+    /// Health shows no route: reading routes is off, or none ever arrived.
+    case notFound
+    /// Health could not be read, for example while the phone is locked.
+    case unreadable
+
+    var canRetry: Bool { self != .noTrack }
+
+    /// Nil when the whole route is here.
+    static func missingRoute(
+        mark: StravaRideRouteMark,
+        hasPoints: Bool,
+        isComplete: Bool,
+        recordedOnPhone: Bool,
+        accessNotAsked: Bool,
+        secondsSinceEnd: TimeInterval
+    ) -> RideMapProblem? {
+        if hasPoints && isComplete { return nil }
+        if isComplete && !mark.expectsRoute { return .noTrack }
+        if accessNotAsked { return .accessNotAsked }
+        if !isComplete { return .syncing }
+        // An iPhone ride wrote its route here itself, so nothing is on its way.
+        return recordedOnPhone || secondsSinceEnd >= StravaRidePieces.unreadableAfterSeconds
+            ? .notFound : .syncing
+    }
+}
+
 /// One ride as Health has it now, with what is known about its pieces.
 nonisolated struct StravaRideHealthSnapshot: Equatable, Sendable {
     var ride: StravaRideUploadRide

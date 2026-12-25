@@ -8,6 +8,9 @@ struct SavedRoutesSettingsSection: View {
     @ObservedObject var stravaCoordinator: StravaIntegrationCoordinator
     @ObservedObject var destinationStore: SavedDestinationStore
     var layout: SettingsCollectionLayout = .list
+    /// The route being renamed. The parent owns it, so it can make room for
+    /// the keyboard.
+    @FocusState.Binding var focusedRouteID: UUID?
     @Environment(\.savedRouteMapAction) private var mapAction
     /// Plans a route to a favorite on the main map (the single-destination flow).
     let onSaveOnlineRoute: (SavedDestination?) -> Void
@@ -19,7 +22,6 @@ struct SavedRoutesSettingsSection: View {
     /// The stable parent presents the larger map photo, as it does imports.
     let onShowRoutePhoto: (SavedRoutePhotoPresentation) -> Void
     let importFeedback: String?
-    @FocusState private var focusedRouteID: UUID?
     @State private var renameInteraction = SavedRouteRenameInteraction()
     @State private var errorMessage: String?
     /// The route whose trash button was tapped, until the rider answers.
