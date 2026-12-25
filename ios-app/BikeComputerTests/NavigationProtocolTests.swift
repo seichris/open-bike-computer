@@ -910,6 +910,7 @@ struct NavigationProtocolTests {
             await testOfflineMapManagerCancelsUnusedIncompatibleMapAdmission()
             testOfflineMapManagerConfirmsInstallationFromMapList()
             testMapErrorTextIsReadable()
+            testActivationProgressBelongsToOwnUnfinishedTransfer()
             print("Map operation recovery regression passed")
             return
         }
@@ -1254,6 +1255,7 @@ struct NavigationProtocolTests {
         testOfflineMapManagerAdoptsLiveAttemptOfTakenOverUpload()
         testOfflineMapManagerConfirmsInstallationFromMapList()
         testMapErrorTextIsReadable()
+        testActivationProgressBelongsToOwnUnfinishedTransfer()
         testOfflineMapPolygonClosesRing()
         testOfflineMapStoredZipReader()
         testOfflineMapPackPreviewReader()

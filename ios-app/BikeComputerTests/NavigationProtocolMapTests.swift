@@ -6335,6 +6335,115 @@ extension NavigationProtocolTests {
                     "The request timed out.", "readable system text is kept")
     }
 
+    @MainActor
+    static func testActivationProgressBelongsToOwnUnfinishedTransfer() {
+        // Every activation the device reports, whoever started it: an upload
+        // has three steps, a switch to an installed map only one.
+        func status(_ state: String, session: String, step: Int, steps: Int,
+                    progress: Int) -> MapTransferDeviceStatus {
+            try! JSONDecoder().decode(MapTransferDeviceStatus.self, from: Data("""
+            {"activeMapId":"map-0","activeSessionId":"map-0-session","activation":{"status":"\(state)","sequence":9,"sessionId":"\(session)","mapId":"map-of-\(session)","step":\(step),"steps":\(steps),"progress":\(progress)}}
+            """.utf8))
+        }
+        let switchToOtherMap = status("activating", session: "map-2-session", step: 1, steps: 1, progress: 0)
+        let switchToSentMap = status("activating", session: "map-1-session", step: 1, steps: 1, progress: 0)
+        let otherUpload = status("receiving", session: "map-2-session", step: 1, steps: 3, progress: 30)
+        let ownUpload = status("receiving", session: "map-1-session", step: 1, steps: 3, progress: 60)
+        let ownInstall = status("activating", session: "map-1-session", step: 3, steps: 3, progress: 50)
+
+        // A manager whose last transfer sent map-1 and whose saved record
+        // holds what the device last reported about it.
+        func withManager(outcome: String,
+                         _ body: (OfflineMapManager, BLEManager, URL, () -> OfflineMapManager) -> Void) {
+            let suite = "activation-progress-owner-\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent(suite, isDirectory: true)
+            try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let packURL = directory.appendingPathComponent("map-1.bmap")
+            try! Data("map".utf8).write(to: packURL)
+            try! SavedMapArtifactMetadataStore.save(SavedMapArtifactMetadata(
+                schemaVersion: 1, mapID: "map-1", displayName: "Map 1",
+                localArtifactFilename: packURL.lastPathComponent,
+                streamFormatVersion: 1, rendererFormatVersion: nil,
+                jobID: nil, serverURLString: nil, clientInstallationID: nil,
+                primaryArtifact: nil, legacyArtifact: nil,
+                lastTransferProtocol: 2, lastTransferStreamFormat: 1,
+                lastTransferSessionID: "map-1-session",
+                lastBackgroundTaskID: nil, lastDeviceSequence: 4, lastDeviceState: "receiving",
+                lastDeviceStep: 1, lastDeviceStepCount: 3, lastDeviceProgress: 42,
+                expectedActiveMapID: "map-1", expectedActiveSessionID: "map-1-session",
+                lastTransferOutcome: outcome), for: packURL)
+            defaults.set("map-1", forKey: "offlineMap.lastTransfer.mapId")
+            defaults.set("map-1-session", forKey: "offlineMap.lastTransfer.sessionId")
+            defaults.set(packURL.lastPathComponent, forKey: "offlineMap.lastTransfer.artifactFilename")
+            defaults.set(outcome, forKey: "offlineMap.lastTransfer.outcome")
+            let bleManager = BLEManager()
+            let manager = OfflineMapManager(defaults: defaults, cacheDirectory: directory)
+            manager.recordTransferObservationForTesting(
+                connectionEpoch: bleManager.transferConnectionEpoch, outcome: outcome)
+            body(manager, bleManager, packURL) {
+                OfflineMapManager(defaults: defaults, cacheDirectory: directory)
+            }
+        }
+
+        // A finished transfer has no progress left to show, not even when the
+        // rider switches back to the very map it sent.
+        for outcome in ["installed", "failed", "cancelled", "unknown", ""] {
+            withManager(outcome: outcome) { manager, bleManager, _, _ in
+                for (name, report) in [("another map", switchToOtherMap), ("the sent map", switchToSentMap),
+                                       ("another app's upload", otherUpload)] {
+                    bleManager.applyAuthenticatedMapTransferStatus(report)
+                    manager.reconcileLastTransfer(bleManager: bleManager)
+                    assertEqual(manager.activationProgress, nil,
+                                "a finished transfer (\(outcome)) shows no progress for \(name)")
+                }
+            }
+        }
+
+        // While the app itself transfers, the device's steps for that session
+        // are the transfer's progress; another session's never are.
+        for outcome in ["preparing", "uploading", "activating", "unconfirmed"] {
+            withManager(outcome: outcome) { manager, bleManager, _, _ in
+                for report in [switchToOtherMap, otherUpload] {
+                    bleManager.applyAuthenticatedMapTransferStatus(report)
+                    manager.reconcileLastTransfer(bleManager: bleManager)
+                    assertEqual(manager.activationProgress, nil,
+                                "another session's activation is not the \(outcome) transfer's progress")
+                }
+                bleManager.applyAuthenticatedMapTransferStatus(ownUpload)
+                manager.reconcileLastTransfer(bleManager: bleManager)
+                assertEqual(manager.activationProgress?.label, "Step 1/3 - 60%",
+                            "a \(outcome) transfer shows its own upload")
+                bleManager.applyAuthenticatedMapTransferStatus(ownInstall)
+                manager.reconcileLastTransfer(bleManager: bleManager)
+                assertEqual(manager.activationProgress?.label, "Step 3/3 - 50%",
+                            "a \(outcome) transfer shows its own installation")
+            }
+        }
+
+        // The saved record outlives the app and sets where a resumed upload
+        // starts counting, so it follows the same rule.
+        withManager(outcome: "unconfirmed") { manager, bleManager, packURL, relaunch in
+            bleManager.applyAuthenticatedMapTransferStatus(switchToOtherMap)
+            manager.reconcileLastTransfer(bleManager: bleManager)
+            let record = SavedMapArtifactMetadataStore.load(for: packURL)
+            assertEqual(record?.lastDeviceState, "receiving", "a switch leaves the upload's saved state alone")
+            assertEqual(record?.lastDeviceProgress, 42, "a switch leaves the upload's saved progress alone")
+            assertEqual(manager.statusMessage, "Waiting for device map status",
+                        "a switch is not described as the upload's activation")
+            assertEqual(relaunch().activationProgress?.label, "Step 1/3 - 42%",
+                        "an app restart during a switch restores the upload's own progress")
+
+            bleManager.applyAuthenticatedMapTransferStatus(ownUpload)
+            manager.reconcileLastTransfer(bleManager: bleManager)
+            assertEqual(relaunch().activationProgress?.label, "Step 1/3 - 60%",
+                        "an app restart restores the progress of an upload the device still receives")
+        }
+    }
+
     static func testOfflineMapPolygonClosesRing() {
         let request = OfflineMapJobRequest.customPolygon(ring: [
             CLLocationCoordinate2D(latitude: 1, longitude: 2),
