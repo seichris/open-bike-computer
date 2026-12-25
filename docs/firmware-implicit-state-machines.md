@@ -491,8 +491,10 @@ predicates (`:262`, `:307`, `:361`, `:407`, `:1557`). Since 2026-12-24 the file 
 published list is a second kind of slice on the same worker: `libraryFileCheckSubmitted_` marks
 it, `libraryActionSubmittedLocked()` leaves it out of "busy", and per-map
 `InstalledMap::filesChecked` says what is left. `libraryFileCheckStale_` tells a submitted slice
-to drop what it has read. `libraryRefreshInterrupted_` queues a refresh again that transfer mode
-discarded, once no other action is queued.
+to drop what it has read. `libraryRefreshOwed_` queues a refresh once no other action is queued:
+one that transfer mode discarded, that a rider's command replaced, or that an install, switch or
+rollback asked for while another action (such as a position check waiting for the transfer to end)
+held the only action slot. A refresh that starts to read, or a removal, settles it.
 
 **MT-8 Deferred activation + commit grant** — `deferredActivation_` (pending iff session
 non-empty), `pendingCommitGrant_` (0 = none), `activationState_.running`. The grant has no

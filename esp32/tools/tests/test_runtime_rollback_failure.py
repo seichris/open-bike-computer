@@ -56,7 +56,8 @@ public:
   bool libraryCoverageKnown_ = true;
   uint32_t libraryRetryAfterMs_ = 123;
   bool rollbackFromLibrary_ = false;
-  std::string libraryAction_;
+  int libraryRefreshes = 0; // Only a failed library switch lists the card again.
+  void queueLibraryRefreshLocked() { ++libraryRefreshes; }
   bool rollbackAutomaticExit_ = false;
   bool rollbackSucceeded_ = false;
   bool rollbackComplete_ = false;
@@ -92,6 +93,7 @@ int main() {
   success.executeRollback();
   if (success.libraryAutomaticBlockKnown_ || success.libraryCoverageKnown_ ||
       success.libraryRetryAfterMs_) return 6;
+  if (server.libraryRefreshes || success.libraryRefreshes) return 7;
   if (!success.rollbackComplete_ || !success.rollbackSucceeded_ ||
       success.selectionHealth_.state != "unknown" ||
       success.selectionHealth_.affectedOperationID != "installed-operation") return 2;
