@@ -3159,6 +3159,7 @@ final class DeviceTransferManager {
             )
         } ?? lastDiagnostic ??
             "no authenticated pinned HTTP 200 before the deadline"
+        // The log keeps the error's domain and code; the rider reads the text.
         print("Device Wi-Fi unavailable: \(diagnostic)")
         if lastFailureWasServerProbe {
             throw OfflineMapPlatformError.transferServerProbeFailed(
@@ -3166,7 +3167,8 @@ final class DeviceTransferManager {
                 diagnostic
             )
         }
-        throw OfflineMapPlatformError.transferWiFiJoinFailed(ssid, diagnostic)
+        throw OfflineMapPlatformError.transferWiFiJoinFailed(
+            ssid, lastApplyError?.localizedDescription ?? diagnostic)
 #else
         return session
 #endif

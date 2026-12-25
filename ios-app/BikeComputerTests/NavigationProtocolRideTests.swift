@@ -7454,7 +7454,7 @@ extension NavigationProtocolTests {
             OfflineMapPlatformError.transferServerProbeFailed(
                 "BikeComputer-Transfer",
                 "pinned HTTPS returned HTTP 401"
-            ).errorDescription?.hasPrefix("Device transfer over") == true,
+            ).errorDescription?.hasPrefix("Your iPhone could not reach your Bicino over Wi-Fi") == true,
             "pinned endpoint failures retain their own classification"
         )
 

@@ -288,16 +288,22 @@ consumers; ordering between the two sources is implicit.
 ## 3. iPhone: offline maps (`BikeComputer/Managers/OfflineMapManager.swift` and models)
 
 **C-1 Last-transfer outcome string (phone view of a device install)** — `:2289-2294`
-`lastTransferOutcome` (literals `""`, uploading, activating, unconfirmed, installed, failed,
+`lastTransferOutcome` (literals `""`, preparing, uploading, activating, unconfirmed, installed, failed,
 cancelled, unknown), map ID, idle-on-another-map, connection epoch and device boot ID (RAM
 only); ten
 UserDefaults keys (`:7817-7832`); per-pack mirror in `SavedMapArtifactMetadata` (`:1602-1613`).
 `hasPendingDeviceActivation` is literally `== "unconfirmed"` (`:2338`). Transitions:
 `recordTransfer` (`:7661`), `updateLastTransferOutcome` (`:7754`, re-derives from the
 journal), `reconcileLastTransfer` (`:4819`), `confirmActivatedMap` (`:7257`),
-`restorePendingDurableTransfer` (`:4772`). Smell: compared as a string in ~25 places;
+`restorePendingDurableTransfer` (`:4772`). `transferPack` records the requested map as
+`preparing` before it enters transfer mode, and `settleTransfer` changes the outcome only
+while the summary still names that map and session. A relaunch turns `preparing` into
+`failed`, because nothing was uploaded. Smell: compared as a string in ~25 places;
 three persisted copies reconciled by hand on every relaunch with the journal authoritative;
-the epoch is RAM-only so a relaunch cannot bind a legacy result.
+the epoch is RAM-only so a relaunch cannot bind a legacy result. Since 2026-12-25 an
+unbound legacy result (`unconfirmed` or `unknown`) still becomes `installed` when the
+complete device map list shows that signed map as completed and selected
+(`confirmShownInstallation`, see `docs/device-map-library.md`).
 
 **C-2 Durable device-operation journal** — `BikeComputer/Models/DeviceMapOperation.swift:138-139`
 `observation` and `cleanup` strings, receipt phase/status/revision, commit/cancel/
