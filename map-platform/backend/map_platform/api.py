@@ -1909,6 +1909,30 @@ def create_app(
             installation_id, development=development,
         )
 
+    @app.get("/v1/integrations/strava/profile", response_model=None)
+    def strava_athlete_profile(
+        request: Request,
+        response: Response,
+        clientInstallationId: str,
+        authorizationId: str = "",
+        x_installation_token: str | None = Header(default=None, alias="X-Installation-Token"),
+    ) -> Response | dict[str, object]:
+        installation_id, development = verify_strava_caller(
+            request, clientInstallationId, x_installation_token
+        )
+        if STRAVA_AUTHORIZATION_ID_PATTERN.fullmatch(authorizationId) is None:
+            raise StravaIntegrationError("strava_not_connected", status_code=409)
+        enforce_rate_limits(
+            (strava_route_list_ip_policy, client_ip(request)),
+            (strava_route_list_installation_policy, installation_id),
+        )
+        if strava_forwarding:
+            return forward_strava_request(request, installation_id, authorization_id=authorizationId)
+        response.headers["Cache-Control"] = "private, no-store"
+        return strava_integration.athlete_profile(
+            installation_id, authorizationId, development=development,
+        )
+
     @app.get("/v1/integrations/strava/routes", response_model=None)
     def list_strava_athlete_routes(
         request: Request,

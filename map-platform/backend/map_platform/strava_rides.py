@@ -358,8 +358,13 @@ class StravaRideService:
                 if (ride is None or prior["ride_id"] != ride["ride_id"]
                         or prior["origin_workout_id"] != request.workout_id):
                     raise _invalid()
+                # The same request says the same of earlier sends: the phone
+                # marks this one started, and drops its key, before the file
+                # leaves. A send from before the flag was kept has none, and
+                # is replayed only to a phone that started nothing.
                 if (prior["open"] and permitted and prior["token_revision"] == token_revision
-                        and not request.earlier_send_started and ride["state"] == "sending"):
+                        and request.earlier_send_started == bool(prior["earlier_send_started"])
+                        and ride["state"] == "sending"):
                     return {
                         "answer": "grant", "sendId": prior["send_id"],
                         "attempt": prior["attempt"], "externalId": ride["external_id"],
@@ -476,13 +481,14 @@ class StravaRideService:
             INSERT INTO strava_ride_sends(
                 send_id, ride_id, attempt, deployment_channel, installation_id, record_id,
                 rider_asked, token_revision, prior_state, prior_reason,
-                granted_at, closes_at, request_id, origin_workout_id, open
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                granted_at, closes_at, request_id, origin_workout_id, earlier_send_started, open
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
             """,
             (
                 send_id, ride["ride_id"], attempt, channel, installation_id, request.record_id,
                 request.rider_asked, token_revision, prior_state, prior_reason,
                 now, now + STRAVA_GRANT_OPEN_SECONDS, request.request_id, request.workout_id,
+                request.earlier_send_started,
             ),
         )
         connection.execute(

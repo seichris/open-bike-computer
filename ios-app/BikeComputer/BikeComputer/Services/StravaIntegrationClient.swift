@@ -111,6 +111,14 @@ private nonisolated struct StravaConnectionEnvelopeV1: Decodable {
     let activityUploadAvailable: Bool?
     let canUploadActivities: Bool?
     let authorization: StravaAuthorizationV1?
+    let ended: Ended?
+
+    struct Ended: Decodable {
+        let authorizationId: String
+        let reason: String
+        let endedAt: String
+        let deletedAt: String?
+    }
 }
 
 private nonisolated struct StravaOAuthStartEnvelopeV1: Decodable {
@@ -179,10 +187,37 @@ final class StravaIntegrationClient {
         return capability
     }
 
-    func connectionStatus() async throws -> StravaConnectionStatusV1 {
-        try status(from: try await perform(
+    /// Optional profile detail, never a prerequisite for imports or uploads.
+    func athleteDisplayName(authorizationID: String) async throws -> String? {
+        struct Profile: Decodable {
+            let authorizationId: String
+            let displayName: String?
+        }
+        guard StravaRideServerAPI.isAuthorizationID(authorizationID) else {
+            throw StravaIntegrationClientError.invalidResponse
+        }
+        let response = try await perform(
+            path: "/v1/integrations/strava/profile", method: "GET",
+            additionalQueryItems: [URLQueryItem(name: "authorizationId", value: authorizationID)]
+        )
+        let profile: Profile = try decodeJSON(response, maximumBytes: 2048)
+        guard profile.authorizationId == authorizationID,
+              let name = profile.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty, name.count <= 100, name.rangeOfCharacter(from: .controlCharacters) == nil
+        else { return nil }
+        return name
+    }
+
+    func connectionStatus(
+        authorizationID: String? = nil
+    ) async throws -> StravaConnectionStatusV1 {
+        let query = authorizationID.flatMap {
+            StravaRideServerAPI.isAuthorizationID($0) ? [URLQueryItem(name: "authorizationId", value: $0)] : nil
+        } ?? []
+        return try status(from: try await perform(
             path: "/v1/integrations/strava/connection",
-            method: "GET"
+            method: "GET",
+            additionalQueryItems: query
         ))
     }
 
@@ -205,13 +240,17 @@ final class StravaIntegrationClient {
 
     /// A decoded answer from another of the server's Strava endpoints, with
     /// the same authentication, retry and origin checks as the calls above.
-    func decodedAnswer<Value: Decodable>(
+    func postJSON(
         path: String,
-        method: String,
-        body: Data? = nil
-    ) async throws -> (value: Value, receivedAt: Date) {
-        let response = try await perform(path: path, method: method, body: body)
-        return (try decodeJSON(response), now())
+        body: Data,
+        maximumBytes: Int = 64 * 1_024
+    ) async throws -> (data: Data, receivedAt: Date) {
+        let response = try await perform(path: path, method: "POST", body: body)
+        guard Self.mediaType(response.http) == "application/json",
+              response.data.count <= maximumBytes else {
+            throw StravaIntegrationClientError.invalidResponse
+        }
+        return (response.data, now())
     }
 
     private func status(
@@ -228,6 +267,7 @@ final class StravaIntegrationClient {
               (envelope.canUploadActivities != true || (
                   envelope.connected && envelope.activityUploadAvailable == true
               )),
+              envelope.authorization.map({ envelope.connected && StravaRideServerAPI.isAuthorizationID($0.id) }) ?? true,
               (envelope.connectedAt == nil) == !envelope.connected,
               (connectedAt.map {
                   $0 <= now().addingTimeInterval(5 * 60)
@@ -242,12 +282,29 @@ final class StravaIntegrationClient {
             connectedAt: connectedAt,
             activityUploadAvailable: envelope.activityUploadAvailable ?? false,
             canUploadActivities: envelope.canUploadActivities ?? false,
-            authorization: envelope.authorization
+            authorization: envelope.authorization,
+            ended: try envelope.ended.map(Self.ending)
+        )
+    }
+
+    private nonisolated static func ending(
+        _ value: StravaConnectionEnvelopeV1.Ended
+    ) throws -> StravaConnectionEndingV1 {
+        guard StravaRideServerAPI.isAuthorizationID(value.authorizationId) else {
+            throw StravaIntegrationClientError.invalidResponse
+        }
+        return StravaConnectionEndingV1(
+            authorizationID: value.authorizationId,
+            // A reason this app does not know yet still says the
+            // connection ended; route import reads the same status.
+            reason: StravaConnectionEndingV1.Reason(serverCode: value.reason),
+            endedAt: try parseDate(value.endedAt),
+            deletedAt: try value.deletedAt.map(parseDate)
         )
     }
 
     func startOAuth(
-        purpose: StravaOAuthPurposeV1 = .routeImport
+        purpose: StravaOAuthPurposeV1 = .connect
     ) async throws -> StravaOAuthStartV1 {
         let response = try await perform(
             path: "/v1/integrations/strava/oauth/start",

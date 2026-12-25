@@ -902,7 +902,60 @@ nonisolated enum WorkoutAssociatedRoutePolicy {
             routeStatus: mayContainExistingRouteData ? .unknown : .unavailable
         )
     }
+
+    /// What a finished recording knows about its route. Without a route
+    /// builder (route access off) no point can have been saved.
+    static func routeStatus(
+        hasRouteBuilder: Bool,
+        insertedPointCount: Int,
+        routeSavingFailed: Bool,
+        mayContainExistingRouteData: Bool
+    ) -> WorkoutRouteSaveStatus {
+        guard hasRouteBuilder else { return .unavailable }
+        return decision(
+            insertedPointCount: insertedPointCount,
+            routeSavingFailed: routeSavingFailed,
+            mayContainExistingRouteData: mayContainExistingRouteData
+        ).routeStatus
+    }
 }
+
+/// The "route recorded" mark both recorders write on a saved Health workout:
+/// route points were saved, none were saved, or the recorder cannot tell (a
+/// recording recovered after a crash, a route write that failed after some
+/// points). Strava upload reads it to decide whether to wait for a route that
+/// reaches the iPhone after the workout.
+nonisolated enum WorkoutRouteRecordedMark {
+    static let metadataKey = "org.bicino.routeRecorded.v1"
+    static let saved = "saved"
+    static let none = "none"
+    static let unknown = "unknown"
+
+    static func value(for status: WorkoutRouteSaveStatus) -> String {
+        switch status {
+        case .present: saved
+        case .unavailable: none
+        case .unknown: unknown
+        }
+    }
+}
+
+#if os(iOS) || os(watchOS)
+extension WorkoutRouteRecordedMark {
+    /// Adds the mark before the workout is finished. A failed write leaves the
+    /// workout without a mark, which upload treats like a workout from an older
+    /// app: it waits for a route.
+    @MainActor
+    static func write(_ status: WorkoutRouteSaveStatus, to builder: HKWorkoutBuilder) async {
+        do {
+            try await builder.addMetadata([metadataKey: value(for: status)])
+        } catch {
+            Logger(subsystem: "org.bicino.workout", category: "healthkit")
+                .error("Could not save the workout's route mark")
+        }
+    }
+}
+#endif
 
 nonisolated struct WorkoutPreparedRoute: Equatable, Sendable {
     let routeStatus: WorkoutRouteSaveStatus

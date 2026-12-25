@@ -15,6 +15,8 @@ import WebKit
 private enum SettingsSheetDestination: Identifiable, Equatable {
     case addDeviceScreen
     case stravaRouteImport
+    case stravaUploadOptions
+    case stravaAccount
     case komootRouteImport
     case gpxRouteImport(OfflineRouteSaveDraft)
     case savedMapShare(URL)
@@ -25,6 +27,8 @@ private enum SettingsSheetDestination: Identifiable, Equatable {
         case .addDeviceScreen:
             return "add-device-screen"
         case .komootRouteImport: return "komoot-route-import"
+        case .stravaUploadOptions: return "strava-upload-options"
+        case .stravaAccount: return "strava-account"
         case .stravaRouteImport:
             return "strava-route-import"
         case .gpxRouteImport(let draft):
@@ -261,6 +265,11 @@ struct SettingsView: View {
                     importFeedback: routeImportFeedback
                 )
 
+                StravaRidesSection(
+                    showOptions: { presentedSheet = .stravaUploadOptions },
+                    showConnection: { presentedSheet = .stravaAccount }
+                )
+
                 Section {
                     if !shouldPromoteBikeComputerSettings {
                         bikeComputerSettingsLink
@@ -418,6 +427,10 @@ struct SettingsView: View {
                     presentedSheet = .gpxRouteImport(draft)
                 }
             }
+        case .stravaUploadOptions:
+            StravaOptionsSheet()
+        case .stravaAccount:
+            StravaAccountSheet()
         case .stravaRouteImport:
             StravaRouteImportView(
                 coordinator: stravaIntegrationCoordinator

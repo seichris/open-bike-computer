@@ -1,6 +1,6 @@
 # Bicino Privacy Policy
 
-Effective date: October 20, 2026
+Effective date: December 11, 2026
 
 Bicino is a cycling navigation and workout companion. This policy
 explains what information the iPhone app, Apple Watch app, compatible bike
@@ -38,7 +38,10 @@ second recordings or duplicate save attempts. Phone route and health samples are
 held by the native HealthKit workout builder rather than a second local archive.
 
 We do not upload HealthKit workouts, heart rate, energy, cycling sensor values,
-or workout routes to our servers. Apple controls HealthKit storage and access.
+or workout routes to our servers. If you use the optional Strava ride
+upload described below, your iPhone sends your finished rides to your own
+Strava account. Our service handles upload metadata as described below. Apple controls HealthKit
+storage and access.
 You can review or delete saved workouts in Apple's Health or Fitness apps and
 change Bike Computer's Health access in system settings.
 
@@ -164,6 +167,44 @@ Strava API and may use that usage data for internal or external business
 purposes as described in the
 [Strava API Policy](https://www.strava.com/legal/api_policy).
 
+### Optional Strava ride upload
+
+In **Settings > Rides**, choose **Upload** on a ride or open the gear
+menu and turn on **Upload Rides to Strava**. Automatic uploads are off by
+default. Connecting Strava allows route import, activity checks and ride
+uploads according to the permissions you grant. Connecting alone does
+not start automatic uploads. Only new Bicino rides recorded on this
+iPhone or its paired Apple Watch are added automatically. You can set
+minimum distance and time requirements.
+
+The file your iPhone sends to Strava contains the ride's start time, duration,
+distance, active energy, and its recorded track: time, position, altitude,
+distance, and heart rate where Apple Health has them. It names the recording
+device as Bicino One for every ride, including rides recorded with only your
+iPhone or Apple Watch, and carries a reference derived from Apple Health's
+workout identifier so that Strava can refuse the same ride a second time.
+Bicino sends no title, description, power, or cadence.
+
+Your iPhone sends the file directly to Strava. To authorize the transfer,
+prevent duplicates across devices and confirm the result, Bicino’s server
+uses the workout identifier, start and end times, installation and
+authorization identifiers, transfer status, and Strava upload and activity
+identifiers. The service can check Strava for matching activities. It
+does not receive the ride file, heart-rate samples or recorded track from
+your iPhone. Your [Strava privacy settings and policy](https://www.strava.com/legal/privacy)
+apply to the uploaded activity.
+
+The phone and service keep an upload history. Finished records are normally
+removed after 180 days. Pending transfers and unresolved reports can remain
+longer. The phone’s protected record includes distance, upload state and
+identifiers and excludes route and heart-rate samples.
+
+Turning automatic upload off stops new rides from joining the queue. Rides
+already queued can finish. Disconnecting Strava stops further transfers on
+this phone and removes its local upload history. Signing out of Bicino or
+deleting your Bicino account leaves your separate Strava connection in
+place. Delete uploaded activities directly in Strava.
+
 Most location processing happens on your devices or through Apple system
 services such as MapKit. We are not responsible for information Apple processes
 under its own privacy policies.
@@ -284,6 +325,10 @@ request cleanup for this phone. If Bicino cannot identify a connection, you
 can clear cached data separately and reopen the screen online to disconnect.
 Review your private library separately. These actions do not change your
 routes on Strava.
+
+Strava ride upload is optional and off by default. You can turn it off in
+Bicino **Settings > Rides** at any time. Turning it off or disconnecting
+Strava does not delete activities already uploaded; delete those in Strava.
 
 To request access to or deletion of offline-map service data, email the contact
 below and identify the saved map or map-job ID if available. We may ask for
