@@ -98,7 +98,7 @@ struct StravaRouteImportView: View {
             }
         } message: {
             if confirmedTarget != nil {
-                Text("Disconnect this phone, remove its cached Strava routes and reload references, and queue Watch and linked library deletions. Check your Bicino library for other copies. Other phones can stay connected. Routes on Strava are unchanged.")
+                Text("Disconnect this phone, remove its upload history, cached Strava routes and reload references, and queue Watch and linked library deletions. Check your Bicino library for other copies. Other phones can stay connected. Routes on Strava are unchanged.")
             } else {
                 Text("Remove cached routes and reload references, and queue Watch and linked library deletions. This leaves any Strava connection intact.")
             }
@@ -135,6 +135,7 @@ struct StravaRouteImportView: View {
 
     private var connectSection: some View {
         Section {
+            StravaPermissionDisclosure()
             Button {
                 coordinator.connect()
             } label: {

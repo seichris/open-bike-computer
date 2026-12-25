@@ -11,6 +11,7 @@ import CryptoKit
 import Security
 #if os(iOS)
 import NetworkExtension
+import UIKit
 #endif
 
 struct DeviceTransferSession: Equatable {
@@ -429,7 +430,7 @@ enum MapTransferStartupPolicy {
     // One monotonic deadline covers all of that work; progress never renews it.
     static let timeout: TimeInterval = 30
     static let statusPollInterval: TimeInterval = 2
-    static let observationInterval: TimeInterval = 0.25
+    static let observationInterval: TimeInterval = 0.125
 
     @MainActor
     static func waitForSession<Session>(
@@ -774,6 +775,10 @@ enum DeviceTransferLinkRebindPolicy {
 }
 
 enum DeviceNetworkJoinPolicy {
+    /// What the phone says while Bicino's network starts, before iOS asks.
+    static var preparingText: String {
+        String(localized: "Getting Bicino’s Wi-Fi ready. Your iPhone will ask to join it.")
+    }
     static let applyAttemptCount = 2
     static let configurationSettleDelayNanoseconds: UInt64 = 500_000_000
     // iOS can accept a persistent configuration for a network it will not
@@ -855,6 +860,54 @@ enum DeviceNetworkJoinPolicy {
                     String(localized: "Device Wi-Fi configuration did not complete within \(Int(timeout)) seconds.")
             ]
         )
+    }
+
+    static let savedConfigurationsFetchTimeout: TimeInterval = 1
+
+    /// A saved configuration is removed before the first application, and the
+    /// removal needs time to finish. With none saved there is nothing to wait
+    /// for. `nil` means iOS did not say, which counts as saved.
+    static func clearsSavedConfiguration(
+        ssid: String, savedSSIDs: [String]?, afterStaleAssociation stale: Bool
+    ) -> Bool {
+        stale || savedSSIDs?.contains(ssid) != false
+    }
+
+    // Joining a network takes iOS several seconds, and it asks the rider
+    // first. An application accepted almost at once without that question has
+    // not joined anything yet, and usually never will: a phone that shares its
+    // Personal Hotspot accepts and stays off the network. It gets several
+    // seconds to prove otherwise, not the full window of a normal join.
+    static let quickAcceptanceLimit: TimeInterval = 1.5
+    static let quickAcceptanceObservationTimeout: TimeInterval = 6
+    static let quickAcceptanceNoRouteProbeLimit = 3
+
+    static func isQuickAcceptance(
+        accepted: Bool, resolution: ApplyResolution, elapsed: TimeInterval, promptShown: Bool
+    ) -> Bool {
+        accepted && resolution == .callback && !promptShown && elapsed < quickAcceptanceLimit
+    }
+
+    static func associationTimeout(quickAcceptance: Bool) -> TimeInterval {
+        quickAcceptance ? quickAcceptanceObservationTimeout : associationObservationTimeout
+    }
+
+    /// Ends the probe window of a quick acceptance whose network was never
+    /// seen. Any probe that finds a route restarts the count.
+    static func quickAcceptanceFailed(
+        quickAcceptance: Bool, observation: DeviceTransferNetworkObservation,
+        consecutiveNoRouteProbes: Int
+    ) -> Bool {
+        quickAcceptance && observation != .target &&
+            consecutiveNoRouteProbes >= quickAcceptanceNoRouteProbeLimit
+    }
+
+    /// The phone never appeared on the network and had no route to it, so the
+    /// failure is the join, not Bicino's server.
+    static func neverJoined(
+        observation: DeviceTransferNetworkObservation, probe: DeviceTransferServerProbeResult
+    ) -> Bool {
+        observation != .target && probe.indicatesNoRoute
     }
 
     static func acceptedWithoutAssociation(
@@ -1003,6 +1056,27 @@ enum DeviceNetworkJoinPolicy {
 #endif
 }
 
+/// Splits the time after `apply()` into iOS's own work and the rider's. The
+/// Join message belongs to the system, so the app sees it only as becoming
+/// inactive and active again. Another interruption looks the same.
+struct DeviceNetworkPromptTimeline {
+    enum Phase: String { case shown = "prompt_shown", closed = "prompt_closed" }
+    private(set) var wasShown = false
+    private var isClosed = false
+
+    mutating func appBecameInactive() -> Phase? {
+        guard !wasShown else { return nil }
+        wasShown = true
+        return .shown
+    }
+
+    mutating func appBecameActive() -> Phase? {
+        guard wasShown, !isClosed else { return nil }
+        isClosed = true
+        return .closed
+    }
+}
+
 /// The task owns its wait. Only the real iOS callback releases the
 /// coordinator's application claim, even if the task stops waiting first.
 @MainActor
@@ -1043,24 +1117,20 @@ final class DeviceNetworkApplyGate {
 }
 
 #if os(iOS)
-private final class DeviceNetworkObservationGate: @unchecked Sendable {
+/// Resumes once with the first of an iOS answer and its deadline.
+private nonisolated final class DeviceNetworkQueryGate<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
-    private var continuation:
-        CheckedContinuation<DeviceTransferNetworkObservation, Never>?
+    private var continuation: CheckedContinuation<Value, Never>?
     private var isResolved = false
 
-    func install(
-        _ continuation:
-            CheckedContinuation<DeviceTransferNetworkObservation, Never>
-    ) {
+    func install(_ continuation: CheckedContinuation<Value, Never>) {
         lock.lock()
         self.continuation = continuation
         lock.unlock()
     }
 
-    func resolve(_ observation: DeviceTransferNetworkObservation) {
-        var continuationToResume:
-            CheckedContinuation<DeviceTransferNetworkObservation, Never>?
+    func resolve(_ value: Value) {
+        var continuationToResume: CheckedContinuation<Value, Never>?
         lock.lock()
         if !isResolved {
             isResolved = true
@@ -1068,7 +1138,7 @@ private final class DeviceNetworkObservationGate: @unchecked Sendable {
             continuation = nil
         }
         lock.unlock()
-        continuationToResume?.resume(returning: observation)
+        continuationToResume?.resume(returning: value)
     }
 }
 #endif
@@ -1152,6 +1222,8 @@ final class DeviceTransferManager {
     private var firmwareMaintenancePrepared = false
     private var authorizationToken: String?
     private var authorizationGeneration: UInt32?
+    /// When the current entry was requested, for timing evidence only.
+    private var transferRequestedAt: TimeInterval?
     private var debugStatusObserver: AnyCancellable?
     private var debugStatusPoll: Task<Void, Never>?
 
@@ -1487,6 +1559,9 @@ final class DeviceTransferManager {
         event: String,
         fields: [String: String] = [:]
     ) {
+        if event == "transfer_requested" {
+            transferRequestedAt = ProcessInfo.processInfo.systemUptime
+        }
         var fields = fields
         fields["mode"] = mode.rawValue
         if let operationLease, fields["operationId"] == nil {
@@ -1497,6 +1572,12 @@ final class DeviceTransferManager {
             event: event,
             fields: fields
         )
+    }
+
+    private var millisecondsSinceTransferRequest: String? {
+        transferRequestedAt.map {
+            String(Int((ProcessInfo.processInfo.systemUptime - $0) * 1_000))
+        }
     }
 
     private func secureSession(
@@ -1677,12 +1758,14 @@ final class DeviceTransferManager {
         status: @escaping @MainActor (String) -> Void
     ) async throws -> DeviceTransferSession {
         record(mode: .map, event: "transfer_requested")
-        status(String(localized: "requesting device transfer mode"))
+        status(DeviceNetworkJoinPolicy.preparingText)
         guard bleManager.isNavigationReady else {
             throw OfflineMapPlatformError.missingTransferBaseURL
         }
         let initialDeviceTransferStatusRevision =
             bleManager.deviceTransferStatusRevision
+        let initialSessionReadyRevision =
+            bleManager.deviceTransferSessionReadyRevision
         let initialDeviceTransferErrorSequence =
             bleManager.deviceTransferLastErrorSequence
         // Each link starts without a status, so its first one may carry the
@@ -1690,10 +1773,11 @@ final class DeviceTransferManager {
         let knowsRetainedError = initialDeviceTransferStatusRevision != 0
 
         // DTRN enter is the authoritative handshake: current firmware applies
-        // map mode and publishes the token-bearing DSTS response from this one
-        // command. Do not wait for the shared navigation queue to become empty;
-        // unrelated GPS/settings traffic may remain queued even after the
-        // transfer command has been delivered.
+        // map mode and publishes the compact DRDY session message, then the
+        // token-bearing DSTS response, from this one command. Do not wait for
+        // the shared navigation queue to become empty; unrelated GPS/settings
+        // traffic may remain queued even after the transfer command has been
+        // delivered.
         guard bleManager.requestDeviceTransferMode(.map) else {
             throw OfflineMapPlatformError.transferCommandNotSent
         }
@@ -1706,7 +1790,8 @@ final class DeviceTransferManager {
                 if self.operationLease != nil && !self.ownsConnection(bleManager) {
                     throw DeviceOperationCoordinator.Failure.staleOwner
                 }
-                guard bleManager.deviceTransferStatusRevision != initialDeviceTransferStatusRevision else {
+                guard bleManager.deviceTransferSessionReadyRevision != initialSessionReadyRevision ||
+                        bleManager.deviceTransferStatusRevision != initialDeviceTransferStatusRevision else {
                     return nil
                 }
                 if let session = try self.secureSession(mode: .map, bleManager: bleManager) {
@@ -1730,6 +1815,12 @@ final class DeviceTransferManager {
             requestStatus: { _ = bleManager.requestDeviceTransferStatus() }
         )
         if let session = readySession {
+            record(mode: .map, event: "session_ready", fields: [
+                "generation": String(session.transferGeneration),
+                "origin": bleManager.deviceTransferSessionReadyRevision != initialSessionReadyRevision
+                    ? "compact" : "full_status",
+                "durationMs": millisecondsSinceTransferRequest ?? "0",
+            ])
             do {
                 try await joinDeviceNetworkIfNeeded(
                     session: session, statusPath: "map-transfer/status", status: status
@@ -2784,6 +2875,7 @@ final class DeviceTransferManager {
         guard let lease = operationLease else { throw DeviceOperationCoordinator.Failure.staleOwner }
         try coordinator.configure(ssid, for: lease)
 #if os(iOS)
+        async let savedConfigurations = savedConfigurationSSIDs()
         let initialNetworkObservation = await currentNetworkObservation(
             expectedSSID: ssid
         )
@@ -2821,7 +2913,7 @@ final class DeviceTransferManager {
             joinedAccessPointSSID = nil
             status(String(localized: "rejoining device Wi-Fi"))
         } else {
-            status(String(localized: "joining device Wi-Fi"))
+            status(DeviceNetworkJoinPolicy.preparingText)
         }
         var lastApplyError: NSError?
         var lastDiagnostic: String?
@@ -2832,15 +2924,21 @@ final class DeviceTransferManager {
         // pinned-probe window before one fresh application is allowed. Never
         // re-prompt after user, policy, or validation denial. After a stale
         // association the removal also drops the phone's old link, so the
-        // longer settle applies before the explicit join.
-        coordinator.removeForRetry(lease)
-        try await Task.sleep(
-            nanoseconds:
-                DeviceNetworkJoinPolicy.retrySettleDelayNanoseconds(
-                    afterAcceptedWithoutAssociation: false,
-                    afterStaleAssociation: rejoinAfterStaleAssociation
-                )
-        )
+        // longer settle applies before the explicit join. With no saved
+        // configuration there is nothing to remove or to wait for.
+        if DeviceNetworkJoinPolicy.clearsSavedConfiguration(
+            ssid: ssid, savedSSIDs: await savedConfigurations,
+            afterStaleAssociation: rejoinAfterStaleAssociation
+        ) {
+            coordinator.removeForRetry(lease)
+            try await Task.sleep(
+                nanoseconds:
+                    DeviceNetworkJoinPolicy.retrySettleDelayNanoseconds(
+                        afterAcceptedWithoutAssociation: false,
+                        afterStaleAssociation: rejoinAfterStaleAssociation
+                    )
+            )
+        }
 
         var previousAcceptedWithoutAssociation = false
         for attempt in 0..<DeviceNetworkJoinPolicy.applyAttemptCount {
@@ -2865,19 +2963,21 @@ final class DeviceTransferManager {
             }
 
             try Task.checkCancellation()
-            status(String(localized: "Tap Join when your iPhone asks to connect to Bicino."))
+            status(String(localized: "Waiting for your iPhone’s Join message. Tap Join when it appears."))
             let applyStarted = ProcessInfo.processInfo.systemUptime
             let applyResult = try await apply(
                 configuration: configuration,
                 ssid: ssid,
                 session: session,
-                attempt: attempt
+                attempt: attempt,
+                status: status
             )
+            let applyElapsed = ProcessInfo.processInfo.systemUptime - applyStarted
             let applyError = applyResult.error
             var applyFields = [
                 "attempt": String(attempt + 1), "phase": "returned",
                 "generation": String(session.transferGeneration),
-                "durationMs": String(Int((ProcessInfo.processInfo.systemUptime - applyStarted) * 1_000)),
+                "durationMs": String(Int(applyElapsed * 1_000)),
                 "applyResult": applyResult.resolution == .refused ? "busy" : (applyError == nil ? "accepted" : "error"),
                 "result": applyResult.resolution.rawValue,
             ]
@@ -2919,6 +3019,10 @@ final class DeviceTransferManager {
                 }
             }
 
+            let quickAcceptance = DeviceNetworkJoinPolicy.isQuickAcceptance(
+                accepted: associationAccepted, resolution: applyResult.resolution,
+                elapsed: applyElapsed, promptShown: applyResult.promptShown
+            )
             let observationStarted = ProcessInfo.processInfo.systemUptime
             let networkObservation: DeviceTransferNetworkObservation
             if associationAccepted {
@@ -2926,7 +3030,9 @@ final class DeviceTransferManager {
                 networkObservation = try await waitForNetworkObservation(
                     expectedSSID: ssid,
                     timeout:
-                        DeviceNetworkJoinPolicy.associationObservationTimeout
+                        DeviceNetworkJoinPolicy.associationTimeout(
+                            quickAcceptance: quickAcceptance
+                        )
                 )
             } else {
                 // A configuration error can race with an already-completed
@@ -2969,7 +3075,7 @@ final class DeviceTransferManager {
                     // with another configuration request.
                     break
                 }
-                lastDiagnostic = String(localized: "Your iPhone stayed on another Wi-Fi network. Keep Bicino nearby and try again.")
+                lastDiagnostic = "the iPhone stayed on another Wi-Fi network"
                 lastApplyError = nil
             } else if associationAccepted || networkObservation == .target {
                 joinedAccessPointSSID = ssid
@@ -2979,6 +3085,7 @@ final class DeviceTransferManager {
                     statusPath: statusPath,
                     networkObservation: networkObservation,
                     attempt: attempt,
+                    quickAcceptance: quickAcceptance,
                     rejoinAvailable:
                         DeviceNetworkJoinPolicy.rejoinsAfterStaleAssociation(
                             rejoinsUsed: staleRejoinsUsed
@@ -2996,7 +3103,9 @@ final class DeviceTransferManager {
                 lastDiagnostic = result.diagnosticMessage(
                     networkObservation: networkObservation
                 )
-                lastFailureWasServerProbe = true
+                lastFailureWasServerProbe = !DeviceNetworkJoinPolicy.neverJoined(
+                    observation: networkObservation, probe: result
+                )
                 if probe.staleAssociation {
                     staleRejoinsUsed += 1
                     rejoinAfterStaleAssociation = true
@@ -3050,6 +3159,7 @@ final class DeviceTransferManager {
             )
         } ?? lastDiagnostic ??
             "no authenticated pinned HTTP 200 before the deadline"
+        // The log keeps the error's domain and code; the rider reads the text.
         print("Device Wi-Fi unavailable: \(diagnostic)")
         if lastFailureWasServerProbe {
             throw OfflineMapPlatformError.transferServerProbeFailed(
@@ -3057,7 +3167,8 @@ final class DeviceTransferManager {
                 diagnostic
             )
         }
-        throw OfflineMapPlatformError.transferWiFiJoinFailed(ssid, diagnostic)
+        throw OfflineMapPlatformError.transferWiFiJoinFailed(
+            ssid, lastApplyError?.localizedDescription ?? diagnostic)
 #else
         return session
 #endif
@@ -3085,9 +3196,10 @@ final class DeviceTransferManager {
         configuration: NEHotspotConfiguration,
         ssid: String,
         session: DeviceTransferSession,
-        attempt: Int
+        attempt: Int,
+        status: @escaping @MainActor (String) -> Void
     ) async throws -> (
-        error: NSError?, resolution: DeviceNetworkJoinPolicy.ApplyResolution
+        error: NSError?, resolution: DeviceNetworkJoinPolicy.ApplyResolution, promptShown: Bool
     ) {
         guard let lease = operationLease else { throw DeviceOperationCoordinator.Failure.staleOwner }
         let coordinator = self.coordinator
@@ -3098,11 +3210,28 @@ final class DeviceTransferManager {
         let gate = DeviceNetworkApplyGate()
         var observer: Task<Void, Never>?
         var deadline: Task<Void, Never>?
+        var prompt = DeviceNetworkPromptTimeline()
+        let recordPrompt: (DeviceNetworkPromptTimeline.Phase?) -> Void = { [weak self] phase in
+            guard let self, let phase, gate.isPending else { return }
+            self.record(mode: mode, event: "wifi_apply", fields: [
+                "attempt": String(attempt + 1), "phase": phase.rawValue,
+                "generation": String(generation),
+                "durationMs": String(Int((ProcessInfo.processInfo.systemUptime - applyStarted) * 1_000)),
+            ])
+            if phase == .closed { status(String(localized: "joining device Wi-Fi")) }
+        }
+        let promptObservers = [
+            NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
+                .sink { _ in recordPrompt(prompt.appBecameInactive()) },
+            NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
+                .sink { _ in recordPrompt(prompt.appBecameActive()) },
+        ]
         defer {
+            promptObservers.forEach { $0.cancel() }
             observer?.cancel()
             deadline?.cancel()
         }
-        return try await gate.wait {
+        let (error, resolution) = try await gate.wait {
             let applyID: UUID
             do {
                 applyID = try coordinator.beginApply(lease)
@@ -3110,11 +3239,13 @@ final class DeviceTransferManager {
                 gate.resolve(.refused)
                 return
             }
-            record(mode: mode, event: "wifi_apply", fields: [
+            var requestedFields = [
                 "attempt": String(attempt + 1), "phase": "requested",
                 "generation": String(generation),
                 "kind": configuration.joinOnce ? "join_once" : "persistent",
-            ])
+            ]
+            requestedFields["durationMs"] = millisecondsSinceTransferRequest
+            record(mode: mode, event: "wifi_apply", fields: requestedFields)
             let lateCallback = makeLateApplyRecorder(lease: lease, attempt: attempt,
                                                      generation: generation, started: applyStarted)
             NEHotspotConfigurationManager.shared.apply(configuration) { error in
@@ -3147,12 +3278,29 @@ final class DeviceTransferManager {
                 }
             }
         }
+        return (error, resolution, prompt.wasShown)
+    }
+
+    /// The networks this app has configured, or nil when iOS does not answer.
+    private func savedConfigurationSSIDs() async -> [String]? {
+        let gate = DeviceNetworkQueryGate<[String]?>()
+        return await withCheckedContinuation { continuation in
+            gate.install(continuation)
+            NEHotspotConfigurationManager.shared.getConfiguredSSIDs { @Sendable ssids in
+                gate.resolve(ssids)
+            }
+            DispatchQueue.global(qos: .utility).asyncAfter(
+                deadline: .now() + DeviceNetworkJoinPolicy.savedConfigurationsFetchTimeout
+            ) { @Sendable in
+                gate.resolve(nil)
+            }
+        }
     }
 
     private func currentNetworkObservation(
         expectedSSID: String
     ) async -> DeviceTransferNetworkObservation {
-        let gate = DeviceNetworkObservationGate()
+        let gate = DeviceNetworkQueryGate<DeviceTransferNetworkObservation>()
         return await withCheckedContinuation { continuation in
             gate.install(continuation)
             NEHotspotNetwork.fetchCurrent { network in
@@ -3201,6 +3349,7 @@ final class DeviceTransferManager {
         statusPath: String,
         networkObservation: DeviceTransferNetworkObservation,
         attempt: Int,
+        quickAcceptance: Bool = false,
         rejoinAvailable: Bool
     ) async throws -> (
         result: DeviceTransferServerProbeResult,
@@ -3219,6 +3368,11 @@ final class DeviceTransferManager {
                         after: consecutiveNoRouteProbes,
                         probe: probe
                     )
+                if DeviceNetworkJoinPolicy.quickAcceptanceFailed(
+                    quickAcceptance: quickAcceptance,
+                    observation: networkObservation,
+                    consecutiveNoRouteProbes: consecutiveNoRouteProbes
+                ) { return true }
                 guard rejoinAvailable,
                       DeviceNetworkJoinPolicy.staleAssociationSuspected(
                         observation: networkObservation,

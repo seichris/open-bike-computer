@@ -1,12 +1,19 @@
 # Two BLE links, one ride writer (follow-up plan)
 
-Status: direction accepted; not started. Revised on 2026-12-11 after a code
-review, and again after Gemini 4 Carbon and Neon reviewed the revision merged
-as `709755eb`. Follow-up to the Music production work in PR 1079.
+PR #1127 introduced two-link development firmware and #1140 added bond
+migration. The production candidate enables Music on the standard 1.75-inch
+and 2.06-inch AMOLED targets. Both Stage 6 hardware records remain open.
+The original design and single-link baseline below date from 2026-12-11.
 
 Decision (maintainer, 2026-12-11): Music stays out of production until three
 things land: two links, the sleep rule and the bond lifecycle. Music then
 ships on top of them, per board.
+
+Decision (maintainer, 2026-12-23): the production candidate may merge on
+green CI with Music and two links enabled in both standard AMOLED production
+profiles, 1.75-inch and 2.06-inch. The maintainer accepts the remaining
+hardware risk for that merge and defers the physical tests. Each board's
+Stage 6 checks stay open and still gate its release.
 
 Two evidence gates are separate, and neither stands in for the other:
 
@@ -15,7 +22,7 @@ Two evidence gates are separate, and neither stands in for the other:
   and fixes the design's timing values.
 - **Production handoff gate (Stage 6).** The Watch-direct handoff passes on
   the target production build of each board, with a Music-bonded iPhone
-  nearby, and the result is recorded. PR 1079 stays a draft until then.
+  nearby, and the result is recorded in the production candidate PR.
 
 Open items for the maintainer are under "Open decisions". Findings that are
 deferred, and why, are under "Deferred findings".
@@ -656,11 +663,12 @@ Behind a compile-time switch, as Music was.
 
 ### Stage 6: production, per board
 
-Music and two links are enabled for production on a board after three
-things pass on that board: the budgets and the behaviour checks under
-"Checks before production", and the production handoff gate below. 1.75 and
-2.06 are separate targets. E-paper and the 1.75 GNSS variant need their own
-build and gate decision.
+Music and two links are released on a board after three things pass on that
+board: the budgets and the behaviour checks under "Checks before
+production", and the production handoff gate below. The 2026-12-23 decision
+above lets both standard AMOLED production profiles enable them on `main`
+first. It does not pass these checks. 1.75 and 2.06 are separate targets.
+E-paper and the 1.75 GNSS variant need their own build and gate decision.
 
 **Production handoff gate**
 
@@ -689,23 +697,17 @@ build and gate decision.
   8. The released apps on this build: a Watch-direct ride with the phone
      yielding by disconnect.
 - **Record.** The result goes into that board's hardware gate record and
-  into PR 1079. A failed case is recorded as failed, not dropped.
+  into the production candidate PR. Record every failed case.
 
 ## What happens to PR 1079
 
-It stays a draft, and it does not merge as it is.
+PR #1079 was closed unmerged. The production candidate follows the
+two-link implementation on `main`. A passing probe or development build
+cannot qualify the production handoff.
 
-- It stays a draft until the production handoff gate passes on the target
-  production build and the result is recorded in it. A passing probe or a
-  passing development build does not change that.
-- From it:
-  - Carried over: the held-link sign-in in the app, the same-link takeover
-    with owner proof, the lost-pairing message, `ble_link_snapshot`, and
-    enabling Music in production profiles (Stage 6).
-  - Replaced: `LINK_END` by `SESSION_END`.
-  - Dropped: the silent-reconnect drop after `LINK_END`.
-- The staged pull requests take those parts. PR 1079 then either shrinks to
-  the Stage 6 change or is closed in its favour.
+The design keeps held-link sign-in, owner-proof takeover, the lost-pairing
+message and `ble_link_snapshot`. It replaces `LINK_END` with `SESSION_END`
+and drops the silent-reconnect disconnection that would interrupt Music.
 
 ## Compatibility and recovery
 
@@ -897,6 +899,24 @@ traces per state and the connection intervals iOS picks recorded.
    fast window after an unexpected loss, the second-slot deadline and the
    reservation length. The plan says how each is derived; the findings
    document records the values.
+
+   Interim decision (maintainer, 2026-12-23): both standard AMOLED
+   production profiles, 1.75-inch and 2.06-inch, keep the provisional values
+   in `ble_session_policy.hpp`:
+
+   | Value | Setting |
+   | --- | --- |
+   | Advertising interval with one link up | 900 to 1100 ms |
+   | Fast window | 30 s |
+   | Second-slot deadline | 12 s |
+   | Watch reservation | 120 s |
+
+   The firmware enforces the deadline through `unauthenticatedLimitMs` in
+   `ble_connection_policy.hpp`, which holds the same 12 s.
+
+   These are accepted settings, not measured results. The derivation stays
+   open, and each board's Stage 6 checks decide whether a value must change
+   before that board's release.
 2. **Whether Stage 0 changes the promise.** If S1 to S3 fail, Music works
    only while the app is alive.
 

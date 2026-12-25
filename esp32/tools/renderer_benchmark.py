@@ -31,11 +31,11 @@ SCHEMA_VERSION = 1
 PROFILES = ("flat", "current", "medium", "high")
 EXPECTED_TUNING = {
     "flat": (0, 0, 0),
-    "current": (32, 3072, 90000),
-    "medium": (40, 3840, 112500),
-    "high": (48, 4608, 135000),
+    "current": (192, 12000, 360000),
+    "medium": (240, 15000, 450000),
+    "high": (288, 18000, 540000),
 }
-EXPECTED_TOTAL_QUOTA = (96, 8192, 220000)
+EXPECTED_TOTAL_QUOTA = (384, 20000, 650000)
 PROFILE_VALUES = {name: index for index, name in enumerate(PROFILES)}
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ROUTE_FIXTURE = (

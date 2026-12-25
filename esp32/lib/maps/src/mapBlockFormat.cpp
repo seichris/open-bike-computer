@@ -131,7 +131,9 @@ bool countHeader(const std::string &text, const char *prefix,
 
 } // namespace
 
-StreamValidator::StreamValidator(const std::string &path) {
+StreamValidator::StreamValidator(const std::string &path,
+                                 LabelReferences *references)
+    : references_(references) {
   if (path.size() >= 4 && path.compare(path.size() - 4, 4, ".fmb") == 0)
     format_ = Format::Binary;
   else if (path.size() >= 4 &&
@@ -403,18 +405,20 @@ bool StreamValidator::beginV3Section(uint8_t sectionIndex) {
   case 3:
     v3ParseState_ = V3ParseState::LabelHeader;
     break;
-  case 4:
-    v3ParseState_ = V3ParseState::BuildingHeader;
-    v4DeclaredBuildingPoints_ = 0;
-    v4BuildingPointsSeen_ = 0;
+  case 4: {
+    const bool dense = kDenseFmb4BuildingsEnabled && binaryVersion_ == 4;
+    buildingValidator_ = map_building_format::Validator(
+        dense ? kMaximumDenseFmb4Buildings : kMaximumBuildings,
+        dense ? kMaximumDenseFmb4BuildingPoints : kMaximumBuildingPoints);
     break;
+  }
   case 5:
     contourValidator_ = map_contour_format::Validator{};
     break;
   case 6:
     v3ParseState_ = V3ParseState::PoiHeader;
     v6DeclaredCategoryMask_ = 0;
-    v6ActualCategoryMask_ = 0;
+    poiCategories_ = {};
     v6HasPreviousPoi_ = false;
     break;
   default:
@@ -434,9 +438,14 @@ size_t StreamValidator::feedV3Section(const uint8_t *data, size_t available) {
       static_cast<size_t>(section.length - v3SectionBytesSeen_));
   v3SectionCrc_ = extendSectionCrc(v3SectionCrc_, data, count);
   // Record parsing has its own counters. Section offsets advance once per chunk.
-  for (size_t index = 0; index < count; ++index) {
-    if (!feedV3SectionRecord(data[index]))
+  if (section.type == 4) {
+    if (!buildingValidator_.feed(data, count))
       return 0;
+  } else {
+    for (size_t index = 0; index < count; ++index) {
+      if (!feedV3SectionRecord(data[index]))
+        return 0;
+    }
   }
   binaryBytesProcessed_ += count;
   v3SectionBytesSeen_ += count;
@@ -552,6 +561,9 @@ bool StreamValidator::feedV3SectionRecord(uint8_t byte) {
         v3ItemsRemaining_ == 0 ||
         v3ItemsRemaining_ > kMaximumGlyphsPerRun)
       return false;
+    if (references_ != nullptr)
+      references_->runs[v3RunCount_ - v3RecordsRemaining_] =
+          LabelReferences::run(littleEndian16(v3Record_), v3Record_[2]);
     v3RecordSize_ = 0;
     v3ParseState_ = V3ParseState::RunGlyph;
     return true;
@@ -560,6 +572,9 @@ bool StreamValidator::feedV3SectionRecord(uint8_t byte) {
       return true;
     if (littleEndian16(v3Record_) == 0)
       return false;
+    if (references_ != nullptr)
+      references_->highestGlyphId =
+          std::max(references_->highestGlyphId, littleEndian16(v3Record_));
     v3RecordSize_ = 0;
     if (--v3ItemsRemaining_ == 0) {
       v3ParseState_ = --v3RecordsRemaining_ == 0
@@ -570,6 +585,8 @@ bool StreamValidator::feedV3SectionRecord(uint8_t byte) {
   case V3ParseState::LabelHeader:
     if (!collect(6) || v3RecordSize_ != 6)
       return true;
+    if (references_ != nullptr)
+      references_->profileFingerprint = littleEndian32(v3Record_);
     v3RecordsRemaining_ = littleEndian16(v3Record_ + 4);
     if (v3RecordsRemaining_ > kMaximumRoadLabels)
       return false;
@@ -607,7 +624,15 @@ bool StreamValidator::feedV3SectionRecord(uint8_t byte) {
       if (littleEndian16(v3Record_ + offset) == 0 ||
           littleEndian16(v3Record_ + offset) > v3RunCount_)
         return false;
+      if (references_ != nullptr &&
+          references_->runs[littleEndian16(v3Record_ + offset) - 1U] !=
+              LabelReferences::run(littleEndian16(v3Record_ + 2),
+                                   static_cast<uint8_t>(offset / 2U - 2U)))
+        return false;
     }
+    if (references_ != nullptr && v3Record_[1] != 255)
+      references_->highestLanguageId =
+          std::max(references_->highestLanguageId, v3Record_[1]);
     v3RecordSize_ = 0;
     if (--v3VariantsRemaining_ == 0)
       v3ParseState_ = V3ParseState::LabelCandidate;
@@ -623,105 +648,6 @@ bool StreamValidator::feedV3SectionRecord(uint8_t byte) {
                           ? V3ParseState::Complete
                           : V3ParseState::LabelFixed;
     }
-    return true;
-  case V3ParseState::BuildingHeader: {
-    if (!collect(8) || v3RecordSize_ != 8)
-      return true;
-    v3RecordsRemaining_ = littleEndian16(v3Record_);
-    v4DeclaredBuildingPoints_ = littleEndian32(v3Record_ + 4);
-    const bool dense = kDenseFmb4BuildingsEnabled && binaryVersion_ == 4;
-    const uint32_t maximumRecords =
-        dense ? kMaximumDenseFmb4Buildings : kMaximumBuildings;
-    const uint32_t maximumPoints =
-        dense ? kMaximumDenseFmb4BuildingPoints : kMaximumBuildingPoints;
-    if (littleEndian16(v3Record_ + 2) != 0 ||
-        v3RecordsRemaining_ > maximumRecords ||
-        v4DeclaredBuildingPoints_ > maximumPoints)
-      return false;
-    v3RecordSize_ = 0;
-    v3ParseState_ = v3RecordsRemaining_ == 0
-                        ? V3ParseState::Complete
-                        : V3ParseState::BuildingFixed;
-    return true;
-  }
-  case V3ParseState::BuildingFixed:
-    if (!collect(18) || v3RecordSize_ != 18)
-      return true;
-    v4RingsRemaining_ = littleEndian16(v3Record_ + 16);
-    v4CurrentRingIndex_ = 0;
-    v4CurrentBuildingFlags_ = v3Record_[1];
-    v4DeclaredBounds_[0] = littleEndianSigned16(v3Record_ + 8);
-    v4DeclaredBounds_[1] = littleEndianSigned16(v3Record_ + 10);
-    v4DeclaredBounds_[2] = littleEndianSigned16(v3Record_ + 12);
-    v4DeclaredBounds_[3] = littleEndianSigned16(v3Record_ + 14);
-    if (v3Record_[0] != 100 || v3Record_[1] > 2U ||
-        v3Record_[2] > 4 || v3Record_[3] != 0 ||
-        littleEndian16(v3Record_ + 6) >= littleEndian16(v3Record_ + 4) ||
-        v4DeclaredBounds_[0] > v4DeclaredBounds_[2] ||
-        v4DeclaredBounds_[1] > v4DeclaredBounds_[3] ||
-        v4RingsRemaining_ == 0 ||
-        v4RingsRemaining_ > kMaximumBuildingRings)
-      return false;
-    v4ActualBounds_[0] = 32767;
-    v4ActualBounds_[1] = 32767;
-    v4ActualBounds_[2] = -32768;
-    v4ActualBounds_[3] = -32768;
-    v3RecordSize_ = 0;
-    v3ParseState_ = V3ParseState::BuildingRingHeader;
-    return true;
-  case V3ParseState::BuildingRingHeader:
-    if (!collect(4) || v3RecordSize_ != 4)
-      return true;
-    v4RingPointCount_ = littleEndian16(v3Record_);
-    v4RingPointsRemaining_ = v4RingPointCount_;
-    v4WallBytesRemaining_ =
-        static_cast<uint16_t>((v4RingPointCount_ + 7U) / 8U);
-    if (v4RingPointCount_ < 3 ||
-        v4RingPointCount_ > v4DeclaredBuildingPoints_ - v4BuildingPointsSeen_ ||
-        v3Record_[2] != (v4CurrentRingIndex_ == 0 ? 0 : 1) ||
-        v3Record_[3] != 0)
-      return false;
-    v4BuildingPointsSeen_ += v4RingPointCount_;
-    v3RecordSize_ = 0;
-    v3ParseState_ = V3ParseState::BuildingRingPoints;
-    return true;
-  case V3ParseState::BuildingRingPoints:
-    if (!collect(4) || v3RecordSize_ != 4)
-      return true;
-    {
-      const int16_t x = littleEndianSigned16(v3Record_);
-      const int16_t y = littleEndianSigned16(v3Record_ + 2);
-      v4ActualBounds_[0] = std::min(v4ActualBounds_[0], x);
-      v4ActualBounds_[1] = std::min(v4ActualBounds_[1], y);
-      v4ActualBounds_[2] = std::max(v4ActualBounds_[2], x);
-      v4ActualBounds_[3] = std::max(v4ActualBounds_[3], y);
-    }
-    v3RecordSize_ = 0;
-    if (--v4RingPointsRemaining_ == 0)
-      v3ParseState_ = V3ParseState::BuildingWallMask;
-    return true;
-  case V3ParseState::BuildingWallMask:
-    if (v4WallBytesRemaining_ == 0)
-      return false;
-    if ((v4CurrentBuildingFlags_ & 2U) != 0 && byte != 0)
-      return false;
-    if (v4WallBytesRemaining_ == 1 && (v4RingPointCount_ % 8U) != 0 &&
-        (byte & ~((1U << (v4RingPointCount_ % 8U)) - 1U)) != 0)
-      return false;
-    if (--v4WallBytesRemaining_ != 0)
-      return true;
-    ++v4CurrentRingIndex_;
-    if (--v4RingsRemaining_ != 0) {
-      v3ParseState_ = V3ParseState::BuildingRingHeader;
-      return true;
-    }
-    if (!std::equal(std::begin(v4DeclaredBounds_),
-                    std::end(v4DeclaredBounds_),
-                    std::begin(v4ActualBounds_)))
-      return false;
-    v3ParseState_ = --v3RecordsRemaining_ == 0
-                        ? V3ParseState::Complete
-                        : V3ParseState::BuildingFixed;
     return true;
   case V3ParseState::PoiHeader:
     if (!collect(8) || v3RecordSize_ != 8)
@@ -756,7 +682,7 @@ bool StreamValidator::feedV3SectionRecord(uint8_t byte) {
           category < 1 || category > 5 || maximumZoom > 5 || rank > 3 ||
           flags != 0 || outOfOrder)
         return false;
-      v6ActualCategoryMask_ |= 1U << (category - 1U);
+      ++poiCategories_[category - 1U];
       v6HasPreviousPoi_ = true;
       v6PreviousPoiX_ = localX;
       v6PreviousPoiY_ = localY;
@@ -777,14 +703,21 @@ bool StreamValidator::feedV3SectionRecord(uint8_t byte) {
 }
 
 bool StreamValidator::finishV3Section() {
-  if (v3Sections_[v3CurrentSection_].type == 5)
+  const uint8_t type = v3Sections_[v3CurrentSection_].type;
+  if (type == 4)
+    return buildingValidator_.finish();
+  if (type == 5)
     return contourValidator_.finish();
-  return v3ParseState_ == V3ParseState::Complete && v3RecordSize_ == 0 &&
-         v3Utf8Remaining_ == 0 &&
-         (v3Sections_[v3CurrentSection_].type != 4 ||
-          v4BuildingPointsSeen_ == v4DeclaredBuildingPoints_) &&
-         (v3Sections_[v3CurrentSection_].type != 6 ||
-          v6ActualCategoryMask_ == v6DeclaredCategoryMask_);
+  if (v3ParseState_ != V3ParseState::Complete || v3RecordSize_ != 0 ||
+      v3Utf8Remaining_ != 0)
+    return false;
+  if (type != 6)
+    return true;
+  uint32_t categories = 0;
+  for (size_t index = 0; index < poiCategories_.size(); ++index)
+    if (poiCategories_[index] != 0)
+      categories |= 1U << index;
+  return categories == v6DeclaredCategoryMask_;
 }
 
 void StreamValidator::beginCoordinateLine() {
@@ -1017,15 +950,56 @@ std::optional<ValidatedBlock> ValidatedBlock::parse(
   }
   if (!validator.finish())
     return std::nullopt;
-  return ValidatedBlock(data, validator.v3DirectoryStart_, validator.binaryPolylineCount_);
+  ValidatedBlock block;
+  block.version_ = validator.binaryVersion_;
+  block.polylineCount_ = validator.binaryPolylineCount_;
+  for (size_t index = 0; index < kSections; ++index) {
+    const Section section = validator.section(static_cast<SectionType>(index + 1U));
+    block.sections_[index] = section;
+    if (section.length != 0)
+      block.bytes_[index] = data + section.offset;
+  }
+  return block;
+}
+
+std::optional<ValidatedBlock>
+ValidatedBlock::withoutBuildings(const StreamValidator &validator,
+                                 const uint8_t *sections) {
+  if (validator.failed_ || validator.format_ != StreamValidator::Format::Binary ||
+      validator.binaryState_ != StreamValidator::BinaryState::Complete)
+    return std::nullopt;
+  ValidatedBlock block;
+  block.version_ = validator.binaryVersion_;
+  block.polylineCount_ = validator.binaryPolylineCount_;
+  size_t offset = 0;
+  for (size_t index = 0; index < kSections; ++index) {
+    const auto type = static_cast<SectionType>(index + 1U);
+    const Section section = validator.section(type);
+    if (section.length == 0 || type == SectionType::Buildings)
+      continue;
+    block.sections_[index] = section;
+    block.bytes_[index] = sections + offset;
+    offset += section.length;
+  }
+  return block;
 }
 
 Section ValidatedBlock::section(SectionType type) const {
-  const uint8_t id = static_cast<uint8_t>(type);
-  if (version() < 3 || id == 0 || id > version())
+  const size_t index = static_cast<size_t>(type) - 1U;
+  return index < kSections ? sections_[index] : Section{};
+}
+
+const uint8_t *ValidatedBlock::bytes(SectionType type) const {
+  const size_t index = static_cast<size_t>(type) - 1U;
+  return index < kSections ? bytes_[index] : nullptr;
+}
+
+Section StreamValidator::section(SectionType type) const {
+  const size_t index = static_cast<size_t>(type) - 1U;
+  if (index >= v3SectionCount_ || (binaryState_ != BinaryState::V3Sections &&
+                                   binaryState_ != BinaryState::Complete))
     return {};
-  const uint8_t *entry = data_ + directoryOffset_ + 8U + (id - 1U) * 16U;
-  return {littleEndian32(entry + 4), littleEndian32(entry + 8)};
+  return {v3Sections_[index].offset, v3Sections_[index].length};
 }
 
 bool validate(const uint8_t *data, size_t size) {

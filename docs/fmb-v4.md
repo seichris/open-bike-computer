@@ -55,7 +55,11 @@ with a dense tile on the 1.75-inch and 2.06-inch boards. Confirm PSRAM
 headroom, allocation behavior, and rendering latency for each board.
 
 The 2 MiB block-size ceiling remains an independent hard limit.
-Exceeding a limit fails the build with a typed error. The producer preserves the
+A block whose buildings exceed these limits, or the block size, can instead
+keep them in [FMD1 building pages](fmd-building-pages.md): a sidecar of spatial
+pages, each within the standard limits, which supersedes the dense tier
+wherever pages are allowed. Exceeding a limit otherwise fails the build with a
+typed error. The producer preserves the
 complete admitted building table.
 
 Every building fragment has one fixed 18-byte record followed by its rings:

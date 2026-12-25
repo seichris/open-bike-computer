@@ -1130,6 +1130,13 @@ _CHUNK_SPLIT_FAILURE_CODES = frozenset(
         "generic_geometry_invalid",
     }
 )
+# Limits of one 4096 m output block (FMB record, point, feature and byte
+# bounds). Splitting the chunk into smaller workloads cannot change a single
+# block's content, so these are never split or retried: the producer already
+# coalesces what it can losslessly before reporting one.
+_SINGLE_BLOCK_LIMIT_FAILURE_CODES = frozenset(
+    {"building_artifact_too_large", "poi_artifact_too_large"}
+)
 _PATHOLOGICAL_BLOCK_FAILURE_CODES = frozenset(
     {
         "building_object_limit_exceeded",
@@ -1141,6 +1148,7 @@ _PATHOLOGICAL_BLOCK_FAILURE_CODES = frozenset(
 MAX_FINAL_ASSEMBLY_ARCHIVE_BYTES = 512 * 1024 * 1024
 MAX_FINAL_ASSEMBLY_MANIFEST_BYTES = 16 * 1024 * 1024
 MAX_FINAL_ASSEMBLY_FMB_BYTES = 2 * 1024 * 1024
+MAX_FINAL_ASSEMBLY_FMD_BYTES = 16 * 1024 * 1024
 _FINAL_ASSEMBLY_METADATA_PATHS = frozenset(
     {
         "manifest.json",
@@ -1351,6 +1359,12 @@ def validate_final_assembly_artifact(
                     invalid("final map archive contains an empty FMB block")
                 if byte_count > MAX_FINAL_ASSEMBLY_FMB_BYTES:
                     too_large("final map archive contains an oversized FMB block")
+            for path in declared_files:
+                if path.endswith(".fmd"):
+                    if path[:-4] + ".fmb" not in declared_files:
+                        invalid("final map archive has building pages without a block")
+                    if declared_files[path][0] > MAX_FINAL_ASSEMBLY_FMD_BYTES:
+                        too_large("final map archive contains oversized building pages")
 
             preview_path: str | None = None
             preview_identity: tuple[int, str] | None = None
@@ -1560,7 +1574,75 @@ def parse_building_complexity(line: str) -> dict[str, int] | None:
     return value
 
 
-def parse_building_failure(output: str) -> dict[str, str] | None:
+# Closed set of per-block FMB limits a producer limit failure may name. They
+# mirror tools/OSM_Extract/scripts/map_format.py and the firmware reader.
+_LIMIT_DIAGNOSTIC_SUBTYPES = frozenset(
+    {
+        "building_records",
+        "building_points",
+        "building_pages",
+        "base_features",
+        "block_bytes",
+        "poi_records",
+    }
+)
+_LIMIT_DIAGNOSTIC_MAXIMUM_VALUE = 2**31 - 1
+
+
+def _bounded_diagnostic_int(value: Any, *, signed: bool = False) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    minimum = -_LIMIT_DIAGNOSTIC_MAXIMUM_VALUE - 1 if signed else 0
+    if not minimum <= value <= _LIMIT_DIAGNOSTIC_MAXIMUM_VALUE:
+        return None
+    return value
+
+
+def sanitize_limit_diagnostic(value: Any) -> dict[str, Any] | None:
+    """Keep only the bounded, typed fields of a producer limit diagnostic.
+
+    The result holds a closed-set subtype plus integers, so it is safe to put
+    into job errors, task-attempt records and operator reports. Anything
+    else the producer printed is dropped.
+    """
+    if not isinstance(value, dict):
+        return None
+    subtype = value.get("subtype")
+    if subtype not in _LIMIT_DIAGNOSTIC_SUBTYPES:
+        return None
+    sanitized: dict[str, Any] = {"subtype": subtype}
+    for key in ("measured", "limit", "measuredBeforeCoalescing"):
+        number = _bounded_diagnostic_int(value.get(key))
+        if number is not None:
+            sanitized[key] = number
+    block = value.get("block")
+    if isinstance(block, list) and len(block) == 2:
+        coordinates = [_bounded_diagnostic_int(item, signed=True) for item in block]
+        if all(item is not None for item in coordinates):
+            sanitized["block"] = coordinates
+    return sanitized
+
+
+def format_limit_diagnostic(diagnostic: dict[str, Any] | None) -> str | None:
+    """Render a sanitized limit diagnostic as stable key=value text."""
+    diagnostic = sanitize_limit_diagnostic(diagnostic)
+    if diagnostic is None:
+        return None
+    parts = [f"limit={diagnostic['subtype']}"]
+    if "measured" in diagnostic:
+        parts.append(f"measured={diagnostic['measured']}")
+    if "limit" in diagnostic:
+        parts.append(f"maximum={diagnostic['limit']}")
+    if "measuredBeforeCoalescing" in diagnostic:
+        parts.append(
+            f"measuredBeforeCoalescing={diagnostic['measuredBeforeCoalescing']}"
+        )
+    if "block" in diagnostic:
+        parts.append(f"block={diagnostic['block'][0]},{diagnostic['block'][1]}")
+    return "; ".join(parts)
+
+
+def parse_building_failure(output: str) -> dict[str, Any] | None:
     for line in output.splitlines():
         for prefix in _PIPELINE_FAILURE_PREFIXES:
             marker = line.find(prefix)
@@ -1579,7 +1661,14 @@ def parse_building_failure(output: str) -> dict[str, str] | None:
                 and isinstance(value.get("message"), str)
                 and 0 < len(value["message"]) <= 1_024
             ):
-                return {"code": value["code"], "message": value["message"]}
+                failure: dict[str, Any] = {
+                    "code": value["code"],
+                    "message": value["message"],
+                }
+                diagnostic = sanitize_limit_diagnostic(value.get("diagnostic"))
+                if diagnostic is not None:
+                    failure["diagnostic"] = diagnostic
+                return failure
     return None
 
 
@@ -1698,6 +1787,13 @@ def safe_build_failure(job: MapJob, exc: Exception) -> tuple[str, str]:
         detail = re.sub(r"\s+", " ", str(exc)).strip()
         if detail and detail != message:
             message += f"; detail={detail[:512]}"
+    # A format-limit failure names the exact per-block bound that was hit:
+    # subtype, block origin, measured value and limit. The sanitizer admits
+    # only a closed-set subtype and integers, never producer text.
+    if code in _SINGLE_BLOCK_LIMIT_FAILURE_CODES:
+        detail = format_limit_diagnostic(getattr(exc, "diagnostic", None))
+        if detail is not None:
+            message += f"; {detail}"
     return f"{message}; {'; '.join(identifiers)}", code
 
 
@@ -2144,6 +2240,7 @@ class MapBuildPipeline:
                 scope_plan=scope_plan,
                 calibration_generation=calibration_generation,
                 allow_dense_buildings=self._allow_dense_buildings(job),
+                building_pages=self._building_pages_enabled(job),
             )
             building_block_cache_identity_path = (
                 job_dir / "building-block-cache-identity.json"
@@ -2449,7 +2546,9 @@ class MapBuildPipeline:
                     ) from exc
                 if failure["code"] != "building_relation_incomplete":
                     raise BuildingScopeError(
-                        failure["code"], failure["message"]
+                        failure["code"],
+                        failure["message"],
+                        diagnostic=failure.get("diagnostic"),
                     ) from exc
                 if (
                     scope_plan is None
@@ -2544,6 +2643,7 @@ class MapBuildPipeline:
                     scope_plan=attempt_scope_plan,
                     calibration_generation=calibration_generation,
                     allow_dense_buildings=self._allow_dense_buildings(job),
+                    building_pages=self._building_pages_enabled(job),
                 )
                 building_block_cache_identity_path.write_bytes(
                     canonical_building_json(block_cache_identity) + b"\n"
@@ -2623,6 +2723,7 @@ class MapBuildPipeline:
             feature_kwargs.update(
                 {
                     "scope_plan_path": scope_plan_path,
+                    "source_index_manifest": source_index_manifest,
                     "calibration_manifest": calibration_manifest,
                     "calibration_source_sha256": source_snapshot_sha256,
                     "building_block_cache_identity_path": (
@@ -2653,6 +2754,7 @@ class MapBuildPipeline:
             raise BuildingScopeError(
                 failure["code"] if failure else "building_calibration_unavailable",
                 failure["message"] if failure else "selected building encoding failed",
+                diagnostic=failure.get("diagnostic") if failure else None,
             ) from exc
         if selected_scope:
             if planned_scope_marker is not None:
@@ -2901,6 +3003,7 @@ class MapBuildPipeline:
                 scope_plan=global_plan,
                 calibration_generation=dict(calibration_generation),
                 allow_dense_buildings=self._allow_dense_buildings(job),
+                building_pages=self._building_pages_enabled(job),
             )
             partition_path = parent_root / "partition-plan.json"
             if partition_path.is_file():
@@ -3045,7 +3148,11 @@ class MapBuildPipeline:
                         if task.state == "failed"
                     )
                     if failed:
-                        raise self._terminal_chunk_failure(failed[0])
+                        terminal = self._terminal_chunk_failure(failed[0])
+                        terminal.diagnostic = self._durable_limit_diagnostic(
+                            job.job_id, failed[0]
+                        )
+                        raise terminal
                     break
                 task = claimed.task
                 child_scope = plan_building_chunk_scope(
@@ -3194,6 +3301,14 @@ class MapBuildPipeline:
                         else exc.code
                     )
                     failure_resource = self._last_task_failure_resource()
+                    limit_diagnostic = sanitize_limit_diagnostic(
+                        getattr(exc, "diagnostic", None)
+                    )
+                    if limit_diagnostic is not None:
+                        failure_resource = {
+                            **(failure_resource or {}),
+                            "limitDiagnostic": limit_diagnostic,
+                        }
                     if typed_failure != exc.code:
                         failure_resource = {
                             **(failure_resource or {}),
@@ -3275,6 +3390,7 @@ class MapBuildPipeline:
                     source_pbf=source_pbf,
                     source_snapshot_sha256=source_snapshot_sha256,
                     source_index=source_index,
+                    source_index_manifest=source_index_manifest,
                     calibration_manifest=calibration_manifest,
                     calibration_generation=calibration_generation,
                     parent_job_id=job.job_id,
@@ -3411,6 +3527,31 @@ class MapBuildPipeline:
             root_failure_code,
             "building chunk has a terminal durable failure",
         )
+
+    def _durable_limit_diagnostic(self, job_id: str, task) -> dict[str, Any] | None:
+        """Read the limit diagnostic a failed task recorded in its attempt row.
+
+        A deterministic block-limit failure seen by another worker keeps its
+        subtype, block, measured value and limit in the job error this way.
+        """
+        if task.typed_error not in _SINGLE_BLOCK_LIMIT_FAILURE_CODES:
+            return None
+        try:
+            attempts = self.building_task_store.list_attempts(job_id)
+        except Exception:
+            return None
+        for attempt in reversed(attempts):
+            if attempt.get("task_id") != task.task_id:
+                continue
+            try:
+                resource = json.loads(attempt.get("actual_resource_json") or "null")
+            except (TypeError, ValueError):
+                continue
+            if isinstance(resource, dict):
+                diagnostic = sanitize_limit_diagnostic(resource.get("limitDiagnostic"))
+                if diagnostic is not None:
+                    return diagnostic
+        return None
 
     def _last_task_failure_peak_rss(self) -> int | None:
         return self._maximum_command_peak_rss(
@@ -4147,6 +4288,7 @@ class MapBuildPipeline:
         source_pbf: Path,
         source_snapshot_sha256: str,
         source_index: Mapping[str, Any] | None = None,
+        source_index_manifest: Path | None = None,
         calibration_manifest: Path,
         calibration_generation: Mapping[str, Any],
         parent_job_id: str | None = None,
@@ -4253,6 +4395,7 @@ class MapBuildPipeline:
                 scope_plan=scope_plan,
                 calibration_generation=calibration_document,
                 allow_dense_buildings=self._allow_dense_buildings(job),
+                building_pages=self._building_pages_enabled(job),
             )
         except (OSError, TypeError, ValueError, KeyError) as exc:
             raise BuildingScopeError(
@@ -4345,6 +4488,7 @@ class MapBuildPipeline:
             bounds=scope_plan.source_bounds,
             on_progress=on_progress,
             scope_plan_path=scope_plan_path,
+            source_index_manifest=source_index_manifest,
             calibration_manifest=calibration_manifest,
             calibration_source_sha256=source_snapshot_sha256,
             building_block_cache_identity_path=cache_identity_path,
@@ -4770,6 +4914,7 @@ class MapBuildPipeline:
             scope_plan=scope_plan,
             calibration_generation=dict(calibration_generation_document),
             allow_dense_buildings=self._allow_dense_buildings(job),
+            building_pages=self._building_pages_enabled(job),
         )
         block_cache_identity_path.write_bytes(
             canonical_building_json(block_cache_identity) + b"\n"
@@ -4906,6 +5051,7 @@ class MapBuildPipeline:
                 bounds=scope_plan.source_bounds,
                 on_progress=on_progress,
                 scope_plan_path=scope_plan_path,
+                source_index_manifest=source_index_manifest,
                 calibration_manifest=calibration_manifest,
                 calibration_source_sha256=source_snapshot_sha256,
                 building_block_cache_identity_path=block_cache_identity_path,
@@ -5393,6 +5539,7 @@ class MapBuildPipeline:
                 build_manifest(
                     job, pack_root, self._pipeline_metadata(),
                     allow_dense_buildings=self._allow_dense_buildings(job),
+                    allow_building_pages=self._building_pages_enabled(job),
                 )
             return True
         except (OSError, RuntimeError, SubsetReuseUnavailable, ValueError,
@@ -5570,6 +5717,7 @@ class MapBuildPipeline:
             build_manifest(
                 job, pack_root, self._pipeline_metadata(),
                 allow_dense_buildings=self._allow_dense_buildings(job),
+                allow_building_pages=self._building_pages_enabled(job),
             )
         except (OSError, RuntimeError, ValueError) as exc:
             raise SubsetReuseUnavailable(
@@ -6061,6 +6209,7 @@ class MapBuildPipeline:
                 else None
             ),
             allow_dense_buildings=self._allow_dense_buildings(job),
+            allow_building_pages=self._building_pages_enabled(job),
         )
         if "compatibility" in manifest:
             metrics[COMPATIBILITY_CONTRACT_METRIC] = self.compatibility_contract.contract
@@ -6547,6 +6696,7 @@ class MapBuildPipeline:
                 summary["blockCache"]["geometryBufferMeters"],
                 summary["blockCache"]["relationRetryBufferMeters"],
                 summary["blockCache"]["maxGeometryBufferMeters"],
+                summary["blockCache"]["extractionAlgorithmVersion"],
                 summary["blockCache"]["normalizationAlgorithmVersion"],
                 summary["blockCache"]["blockEncodingAlgorithmVersion"],
                 summary["blockCache"]["sourceIndex"]["schemaVersion"],
@@ -7160,7 +7310,11 @@ class MapBuildPipeline:
             )
             failure = parse_building_failure(command_output)
             if failure is not None:
-                raise BuildingScopeError(failure["code"], failure["message"]) from exc
+                raise BuildingScopeError(
+                    failure["code"],
+                    failure["message"],
+                    diagnostic=failure.get("diagnostic"),
+                ) from exc
             default_code = (
                 "building_calibration_unavailable"
                 if default_unit.startswith("calibration")
@@ -7720,9 +7874,12 @@ class MapBuildPipeline:
                 cancellation_check=cancellation_check,
             )
         else:
+            # The ID list already names every relation, way and node of the
+            # closure. --add-referenced would also ask for members the source
+            # itself lacks, and getid fails on any object it cannot find.
             self._run_command(
                 [
-                    "osmium", "getid", "--add-referenced", str(source_pbf),
+                    "osmium", "getid", str(source_pbf),
                     "--id-file", str(closure_ids), "-o", str(closure_pbf), "--overwrite",
                 ],
                 policy=GENERIC_EXTRACTION_COMMAND_POLICY,
@@ -7810,7 +7967,9 @@ class MapBuildPipeline:
             failure = parse_building_failure(output)
             if failure is not None:
                 raise BuildingScopeError(
-                    failure["code"], failure["message"]
+                    failure["code"],
+                    failure["message"],
+                    diagnostic=failure.get("diagnostic"),
                 ) from exc
             raise
 
@@ -7818,6 +7977,18 @@ class MapBuildPipeline:
         return (
             self.deployment_channel == "development"
             and renderer_format_version(job.request) == BUILDING_RENDERER_FORMAT_VERSION
+        )
+
+    def _building_pages_enabled(self, job: MapJob) -> bool:
+        """Whether this job may store crowded blocks as FMD1 building pages.
+
+        Pages need readers that report the building-pages feature, which
+        firmware enables only in development-trust profiles until each
+        board's physical gate passes, so production jobs keep the standard
+        tiers and fail typed when a block exceeds them.
+        """
+        return self.deployment_channel == "development" and renderer_has_buildings(
+            renderer_format_version(job.request)
         )
 
     def _extract_features(
@@ -7829,6 +8000,7 @@ class MapBuildPipeline:
         bounds=None,
         on_progress=None,
         scope_plan_path: Path | None = None,
+        source_index_manifest: Path | None = None,
         calibration_manifest: Path | None = None,
         calibration_source_sha256: str | None = None,
         building_block_cache_identity_path: Path | None = None,
@@ -7862,10 +8034,14 @@ class MapBuildPipeline:
             )
         if self._allow_dense_buildings(job):
             args.append("--allow-dense-building-blocks")
+        if self._building_pages_enabled(job):
+            args.append("--building-pages")
         if scope_plan_path is not None:
             args.extend(["--scope-plan", str(scope_plan_path)])
             if planned_scope_marker is not None:
                 args.append("--suppress-scope-marker")
+            if source_index_manifest is not None:
+                args.extend(["--source-index-manifest", str(source_index_manifest)])
         if calibration_manifest is not None:
             args.extend(["--calibration-manifest", str(calibration_manifest)])
             args.extend(
@@ -8059,7 +8235,9 @@ class MapBuildPipeline:
             failure = parse_building_failure(output)
             if failure is not None:
                 raise BuildingScopeError(
-                    failure["code"], failure["message"]
+                    failure["code"],
+                    failure["message"],
+                    diagnostic=failure.get("diagnostic"),
                 ) from exc
             raise
         metrics = self._build_metrics(

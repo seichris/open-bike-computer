@@ -825,6 +825,9 @@ extension NavigationProtocolTests {
             assertEqual(central.scans, 1,
                         "repeated held-link checks do not restart the BLE scan")
 
+            // Only the stalled attempt needs the short timeout. A slow host
+            // could otherwise cancel this one before its didConnect below.
+            manager.setConnectionTimeoutForTesting(5)
             central.systemConnectedPeripherals = [extra, trusted]
             assert(waitForMainLoop(timeout: 1) {
                 central.connections == [trusted.identifier]

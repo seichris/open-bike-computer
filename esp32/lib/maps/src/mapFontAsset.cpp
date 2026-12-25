@@ -61,7 +61,37 @@ void freeValidationBuffer(uint8_t *buffer) {
 #endif
 }
 
+// Opens and validates a font file; the descriptor is left at its end.
+descriptor_file::File openValidated(const std::string &path, uint8_t *buffer,
+                                    size_t bufferBytes,
+                                    map_font_asset_format::StreamValidator &validator) {
+  struct stat metadata = {};
+  if (::stat(path.c_str(), &metadata) != 0 || !S_ISREG(metadata.st_mode) ||
+      metadata.st_size < 32 ||
+      static_cast<uint64_t>(metadata.st_size) >
+          map_font_asset_format::kMaximumFontAssetBytes)
+    return {};
+  descriptor_file::File file(path.c_str(), O_RDONLY);
+  if (!file)
+    return {};
+  for (;;) {
+    const ssize_t bytes = descriptor_file::readSome(file.get(), buffer, bufferBytes);
+    if (bytes < 0 || (bytes > 0 && !validator.feed(buffer, static_cast<size_t>(bytes))))
+      return {};
+    if (bytes == 0)
+      break;
+  }
+  if (!validator.finish())
+    return {};
+  return file;
+}
+
 } // namespace
+
+bool validateFile(const std::string &path, uint8_t *buffer, size_t bufferBytes,
+                  map_font_asset_format::StreamValidator &validator) {
+  return static_cast<bool>(openValidated(path, buffer, bufferBytes, validator));
+}
 
 Asset::~Asset() { close(); }
 
@@ -128,34 +158,14 @@ const std::string &Asset::language(uint8_t index) const {
 
 bool Asset::open(const std::string &path) {
   close();
-  struct stat metadata = {};
-  if (::stat(path.c_str(), &metadata) != 0 || !S_ISREG(metadata.st_mode) ||
-      metadata.st_size < 32 ||
-      static_cast<uint64_t>(metadata.st_size) >
-          map_font_asset_format::kMaximumFontAssetBytes)
-    return false;
-
-  descriptor_file::File candidate(path.c_str(), O_RDONLY);
-  if (!candidate)
-    return false;
-
   map_font_asset_format::StreamValidator validator;
   std::unique_ptr<uint8_t, decltype(&freeValidationBuffer)> validationBuffer(
       allocateValidationBuffer(), &freeValidationBuffer);
-  if (!validationBuffer) {
-    candidate.reset();
+  if (!validationBuffer)
     return false;
-  }
-  bool valid = true;
-  while (valid) {
-    const ssize_t bytes = descriptor_file::readSome(
-        candidate.get(), validationBuffer.get(), kValidationBufferBytes);
-    if (bytes < 0) { valid = false; break; }
-    if (bytes == 0) break;
-    if (!validator.feed(validationBuffer.get(), static_cast<size_t>(bytes)))
-      valid = false;
-  }
-  if (!valid || !validator.finish() || ::lseek(candidate.get(), 0, SEEK_SET) < 0)
+  descriptor_file::File candidate = openValidated(
+      path, validationBuffer.get(), kValidationBufferBytes, validator);
+  if (!candidate || ::lseek(candidate.get(), 0, SEEK_SET) < 0)
     return false;
 
   std::array<uint8_t, 32> header{};

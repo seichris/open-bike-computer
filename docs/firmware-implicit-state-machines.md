@@ -47,15 +47,15 @@ the simulator map LAN (#797). #789 removed a widget no entry described.
 
 ## 1. BLE and ownership (`lib/ble_navigation`)
 
-**Experimental two-link branch.** The single-handle inventory below records
-the baseline. For BLE-1 and BLE-6 the development branch uses
+**Two-link profiles.** The single-handle inventory below records the
+original baseline. For BLE-1 and BLE-6 the firmware uses
 `ble_link_snapshot::Registry` to identify each physical link by handle and
 generation. `DeviceOwnership` scopes authentication, counters and role to
 that link. The independent ride lease has one writer and an optional Watch
 reservation. The per-slot notification outbox rechecks recipient and
 subscription at dispatch. Only a final deregistration receipt can outlive
 the session that sealed it. The Music bond has a separate persistent
-retirement state. See [wire transitions](ble-protocol.md#experimental-explicit-leases-and-music)
+retirement state. See [wire transitions](ble-protocol.md#explicit-leases-and-music)
 and the [qualification plan](plans/two-link-ble-plan.md).
 
 **BLE-1 Link session lifecycle** — `ble_navigation.cpp:212` `activeConnHandle`,
@@ -415,7 +415,8 @@ rendered/painted diff caches (caches, not phases).
 
 **MT-1 On-SD map-root lifecycle (marker files)** — state is the *presence* of
 `.installing`, `.stream-checkpoint`, `.ready`, `.operation-prepared`, `.operation-ready`,
-`.activation-consumed`, `.library-retained`, `.removing-<session>` tombstones, plus
+`.activation-consumed`, `.library-retained`, `.contents-check`, `.removing-<session>`
+tombstones, plus
 `/VECTMAP/.pending-stream-activation.json` and `.activation-transaction.json`
 (`map_transfer.cpp:45-69`).
 Staging → LegacyReady | OperationPrepared → OperationReady → Installed → Removing → Gone.
@@ -487,7 +488,19 @@ manual/automatic-select/suggest), `librarySubmitted_`, `SelectionStarted_`, `Kno
 `Automatic_`, `ManualPending_`, `RetryAfterMs_`, `RetryStreak_`, block/coverage pairs,
 `RejectedSessions_`, command id/error, `Revision_`. Unknown / Idle / Queued / Submitted /
 SelectionStarted / RetryBackoff / WaitingRenderer. "Busy" is computed by four different
-predicates (`:262`, `:307`, `:361`, `:407`, `:1557`).
+predicates (`:262`, `:307`, `:361`, `:407`, `:1557`). Since 2026-12-24 the file check behind a
+published list is a second kind of slice on the same worker: `libraryFileCheckSubmitted_` marks
+it, `libraryActionSubmittedLocked()` leaves it out of "busy", and per-map
+`InstalledMap::filesChecked` says what is left. `libraryFileCheckStale_` tells a submitted slice
+to drop what it has read. `libraryRefreshOwed_` queues a refresh once no other action is queued:
+one that transfer mode discarded, that a rider's command replaced, or that an install, switch or
+rollback asked for while another action (such as a position check waiting for the transfer to end)
+held the only action slot. A refresh that starts to read, or a removal, settles it.
+The full read of the shown map is a third slice,
+due only after all file sizes: `InstalledMap::contents` (Settled / Proven / Pending / Damaged)
+mirrors the marker `.contents-check` (absent / `pending` / `damaged`), and Proven exists in RAM
+only. Damage queues the internal action `fallback`, an ordinary library switch to the previous map;
+`libraryNoFallbackSession_` keeps it from being tried again until the next handoff.
 
 **MT-8 Deferred activation + commit grant** — `deferredActivation_` (pending iff session
 non-empty), `pendingCommitGrant_` (0 = none), `activationState_.running`. The grant has no
@@ -1187,7 +1200,8 @@ flag/stage invariant in `isValid`); `durable_operation::Phase` (`transition()` t
 `BootButtonExitState`; `disconnected_shutdown_policy::Tracker`;
 `route_elevation::ProfileState` (phone-owned); `workout_telemetry::SessionState` (reduced
 in `applyFrame`); stream validators (`MapStreamIncrementalParser::Stage`,
-`mapBlockFormat` Binary/V3/Ascii/Coordinate states, `mapContourFormat::State`,
+`mapBlockFormat` Binary/V3/Ascii/Coordinate states, `mapBuildingFormat::State`,
+`mapContourFormat::State`,
 `mapFontAssetFormat::State`, `position_source::NmeaLineValidator`);
 `position_source::BaudProbe` (clean but unreachable, POS-2);
 `epaper_navigation_policy::DispositionLedger` and its `Disposition` outcome (guarded,

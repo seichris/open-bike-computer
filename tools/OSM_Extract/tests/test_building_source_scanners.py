@@ -325,10 +325,17 @@ class BuildingSourceScannerTests(unittest.TestCase):
             source.write_text(source_xml.replace(
                 '<tag k="power" v="plant"/>', '<tag k="building" v="yes"/>'
             ))
-            incomplete = BuildingSourceIndex(Path(root) / "strict", "2" * 64)
-            with self.assertRaises(BuildingSourceIndexError) as raised:
-                incomplete.build_with_scanner(lambda path: scan_source(source, path))
-            self.assertEqual(raised.exception.code, "building_relation_incomplete")
+            # As a building its outline is unknown, so only the relation goes.
+            incomplete = BuildingSourceIndex(Path(root) / "building", "2" * 64)
+            incomplete.build_with_scanner(lambda path: scan_source(source, path))
+            self.assertEqual(incomplete.validate()["relationCount"], 0)
+            self.assertEqual(incomplete.validate()["wayCount"], 1)
+            self.assertEqual(
+                incomplete.incomplete_relation_report(
+                    [(1_039_999_000, 309_999_000, 1_040_020_000, 310_020_000)]
+                ),
+                {"relationCount": 1, "leftOutCount": 1, "relationKeys": ["r20"]},
+            )
 
     def test_scanner_and_runtime_geometry_share_boundary_anchor_cell(self):
         source = Path(__file__).parent / "fixtures" / "calibration_anchor_boundary.osm"

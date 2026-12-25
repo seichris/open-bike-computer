@@ -9,6 +9,7 @@ must stay identical to Info.plist, which remains the source.
 
 import json
 import plistlib
+import re
 import unittest
 from pathlib import Path
 
@@ -76,6 +77,25 @@ class LocalizableCatalogTests(unittest.TestCase):
                     for language in translated:
                         value = entry["localizations"][language]["stringUnit"]["value"]
                         self.assertTrue(value.strip())
+
+    def test_strava_consent_texts_are_translated_where_they_are_asked(self):
+        app = APP_ROOT / "BikeComputer"
+        strings = json.loads((app / "Localizable.xcstrings").read_text(encoding="utf-8"))["strings"]
+        ledger = (app / "Services/StravaRideUploadLedger.swift").read_text(encoding="utf-8")
+        question = ledger.split("struct StravaRideSendQuestion", 1)[1].split("\n}\n", 1)[0]
+        texts = re.findall(r'String\(localized: "([^"]+)"\)', question)
+        self.assertTrue(any("duplicate activity" in text for text in texts))
+        # The question about every held ride warns on the screen itself.
+        view = (app / "Views/StravaRidesSection.swift").read_text(encoding="utf-8")
+        held = view.split("if uploads.heldRideCount > 0", 1)[1].split("uploads.answerHeldRides(send: true)", 1)[0]
+        warnings = [text for text in re.findall(r'Text\("([^"]+)"\)', held) if "twice" in text]
+        self.assertEqual(len(warnings), 1)
+        for text in texts + warnings:
+            with self.subTest(text=text):
+                self.assertIn(text, strings)
+                for language in LANGUAGES - {"en"}:
+                    value = strings[text]["localizations"][language]["stringUnit"]["value"]
+                    self.assertNotEqual(value, text)
 
 
 if __name__ == "__main__":

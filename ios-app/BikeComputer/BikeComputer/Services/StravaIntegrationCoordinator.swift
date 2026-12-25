@@ -149,7 +149,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
     private var oauthSessionID: String?
     private var authorizationGeneration: UInt = 0
     /// What the sign-in in progress was started for.
-    private var authorizationPurpose = StravaOAuthPurposeV1.routeImport
+    private var authorizationPurpose = StravaOAuthPurposeV1.connect
     private var didAuthorizePendingOperation = false
     /// Whether the status already looked finished for the sign-in's purpose
     /// when it began; such a status cannot end it (see
@@ -242,6 +242,8 @@ final class StravaIntegrationCoordinator: ObservableObject {
 
     func refreshRouteCatalog() {
         guard isRouteCatalogActive else { return }
+        // Without it no list starts, so the button would do nothing.
+        guard capability != nil else { refreshAndRevalidate(); return }
         cancelRouteCatalog()
         startRouteCatalogIfNeeded(resetRoutes: true)
     }
@@ -268,7 +270,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
                    self.authorizationPurpose.statusCompletesSignIn(
                        finishedAtStart: self.authorizationFinishedAtStart,
                        connected: self.connectionStatus.connected,
-                       canUploadActivities: self.connectionStatus.canUploadActivities
+                       signInConfirmed: self.connectionStatus.signInConfirmed
                    ) {
                     self.cancelAuthorizationOnly()
                     self.didAuthorizePendingOperation =
@@ -343,14 +345,23 @@ final class StravaIntegrationCoordinator: ObservableObject {
         beginAuthorization(for: nil)
     }
 
-    /// Signs in to Strava and asks for permission to upload rides.
-    func connectForRideUpload() {
-        beginAuthorization(for: nil, purpose: .rideUpload)
-    }
+    weak var rideUpload: StravaRideUploadService?
 
     /// Strava is connected and the rider allowed this app to upload rides.
     var canUploadRides: Bool {
-        connectionStatus.uploadAuthorizationID != nil
+        // Not whether uploads are paused: signing in again would not end that.
+        connectionStatus.mayUploadActivities
+    }
+
+    var profileAuthorizationID: String? {
+        guard !disconnectPending, connectionStatus.signInConfirmed else { return nil }
+        return connectionStatus.authorizationID
+    }
+
+    func athleteDisplayName(for id: String) async -> String? {
+        guard id == profileAuthorizationID else { return nil }
+        let name = try? await client.athleteDisplayName(authorizationID: id)
+        return !Task.isCancelled && id == profileAuthorizationID ? name : nil
     }
 
     func disconnectAndDeleteData(confirmedTarget: String?) {
@@ -377,6 +388,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
         connectionStatus = .unavailable
         athleteRoutes = []
         routeCatalogState = .idle
+        rideUpload?.pauseForDisconnect()
         activity = .disconnecting
         errorMessage = nil
         let generation = nextTaskGeneration()
@@ -384,6 +396,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
             guard let self else { return }
             let disposition = await self.cleanup.completePendingCleanup(
                 local: {
+                    try self.rideUpload?.clearRecord()
                     _ = try self.routeLibrary.purge(
                         providerID: RouteProviderPolicyV1.strava.providerID
                     )
@@ -475,7 +488,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
 
     private func beginAuthorization(
         for operation: PendingOperation?,
-        purpose: StravaOAuthPurposeV1 = .routeImport
+        purpose: StravaOAuthPurposeV1 = .connect
     ) {
         guard !cleanup.pending else { return }
         guard task == nil, isConfigured else {
@@ -489,7 +502,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
         authorizationPurpose = purpose
         authorizationFinishedAtStart = purpose.isFinished(
             connected: connectionStatus.connected,
-            canUploadActivities: connectionStatus.canUploadActivities
+            signInConfirmed: connectionStatus.signInConfirmed
         )
         let generation = nextTaskGeneration()
         task = Task { @MainActor [weak self] in
@@ -660,16 +673,37 @@ final class StravaIntegrationCoordinator: ObservableObject {
             throw StravaIntegrationClientError.unavailable
         }
         let capability = try await client.capability()
-        let connection = try await client.connectionStatus()
+        let connection = try await client.connectionStatus(authorizationID: rideUpload?.lastAuthorizationID)
         return (capability, connection)
     }
 
     private func applyAuthoritativeState(_ state: AuthoritativeState) {
         capability = state.capability
-        connectionStatus = state.connection
-        if state.connection.enabled {
+        show(state.connection)
+        rideUpload?.update(connection: state.connection)
+    }
+
+    /// Takes over a status that ride upload read, so Profile, Account and
+    /// Rides agree. An operation of this coordinator reads its own.
+    func adopt(_ status: StravaConnectionStatusV1) {
+        guard task == nil, activity == .idle, !cleanup.pending else { return }
+        show(status)
+        // An import screen opened without a network has nothing yet but this.
+        guard isRouteCatalogActive else { return }
+        switch status.catalogStep(
+            importUsable: capability?.isUsable, catalogIdle: routeCatalogState == .idle
+        ) {
+        case .readServer: refreshAndRevalidate()
+        case .loadRoutes: startRouteCatalogIfNeeded()
+        case nil: break
+        }
+    }
+
+    private func show(_ status: StravaConnectionStatusV1) {
+        connectionStatus = status
+        if status.enabled {
             do {
-                try cleanup.remember(state.connection.authorizationID)
+                try cleanup.remember(status.authorizationID)
             } catch {
                 errorMessage = String(localized: "Bicino could not save this connection for offline disconnect. Check available storage.")
             }

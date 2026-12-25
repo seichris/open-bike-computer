@@ -23,6 +23,8 @@ class MapLibraryControlTests(unittest.TestCase):
         self.assertLess(failure.index('resolveRejectedStreamOperation(request, receiver->snapshot())'),
                         failure.index('sendError(client, cancelled ? 409 : result.httpStatus'))
         self.assertIn('"\\"},\\"operation\\":" + resolved', failure)
+        # The upload has the listed map of its folder read again before it writes.
+        self.assertLess(install.index('recheckLibraryMapLocked(sessionId)'), install.index('while (remaining > 0'))
         fixture = r'''
 #include <algorithm>
 #include <cassert>
@@ -94,16 +96,50 @@ struct Installer {
   bool mapRootHasBlock(const std::string&,int32_t,int32_t){return currentCovers;}
   bool installedMapCovers(const InstalledMap&,int32_t,int32_t){return candidateCovers;}
   int writeFailureClears=0;
+  std::string shownRoot;
   void clearStorageWriteFailure(){++writeFailureClears;}
   // Storage order: S settles the selected and previous maps, U moves the
   // pointer, L reads the inventory.
   std::string calls;
   InstallStatus settleResult{true,"stream_settle_none",""};
   InstallStatus settleSelectionStreamMaps(){calls+='S';return settleResult;}
-  InstallStatus selectInstalledMap(const std::string&s,const std::string&){
-    assert(writeFailureClears==selectAttempts+1); // Each Use records only its own writes.
+  // Contents: what a card marker says per session, as in test_map_transfer.cpp.
+  std::vector<std::string> pendingMarks,damagedMarks;std::vector<bool> provenArguments;
+  static bool has(const std::vector<std::string>&v,const std::string&s){return std::find(v.begin(),v.end(),s)!=v.end();}
+  root_state::ContentsState contentsState(const std::string&root)const{
+    const auto s=root.substr(root.rfind('/')+1);
+    return has(damagedMarks,s)?root_state::ContentsState::Damaged:has(pendingMarks,s)?root_state::ContentsState::Pending:root_state::ContentsState::Settled;
+  }
+  // A map's contents take `contentSteps` card reads; `rotten` maps differ.
+  std::vector<std::string> rotten;int contentSteps=3,contentReads=0,contentOpens=0,unreadable=0;uint32_t stepMs=0;
+  std::function<void()> onRead;
+  InstallStatus resumeContentsCheck(MapTransferInstaller::ContentsCheck&check,const MapTransferInstaller::InventoryYield&shouldYield){
+    if(throwCheck){throwCheck=false;throw std::bad_alloc();}
+    if(shouldYield())return {false,"library_deferred",""};
+    if(!check.opened){++contentOpens;check.opened=true;}
+    if(unreadable){--unreadable;check.park();return {false,"library_contents_read",""};}
+    for(;check.nextFile<size_t(contentSteps);++check.nextFile){
+      if(shouldYield())return {false,"library_deferred",""};
+      ++contentReads;clockMs+=stepMs;if(onRead)onRead();
+    }
+    pendingMarks.erase(std::remove(pendingMarks.begin(),pendingMarks.end(),check.sessionId),pendingMarks.end());
+    if(!has(rotten,check.sessionId))return {true,"library_contents_proven",""};
+    damagedMarks.push_back(check.sessionId);return {true,"library_contents_damaged",""};
+  }
+  int leaveAttempts=0;std::string leaveError;
+  InstallStatus leaveDamagedMap(const std::string&s,ActiveMapSelection&shown){
+    ++leaveAttempts;shown=active;
+    if(!leaveError.empty())return {false,leaveError,""};
+    if(active.sessionId!=s)return {true,"selected",""};
+    if(previous.sessionId.empty()||has(damagedMarks,previous.sessionId))return {false,"library_no_fallback",""};
+    std::swap(active,previous);pendingMarks.push_back(active.sessionId);shown=active;return {true,"selected",""};
+  }
+  InstallStatus selectInstalledMap(const std::string&s,const std::string&,bool contentsProven){
+    provenArguments.push_back(contentsProven);
+    assert(writeFailureClears==selectAttempts+removeAttempts+1); // Each Use records only its own writes.
     calls+='U';++selectAttempts;
     if(!selectionError.empty())return {false,selectionError,""};
+    if(!contentsProven&&!has(pendingMarks,s))pendingMarks.push_back(s);
     ++selected;previous=active;active.root="/VECTMAP/.maps/"+s;active.sessionId=s;active.mapId="city";
     return {true,"selected",""};
   }
@@ -111,23 +147,51 @@ struct Installer {
     if(!rollbackWorks)return {false,"active_rollback_unavailable",""};
     active=previous;return {true,"active_rolled_back",""};
   }
-  InstallStatus removeInstalledMap(const std::string&s,const std::string&){
-    // Production refuses the canonical selection and rollback roots.
-    if(active.root=="/VECTMAP/.maps/"+s||previous.root=="/VECTMAP/.maps/"+s)return {false,"library_in_use",""};
-    ++removed;return {true,"ok",""};
+  int removeAttempts=0;
+  InstallStatus removeInstalledMap(const std::string&s,const std::string&,const std::string&shown){
+    ++removeAttempts;shownRoot=shown;
+    assert(writeFailureClears==selectAttempts+removeAttempts); // So does each removal.
+    // Production refuses the canonical selection, and releases the rollback
+    // root only while the renderer shows that selection.
+    if(active.root=="/VECTMAP/.maps/"+s||(previous.root=="/VECTMAP/.maps/"+s&&(shown.empty()||shown!=active.root)))
+      return {false,"library_in_use",""};
+    ++removed;gone.push_back(s);return {true,"ok",""};
   }
-  bool pruneObsoleteInstalledMaps(const std::string& = "", bool (*)() = nullptr){return true;}
-  InstallStatus resumeMapLibrary(MapTransferInstaller::LibraryScan&, bool (*shouldYield)()){
+  bool pruneObsoleteInstalledMaps(const std::string& = "", const MapTransferInstaller::InventoryYield& = nullptr){return true;}
+  // Known maps are listed as they are, minus what left the card; the real scan
+  // is exercised in test_map_transfer.cpp.
+  std::vector<std::string> gone;std::vector<InstalledMap> added,card;
+  std::vector<InstalledMap> list(const std::vector<InstalledMap>&known){
+    std::vector<InstalledMap> out;
+    for(const auto&m:known)if(std::find(gone.begin(),gone.end(),m.sessionId)==gone.end())out.push_back(m);
+    for(const auto&m:added)if(std::none_of(out.begin(),out.end(),[&](const auto&o){return o.sessionId==m.sessionId;}))out.push_back(m);
+    return out;
+  }
+  InstallStatus resumeMapLibrary(MapTransferInstaller::LibraryScan&scan, const MapTransferInstaller::InventoryYield&shouldYield){
     calls+='L';++scans;
     if(shouldYield&&shouldYield())return {false,"library_deferred",""};
     if(throwRefresh){throwRefresh=false;throw std::bad_alloc();}
-    return {true,"ok",""};
+    scan.maps=list(scan.known);return {true,"ok",""};
   }
-  InstallStatus readMapLibrary(std::vector<InstalledMap>&){
+  InstallStatus readMapLibrary(std::vector<InstalledMap>&maps,std::vector<InstalledMap> known){
     calls+='L';++scans;
     if(throwRefresh){throwRefresh=false;throw std::bad_alloc();}
-    return {true,"ok",""};
+    maps=list(known);return {true,"ok",""};
   }
+  bool indexSaved=false,indexWrites=true,throwIndexWrite=false;int indexReads=0,indexWriteAttempts=0;std::vector<InstalledMap> index;
+  bool readLibraryIndex(std::vector<InstalledMap>&maps)const{
+    ++const_cast<Installer*>(this)->indexReads;maps=indexSaved?index:std::vector<InstalledMap>{};return indexSaved;
+  }
+  bool writeLibraryIndex(const std::vector<InstalledMap>&maps){
+    ++indexWriteAttempts;if(throwIndexWrite){throwIndexWrite=false;throw std::bad_alloc();}
+    if(!indexWrites)return false;
+    index=maps;for(auto&m:index){m.available=true;m.filesChecked=false;}
+    return indexSaved=true;
+  }
+  // Every map has three payload files; a file costs `fileMs`.
+  std::vector<std::string> damaged;uint32_t fileMs=0;int filesRead=0,checksOpened=0;bool throwCheck=false;
+  std::function<void()> onFile;
+  InstallStatus resumeInstalledMapCheck(MapTransferInstaller::LibraryFileCheck&check,const MapTransferInstaller::InventoryYield&shouldYield);
 };
 struct Activation {
   struct Snapshot { bool running=false; };
@@ -179,6 +243,27 @@ public:
   bool (*firstViewYield_)()=nullptr;
   bool (*inventoryYield_)()=nullptr;
   std::unique_ptr<MapTransferInstaller::LibraryScan> libraryScan_;
+  std::unique_ptr<MapTransferInstaller::LibraryFileCheck> libraryFileCheck_;
+  bool libraryFileCheckSubmitted_=false,libraryFileCheckStale_=false,libraryRefreshOwed_=false,libraryIndexSaved_=false;
+  bool libraryActionSubmittedLocked()const{return librarySubmitted_&&!libraryFileCheckSubmitted_;}
+  bool libraryFilesUncheckedLocked()const;
+  bool libraryWorkQueuedLocked()const;
+  std::unique_ptr<MapTransferInstaller::ContentsCheck> libraryContentsCheck_;
+  std::string libraryNoFallbackSession_;
+  const InstalledMap*shownLibraryMapLocked()const;
+  bool libraryContentsDueLocked()const;
+  bool libraryFallbackDueLocked()const;
+  void handOffLibrarySelectionLocked(const ActiveMapSelection&,bool,const std::string&);
+  void clearLibraryHandoffLocked();
+  void releaseLibraryChecks();
+  void resumeLibraryContentsCheck(const MapTransferInstaller::InventoryYield&);
+  void executeLibraryFallback();
+  void executeLibraryFileCheck();
+  void finishLibraryFileCheck(const std::string&,InstalledMap*);
+  void dropLibraryFileCheckLocked();
+  void recheckLibraryMapLocked(const std::string&);
+  std::vector<InstalledMap> knownLibraryMaps(bool*saved=nullptr)const;
+  bool requestMapLibraryPage(size_t);
   std::string libraryScanPolicyError_;
   bool libraryNeedsNextSlice_=false,queuedDeferrable_=false,libraryShuttingDown_=false;
   std::function<bool()> streamStorageProbe_;
@@ -205,6 +290,7 @@ public:
   void beginShutdown();
   bool hasActiveSleepHoldWork() const;
   void discardIdleLibraryRefreshLocked(const char*);
+  void queueLibraryRefreshLocked();
   bool libraryRetryPending();
   void scheduleLibraryRetry(uint32_t);
   void considerAutomaticMap(int32_t,int32_t,bool);
@@ -229,20 +315,42 @@ public:
 '''.replace('const std::string&=', 'const std::string & =')
         fixture += between(core, 'const InstalledMap *coveringLibraryMap(', 'InstallStatus MapTransferInstaller::readInstalledMap(')
         fixture += between(core, 'bool InstalledMap::contains(', 'const InstalledMap *coveringLibraryMap(').split('uint64_t libraryPositionBlockKey')[0] if 'bool InstalledMap::contains(' in core else ''
+        fixture += between(core, 'void MapTransferInstaller::ContentsCheck::park()',
+                           'InstallStatus MapTransferInstaller::openContentsCheck(')
         fixture += between(core, 'uint64_t libraryPositionBlockKey(', 'bool MapTransferInstaller::mapRootHasBlock(')
         fixture += between(source, 'static std::string jsonEscape(', 'void MapTransferHttpServer::configure(').split('} // namespace')[0]
         fixture += between(source, 'std::string MapTransferHttpServer::mapLibraryJson(', 'void MapTransferHttpServer::considerAutomaticMap(')
         fixture += between(source, 'bool MapTransferHttpServer::setEnabled(', 'void MapTransferHttpServer::setLastError(')
         fixture += between(source, 'void MapTransferHttpServer::discardIdleLibraryRefreshLocked(', 'bool MapTransferHttpServer::shutdownQuiescent(')
         fixture += between(source, 'bool MapTransferHttpServer::hasActiveSleepHoldWork(', 'bool MapTransferHttpServer::requestMapLibrary(')
-        fixture += between(source, 'bool MapTransferHttpServer::requestMapLibrary(', 'bool MapTransferHttpServer::requestMapLibraryPage(')
+        fixture += between(source, 'bool MapTransferHttpServer::requestMapLibrary(', 'std::string MapTransferHttpServer::mapLibraryJson(')
         fixture += between(source, 'void MapTransferHttpServer::considerAutomaticMap(', 'void MapTransferHttpServer::libraryTask(')
         fixture += between(source, 'void MapTransferHttpServer::libraryTask(', 'void MapTransferHttpServer::executeLibraryTask()')
         fixture += between(source, 'void MapTransferHttpServer::executeLibraryTask()', 'void MapTransferHttpServer::releaseCommitGrant(')
         fixture += between(source, 'void MapTransferHttpServer::acknowledgeActivatedMapRoot(', 'std::string MapTransferHttpServer::selectionOperationID(')
         fixture += between(source, 'void MapTransferHttpServer::executeRollback() {', 'bool MapTransferHttpServer::takeAutomaticExitRequest(')
+        fixture += between(core, 'bool InstalledMap::sameInstallation(', '// One JSON object per line')
         fixture += between(source, 'std::string MapTransferHttpServer::resolveRejectedStreamOperation(', 'bool MapTransferHttpServer::handleOperationControl(')
         fixture += r'''
+InstallStatus Installer::resumeInstalledMapCheck(MapTransferInstaller::LibraryFileCheck&check,
+    const MapTransferInstaller::InventoryYield&shouldYield){
+  if(throwCheck){throwCheck=false;throw std::bad_alloc();}
+  if(!check.opened){
+    if(shouldYield())return {false,"library_deferred",""};
+    ++checksOpened;
+    const auto held=list(card);
+    const auto found=std::find_if(held.begin(),held.end(),[&](const auto&m){return m.sessionId==check.sessionId;});
+    if(found==held.end())return {false,"library_missing",""};
+    check.map=*found;check.opened=true;
+  }
+  for(;check.nextFile<3;++check.nextFile){
+    if(shouldYield())return {false,"library_deferred",""};
+    ++filesRead;clockMs+=fileMs;if(onFile)onFile();
+  }
+  check.map.contents=contentsState(check.map.root);
+  check.map.available=!has(damaged,check.sessionId)&&check.map.contents!=root_state::ContentsState::Damaged;
+  check.map.filesChecked=true;return {true,"library_checked",""};
+}
 InstalledMap city(){InstalledMap m;m.sessionId="city";m.mapId="city";m.root="/VECTMAP/.maps/city";m.manifestReceipt=std::string(64,'b');m.presentation.hasBoundsE7=true;m.presentation.boundsE7={-1000000,-1000000,1000000,1000000};return m;}
 InstalledMap home(){auto m=city();m.sessionId="home";m.mapId="home";m.root="/VECTMAP/.maps/home";return m;}
 void reset(){for(auto&s:MapOperationStorage::slots)s.clear();clockMs=100;}
@@ -593,6 +701,399 @@ int main(){using namespace map_transfer;
     assert(refresh.installer_.removed==1&&refresh.libraryCommandID_==removeRequest);
   }
 
+  // After a restart the list comes from the saved index at once. The payload
+  // files are compared behind it, and only a difference changes the list.
+  const auto field=[](MapTransferHttpServer&s,const std::string&text){return s.mapLibraryJson(true).find(text)!=std::string::npos;};
+  {
+    reset();MapTransferHttpServer boot;boot.owner.result=ESP_OK;
+    boot.libraryKnown_=false;boot.libraryAction_="refresh"; // Production's state at boot.
+    boot.installer_.index=boot.installer_.card={city(),home()};boot.installer_.indexSaved=true;boot.installer_.fileMs=10;
+    assert(field(boot,"\"known\":false,")&&field(boot,"\"filesChecked\":false,\"busy\":true"));
+    boot.submitLibraryTask();assert(boot.queuedDeferrable_&&boot.runQueued());
+    assert(boot.libraryKnown_&&boot.libraryMaps_.size()==2&&boot.libraryRevision_==1);
+    assert(boot.installer_.filesRead==0&&boot.installer_.indexWriteAttempts==0);
+    assert(field(boot,"\"known\":true,")&&field(boot,"\"filesChecked\":false,\"busy\":false"));
+    boot.operationStatusNotification_=false;
+    // A moving map takes the worker back within its own limit: one file here.
+    boot.inventoryYield_=[] {static int calls=0;return ++calls%4==0;};
+    int slices=0;
+    for(;!field(boot,"\"filesChecked\":true");++slices){
+      assert(slices<20&&!boot.operationStatusNotification_);
+      boot.submitLibraryTask();assert(boot.queuedDeferrable_&&field(boot,"\"busy\":false"));
+      assert(boot.requestMapLibraryPage(0));boot.operationStatusNotification_=false;
+      assert(boot.runQueued()&&!boot.librarySubmitted_);
+    }
+    assert(slices>2&&boot.installer_.filesRead==6&&boot.installer_.checksOpened==2);
+    assert(boot.libraryRevision_==1&&boot.operationStatusNotification_&&boot.installer_.indexWriteAttempts==0);
+    boot.submitLibraryTask();assert(!boot.queuedWork_); // Nothing left to do.
+    // The next refresh in this boot, such as after an installation, reads only
+    // the new map and saves the longer list.
+    auto fresh=city();fresh.sessionId="new";boot.installer_.added={fresh};boot.inventoryYield_=nullptr;
+    boot.libraryAction_="refresh";boot.submitLibraryTask();assert(boot.runQueued());
+    assert(boot.libraryMaps_.size()==3&&boot.installer_.index.size()==3&&boot.installer_.indexReads==1);
+    boot.submitLibraryTask();assert(boot.runQueued());
+    assert(boot.installer_.checksOpened==3&&field(boot,"\"filesChecked\":true"));
+    // The rider's Refresh compares every map again, behind the list on show.
+    assert(boot.requestMapLibrary("refresh")&&field(boot,"\"filesChecked\":false"));
+    boot.submitLibraryTask();assert(boot.runQueued()&&field(boot,"\"busy\":false"));
+    boot.submitLibraryTask();assert(boot.runQueued()&&boot.installer_.checksOpened==6);
+  }
+  {
+    // A damaged map, a map that is gone and one with other content than the
+    // index says: each corrects the list, its revision and its saved copy.
+    reset();MapTransferHttpServer boot;boot.owner.result=ESP_OK;boot.libraryMaps_={city(),home()};
+    auto stale=home();stale.sessionId="stale";boot.libraryMaps_.push_back(stale);
+    auto lost=home();lost.sessionId="lost";boot.libraryMaps_.push_back(lost);
+    auto real=stale;real.manifestReceipt=std::string(64,'d');
+    boot.installer_.index=boot.installer_.card={city(),home(),real};boot.installer_.indexSaved=boot.libraryIndexSaved_=true;
+    boot.installer_.damaged={"home"};boot.libraryCoverageKnown_=boot.libraryAutomaticBlockKnown_=true;
+    boot.submitLibraryTask();assert(boot.runQueued());
+    assert(boot.libraryMaps_.size()==3&&boot.libraryRevision_==3&&boot.installer_.indexWriteAttempts==2);
+    assert(boot.libraryMaps_[0].available&&!boot.libraryMaps_[1].available&&boot.libraryMaps_[2].available);
+    assert(boot.libraryMaps_[2].manifestReceipt==real.manifestReceipt&&boot.installer_.index.size()==3);
+    assert(!boot.libraryCoverageKnown_&&!boot.libraryAutomaticBlockKnown_);
+    // The verdict stays on show while an explicit Refresh compares it again.
+    assert(boot.requestMapLibrary("refresh"));boot.submitLibraryTask();assert(boot.runQueued());
+    assert(!boot.libraryMaps_[1].available&&!boot.libraryMaps_[1].filesChecked);
+  }
+  {
+    // A check slice never holds back an action, a transfer or a shutdown, even
+    // with no map to draw: it ends after the file it is at.
+    const std::string request(32,'c');
+    reset();MapTransferHttpServer idle;liveHome(idle);idle.owner.result=ESP_OK;
+    idle.installer_.index=idle.installer_.card=idle.libraryMaps_;idle.installer_.fileMs=100;
+    idle.submitLibraryTask();
+    idle.installer_.onFile=[&]{
+      if(idle.installer_.filesRead!=1)return;
+      assert(idle.librarySubmitted_&&idle.requestMapLibrary("remove","city",std::string(64,'b'),request));
+      assert(field(idle,"\"busy\":true"));
+    };
+    assert(idle.runQueued()&&!idle.librarySubmitted_&&idle.installer_.filesRead==1);
+    assert(idle.libraryCommandError_.empty()&&idle.installer_.removed==0);
+    idle.submitLibraryTask();assert(!idle.queuedDeferrable_&&idle.runQueued());
+    assert(idle.installer_.removed==1&&idle.libraryCommandID_==request&&idle.libraryMaps_.size()==1);
+    assert(idle.installer_.index.size()==1); // Saved before the app sees it.
+    // GPS suggestions are not held back either.
+    idle.submitLibraryTask();idle.considerMapSuggestion(0,0,false);assert(idle.libraryAction_=="suggest");
+    assert(idle.runQueued());idle.submitLibraryTask();assert(idle.runQueued()&&idle.libraryCoverageKnown_);
+    // Transfer mode starts at once, drops the parked map and resumes later.
+    assert(idle.requestMapLibrary("refresh"));idle.submitLibraryTask();assert(idle.runQueued());
+    idle.submitLibraryTask();
+    idle.installer_.onFile=[&]{assert(idle.setEnabled(true)&&idle.librarySubmitted_);idle.installer_.onFile=nullptr;};
+    assert(idle.runQueued()&&!idle.librarySubmitted_);
+    idle.submitLibraryTask();assert(!idle.queuedWork_&&!idle.libraryFileCheck_);
+    idle.server.enabled=false;
+    for(int slice=0;slice<4;++slice){idle.submitLibraryTask();idle.runQueued();}
+    assert(field(idle,"\"filesChecked\":true"));
+    // Shutdown admits no further slice.
+    assert(idle.requestMapLibrary("refresh"));idle.submitLibraryTask();assert(idle.runQueued());
+    idle.submitLibraryTask();idle.beginShutdown();assert(idle.runQueued()&&!idle.librarySubmitted_);
+    idle.submitLibraryTask();assert(!idle.queuedWork_);
+  }
+  // A parked check keeps what it read only until something may have changed
+  // the card or asked for a new comparison.
+  const auto parked=[](MapTransferHttpServer&s){
+    liveHome(s);s.owner.result=ESP_OK;s.installer_.index=s.installer_.card=s.libraryMaps_;s.installer_.fileMs=200;
+    s.submitLibraryTask();assert(s.runQueued()&&s.libraryFileCheck_&&s.libraryFileCheck_->nextFile==2);
+    s.installer_.filesRead=s.installer_.checksOpened=0;s.installer_.fileMs=0;
+  };
+  const auto settle=[](MapTransferHttpServer&s){for(int tick=0;tick<6;++tick){s.submitLibraryTask();s.runQueued();}};
+  {
+    reset();MapTransferHttpServer s;parked(s); // The rider's Refresh reads every file again.
+    assert(s.requestMapLibrary("refresh")&&!s.libraryFileCheck_);settle(s);
+    assert(s.installer_.checksOpened==2&&s.installer_.filesRead==6&&field(s,"\"filesChecked\":true"));
+    // Also the map whose last file was read while the Refresh arrived.
+    assert(s.requestMapLibrary("refresh"));s.submitLibraryTask();assert(s.runQueued());
+    s.installer_.checksOpened=s.installer_.filesRead=0;
+    s.installer_.onFile=[&]{if(s.installer_.filesRead==3)assert(s.requestMapLibrary("refresh"));};
+    s.submitLibraryTask();assert(s.runQueued()&&!s.libraryMaps_[0].filesChecked&&!s.libraryFileCheck_);
+    s.installer_.onFile=nullptr;settle(s);
+    assert(s.installer_.checksOpened==3&&s.installer_.filesRead==9&&field(s,"\"filesChecked\":true"));
+  }
+  {
+    // A Use that finds a damaged map starts its comparison over. No action
+    // that reads a whole map shares the memory with a parked one.
+    reset();MapTransferHttpServer s;parked(s);s.installer_.selectionError="library_file";s.installer_.damaged={"city"};
+    assert(s.requestMapLibrary("select","city",std::string(64,'b')));s.submitLibraryTask();
+    assert(s.runQueued()&&!s.libraryFileCheck_&&s.installer_.filesRead==0);settle(s);
+    assert(s.installer_.checksOpened==2&&!s.libraryMaps_[0].available&&s.libraryMaps_[1].available);
+    // A GPS suggestion reads no payload: the comparison goes on where it was.
+    reset();MapTransferHttpServer ride;parked(ride);ride.considerMapSuggestion(0,0,false);
+    assert(ride.libraryAction_=="suggest");settle(ride);
+    assert(ride.libraryCoverageKnown_&&ride.installer_.filesRead==4&&ride.installer_.checksOpened==1);
+  }
+  {
+    // A queued action, a shutdown and a transfer stop a submitted slice before
+    // its next read. The transfer gets the memory at once.
+    for(int stop=0;stop<3;++stop){
+      reset();MapTransferHttpServer s;parked(s);s.submitLibraryTask();
+      if(stop==0)assert(s.requestMapLibrary("remove","city",std::string(64,'b')));
+      else if(stop==1)s.beginShutdown();
+      else assert(s.setEnabled(true));
+      assert(s.runQueued()&&!s.librarySubmitted_&&s.installer_.filesRead==0);
+      assert(bool(s.libraryFileCheck_)==(stop!=2));
+    }
+    reset();MapTransferHttpServer s;parked(s);assert(s.setEnabled(true)&&!s.libraryFileCheck_);
+    s.server.enabled=false;settle(s);assert(s.installer_.checksOpened==2&&field(s,"\"filesChecked\":true"));
+    // A transfer that another owner of the server started gets it too.
+    reset();MapTransferHttpServer update;parked(update);update.server.enabled=true;
+    update.submitLibraryTask();assert(!update.queuedWork_&&!update.libraryFileCheck_);
+  }
+  {
+    // A GPS suggestion right after a transfer does not lose the refresh that
+    // the transfer interrupted.
+    reset();MapTransferHttpServer s;liveHome(s);s.owner.result=ESP_OK;s.libraryAction_="refresh";
+    assert(s.setEnabled(true)&&s.libraryAction_.empty());s.server.enabled=false;
+    auto fresh=city();fresh.sessionId="new";s.installer_.added={fresh};s.installer_.card=s.libraryMaps_;
+    s.considerMapSuggestion(0,0,false);assert(s.libraryAction_=="suggest");settle(s);
+    assert(s.libraryMaps_.size()==3&&s.installer_.scans==1);
+  }
+  // The renderer shows a freshly installed map that the list does not hold yet.
+  const auto fresh=[]{auto m=city();m.sessionId=m.mapId="new";m.root="/VECTMAP/.maps/new";return m;};
+  const auto installFresh=[&](MapTransferHttpServer&s){
+    s.installer_.added={fresh()};s.installer_.card=s.libraryMaps_;
+    s.installer_.active.root=fresh().root;s.installer_.active.sessionId="new";
+    s.pendingMapRoot_=fresh().root;s.pendingMapSessionId_=s.pendingMapId_="new";
+    s.pendingRendererAcknowledgement_=s.pendingMapRootTaken_=true;
+    s.acknowledgeActivatedMapRoot(fresh().root,true);
+  };
+  const auto lists=[](const MapTransferHttpServer&s,const std::string&session){
+    return std::any_of(s.libraryMaps_.begin(),s.libraryMaps_.end(),[&](const auto&m){return m.sessionId==session;});
+  };
+  // A position check queued while the transfer runs waits for its end. It does
+  // not cost the installed map its place in the list, even if it then fails.
+  for(const bool automatic:{false,true})for(const bool refused:{false,true}){
+    reset();MapTransferHttpServer s;liveHome(s);s.owner.result=ESP_OK;s.installer_.currentCovers=true;
+    s.server.enabled=true;
+    if(automatic)s.considerAutomaticMap(0,0,false);else s.considerMapSuggestion(0,0,false);
+    assert(s.libraryAction_==(automatic?"automatic-select":"suggest"));
+    s.submitLibraryTask();assert(!s.queuedWork_);
+    installFresh(s);assert(!lists(s,"new"));
+    s.server.enabled=false;
+    if(refused){
+      s.owner.result=ESP_ERR_INVALID_STATE;s.submitLibraryTask();assert(s.runQueued()&&!lists(s,"new"));
+      s.owner.result=ESP_OK;clockMs+=30000;
+    }
+    settle(s);assert(lists(s,"new")&&s.libraryMaps_.size()==3&&s.installer_.scans==1);
+    assert(s.libraryAction_.empty()&&field(s,"\"busy\":false"));
+    settle(s);assert(s.installer_.scans==1); // Owed once, read once.
+  }
+  {
+    // The same check does not lose the refresh after a failed switch either.
+    reset();MapTransferHttpServer s;liveHome(s);s.owner.result=ESP_OK;s.installer_.currentCovers=true;
+    assert(s.requestMapLibrary("select","city",std::string(64,'b')));s.executeLibraryTask();
+    s.installer_.added={fresh()};s.installer_.card=s.libraryMaps_;s.libraryAction_="suggest";
+    failRendererAndRollback(s,city().root);s.rollbackKind_=MapTransferHttpServer::RollbackKind::None;
+    settle(s);assert(lists(s,"new")&&s.installer_.scans==1);
+  }
+  // A command that replaces a refresh before or while it reads leaves it owed.
+  // A removal reads the list itself, so each command costs one reading.
+  for(const char*command:{"manual","auto","select","remove"})for(const bool started:{false,true}){
+    reset();MapTransferHttpServer s;liveHome(s);s.owner.result=ESP_OK;installFresh(s);
+    assert(s.libraryAction_=="refresh");
+    if(started){
+      s.inventoryYield_=[]{return true;};s.submitLibraryTask();
+      assert(s.runQueued()&&s.libraryScan_&&!lists(s,"new"));s.inventoryYield_=nullptr;
+    }
+    const int before=s.installer_.scans;
+    s.installer_.selectionError="library_missing";
+    assert(s.requestMapLibrary(command,"city",std::string(64,'b')));
+    settle(s);assert(lists(s,"new")&&s.libraryAction_.empty());
+    assert(s.installer_.scans==before+1);
+  }
+  {
+    // An upload into a listed map's folder has that map read again, so an
+    // unfinished one leaves the list.
+    reset();MapTransferHttpServer s;liveHome(s);s.owner.result=ESP_OK;s.installer_.card={home()};
+    for(auto&m:s.libraryMaps_)m.filesChecked=true;
+    {MapTransferHttpServer::StateGuard guard(s);s.recheckLibraryMapLocked("city");}
+    assert(!s.libraryMaps_[0].filesChecked&&s.libraryMaps_[1].filesChecked);settle(s);
+    assert(s.libraryMaps_.size()==1&&s.libraryMaps_[0].sessionId=="home");
+  }
+  {
+    // Memory that runs out while a corrected list is saved: the app still gets
+    // the list, and the next refresh writes the index.
+    reset();MapTransferHttpServer s;liveHome(s);s.owner.result=ESP_OK;
+    s.installer_.index=s.libraryMaps_;s.installer_.indexSaved=s.libraryIndexSaved_=true;
+    s.installer_.card={home()};s.installer_.throwIndexWrite=true;
+    s.submitLibraryTask();assert(s.runQueued()&&s.libraryMaps_.size()==1&&s.operationStatusNotification_);
+    assert(!s.libraryIndexSaved_&&s.installer_.index.size()==2);
+    s.libraryAction_="refresh";s.libraryRetryAfterMs_=0;settle(s);
+    assert(s.installer_.index.size()==1&&s.libraryIndexSaved_);
+  }
+  {
+    // Failures keep the list: they only postpone the check.
+    reset();MapTransferHttpServer failing;liveHome(failing);failing.installer_.index=failing.installer_.card=failing.libraryMaps_;
+    failing.owner.result=ESP_ERR_INVALID_STATE;failing.submitLibraryTask();assert(failing.runQueued());
+    assert(!failing.librarySubmitted_&&failing.libraryKnown_&&failing.libraryRevision_==0&&failing.libraryError_.empty());
+    failing.submitLibraryTask();assert(!failing.queuedWork_);clockMs+=30000;
+    failing.owner.result=ESP_OK;failing.installer_.throwCheck=true;
+    failing.submitLibraryTask();assert(failing.runQueued());
+    assert(failing.libraryKnown_&&failing.libraryMaps_.size()==2&&!failing.libraryFileCheck_&&failing.libraryRetryAfterMs_);
+    // An action does not wait for that retry.
+    assert(failing.requestMapLibrary("remove","city",std::string(64,'b')));
+    failing.submitLibraryTask();assert(failing.runQueued()&&failing.installer_.removed==1);
+    // An index that cannot be written costs the next restart time only.
+    reset();MapTransferHttpServer full;full.owner.result=ESP_OK;full.libraryKnown_=false;
+    full.installer_.added={city()};full.installer_.indexWrites=false;
+    for(int attempt=1;attempt<=2;++attempt){
+      full.libraryAction_="refresh";full.submitLibraryTask();assert(full.runQueued());
+      assert(full.libraryKnown_&&full.libraryMaps_.size()==1&&full.installer_.indexWriteAttempts==attempt);
+    }
+    // A selection that the card contradicts has the map read again.
+    reset();MapTransferHttpServer contradicted;liveHome(contradicted);
+    for(auto&m:contradicted.libraryMaps_)m.filesChecked=true;
+    contradicted.installer_.selectionError="library_file";
+    assert(contradicted.requestMapLibrary("select","city",std::string(64,'b')));contradicted.executeLibraryTask();
+    assert(!contradicted.libraryMaps_[0].filesChecked&&contradicted.libraryMaps_[1].filesChecked);
+  }
+  // A switch leaves the full read of the map to the background. It waits for
+  // the renderer and the size check, runs in slices beside the list and
+  // commands, and is owed again only by a map this boot has not read.
+  const auto acknowledge=[](MapTransferHttpServer&s,const std::string&root,bool loaded){
+    assert(s.pendingRendererAcknowledgement_&&s.pendingMapRoot_==root);
+    s.pendingMapRootTaken_=true;s.acknowledgeActivatedMapRoot(root,loaded);
+  };
+  const auto switched=[&](MapTransferHttpServer&s,const std::string&session){
+    if(s.libraryMaps_.empty()){
+      liveHome(s);s.owner.result=ESP_OK;s.installer_.card=s.libraryMaps_;s.installer_.active.mapId="home";
+      for(auto&m:s.libraryMaps_)m.filesChecked=true;
+    }
+    s.installer_.contentReads=s.installer_.contentOpens=0;
+    assert(s.requestMapLibrary("select",session,std::string(64,'b')));s.submitLibraryTask();assert(s.runQueued());
+    assert(s.libraryError_.empty()&&s.installer_.contentReads==0);
+    s.submitLibraryTask();assert(!s.queuedWork_); // Nothing before the renderer shows it.
+    acknowledge(s,"/VECTMAP/.maps/"+session,true);
+    s.submitLibraryTask();assert(s.runQueued()&&s.libraryAction_.empty());
+  };
+  const auto contentsOf=[](MapTransferHttpServer&s,const std::string&session){
+    for(const auto&m:s.libraryMaps_)if(m.sessionId==session)return m.contents;
+    assert(!"not listed");return root_state::ContentsState::Settled;
+  };
+  using root_state::ContentsState;
+  {
+    reset();MapTransferHttpServer s;switched(s,"city");
+    assert(contentsOf(s,"city")==ContentsState::Pending&&contentsOf(s,"home")==ContentsState::Settled);
+    const auto revision=s.libraryRevision_;s.operationStatusNotification_=false;
+    s.installer_.stepMs=200;s.submitLibraryTask();
+    assert(s.queuedDeferrable_&&field(s,"\"busy\":false")&&field(s,"\"selectedSessionID\":\"city\""));
+    assert(s.runQueued()&&s.installer_.contentReads==2);
+    // A refresh frees its memory and keeps what was read.
+    assert(s.requestMapLibrary("refresh")&&!s.libraryContentsCheck_->opened&&s.libraryContentsCheck_->nextFile==2);
+    settle(s);assert(s.installer_.contentReads==3&&s.installer_.contentOpens==2);
+    assert(contentsOf(s,"city")==ContentsState::Proven&&s.installer_.pendingMarks.empty()&&!s.libraryContentsCheck_);
+    assert(s.libraryRevision_==revision+1&&s.libraryError_.empty()); // The refresh alone.
+    s.submitLibraryTask();assert(!s.queuedWork_);
+    // Back and forth: the map that this boot has read is not read again, also
+    // not after a rider's Refresh. The other one is, once.
+    switched(s,"home");settle(s);assert(s.installer_.contentReads==3);
+    assert(s.requestMapLibrary("refresh"));settle(s);
+    switched(s,"city");settle(s);assert(s.installer_.contentReads==0);
+    switched(s,"home");settle(s);assert(s.installer_.contentReads==0);
+    assert((s.installer_.provenArguments==std::vector<bool>{false,false,true,true}));
+    // An upload into its folder ends that.
+    {MapTransferHttpServer::StateGuard guard(s);s.recheckLibraryMapLocked("city");}
+    settle(s);switched(s,"city");settle(s);assert(s.installer_.contentReads==3);
+  }
+  {
+    // An action, a shutdown and a transfer stop a slice before its next read.
+    for(int stop=0;stop<3;++stop){
+      reset();MapTransferHttpServer s;switched(s,"city");s.submitLibraryTask();
+      s.installer_.onRead=[&]{
+        s.installer_.onRead=nullptr;
+        if(stop==0)assert(s.requestMapLibrary("remove","home",std::string(64,'b')));
+        else if(stop==1)s.beginShutdown();
+        else assert(s.setEnabled(true));
+      };
+      assert(s.runQueued()&&!s.librarySubmitted_&&s.installer_.contentReads==1);
+      assert(s.libraryContentsCheck_->opened==(stop!=2)&&contentsOf(s,"city")==ContentsState::Pending);
+      s.submitLibraryTask();
+      if(stop==0){assert(!s.queuedDeferrable_&&s.runQueued()&&s.installer_.removeAttempts==1);continue;}
+      assert(!s.queuedWork_);
+      if(stop==1)continue;
+      s.server.enabled=false;settle(s);
+      assert(contentsOf(s,"city")==ContentsState::Proven&&s.installer_.contentReads==3);
+    }
+    // Leaving the map ends its check. The debt stays on the card.
+    reset();MapTransferHttpServer s;switched(s,"city");s.installer_.stepMs=200;
+    s.submitLibraryTask();assert(s.runQueued()&&s.libraryContentsCheck_);s.installer_.stepMs=0;
+    switched(s,"home");settle(s);
+    assert(contentsOf(s,"home")==ContentsState::Proven&&Installer::has(s.installer_.pendingMarks,"city"));
+  }
+  {
+    // A damaged map gives way to the one before it, like any library switch.
+    reset();MapTransferHttpServer s;s.installer_.rotten={"city"};switched(s,"city");
+    const auto revision=s.libraryRevision_;
+    s.submitLibraryTask();assert(s.runQueued());
+    assert(field(s,"\"available\":false")&&s.libraryRevision_==revision+1&&s.libraryError_=="library_integrity");
+    assert(s.installer_.leaveAttempts==0&&field(s,"\"selectedSessionID\":\"city\""));
+    s.submitLibraryTask();assert(!s.queuedDeferrable_&&field(s,"\"busy\":true")&&s.runQueued());
+    assert(s.pendingMapFromLibrary_&&s.installer_.active.sessionId=="home");
+    acknowledge(s,home().root,true);settle(s);
+    assert(field(s,"\"selectedSessionID\":\"home\"")&&field(s,"\"busy\":false")&&s.installer_.leaveAttempts==1);
+    assert(contentsOf(s,"home")==ContentsState::Proven&&contentsOf(s,"city")==ContentsState::Damaged);
+    assert(s.libraryError_=="library_integrity"); // The rider learns why.
+  }
+  {
+    // Nothing to go back to: the selection stays, and that is settled once.
+    reset();MapTransferHttpServer s;s.installer_.rotten={"city"};s.installer_.damagedMarks={"home"};switched(s,"city");
+    for(int i=0;i<4;++i)settle(s);
+    assert(s.installer_.leaveAttempts==1&&field(s,"\"selectedSessionID\":\"city\"")&&field(s,"\"busy\":false"));
+    assert(!s.pendingRendererAcknowledgement_&&s.installer_.active.sessionId=="city"&&s.libraryRetryAfterMs_==0);
+  }
+  {
+    // A renderer that refuses the way back keeps what it shows, without a loop.
+    reset();MapTransferHttpServer s;s.installer_.rotten={"city"};switched(s,"city");settle(s);
+    failRendererAndRollback(s,home().root);
+    for(int i=0;i<4;++i)settle(s);
+    assert(s.installer_.leaveAttempts==2&&s.installer_.active.sessionId=="city"&&!s.pendingRendererAcknowledgement_);
+    assert(field(s,"\"selectedSessionID\":\"city\"")&&field(s,"\"busy\":false"));
+  }
+  {
+    // A switch back that cannot run yet is retried and blocks nothing meanwhile.
+    reset();MapTransferHttpServer s;s.installer_.rotten={"city"};switched(s,"city");
+    s.installer_.leaveError="library_busy";settle(s);
+    assert(s.installer_.leaveAttempts==1&&s.libraryRetryAfterMs_&&field(s,"\"busy\":false"));
+    s.installer_.leaveError.clear();s.activationState_.throwBegin=true;clockMs+=60000;settle(s);
+    assert(s.installer_.leaveAttempts==2&&!s.pendingRendererAcknowledgement_&&s.installer_.active.sessionId=="home");
+    s.owner.result=ESP_ERR_INVALID_STATE;clockMs+=300000;settle(s); // A refused owner is no answer either.
+    assert(s.installer_.leaveAttempts==2&&s.libraryAction_.empty()&&s.libraryRetryAfterMs_);
+    s.owner.result=ESP_OK;clockMs+=300000;settle(s);
+    assert(s.installer_.leaveAttempts==3);acknowledge(s,home().root,true);settle(s);
+    assert(field(s,"\"selectedSessionID\":\"home\""));
+  }
+  {
+    // A card that cannot be read gives no verdict. The check goes on later.
+    reset();MapTransferHttpServer s;switched(s,"city");s.installer_.unreadable=1;settle(s);
+    assert(contentsOf(s,"city")!=ContentsState::Damaged&&s.installer_.contentReads==0&&s.libraryRetryAfterMs_);
+    clockMs+=60000;settle(s);settle(s);assert(contentsOf(s,"city")==ContentsState::Proven);
+    reset();MapTransferHttpServer low;switched(low,"city");low.installer_.throwCheck=true;settle(low);
+    assert(low.libraryKnown_&&contentsOf(low,"city")==ContentsState::Pending&&low.libraryRetryAfterMs_);
+    clockMs+=60000;settle(low);assert(contentsOf(low,"city")==ContentsState::Proven);
+  }
+  // After a restart the card says what is owed: the read, or the way back.
+  for(const bool found:{false,true}){
+    reset();MapTransferHttpServer boot;boot.owner.result=ESP_OK;boot.libraryKnown_=false;boot.libraryAction_="refresh";
+    boot.installer_.index=boot.installer_.card={city(),home()};boot.installer_.indexSaved=true;
+    (found?boot.installer_.damagedMarks:boot.installer_.pendingMarks)={"city"};
+    boot.installer_.active.root=city().root;boot.installer_.active.sessionId="city";
+    boot.installer_.previous.root=home().root;boot.installer_.previous.sessionId="home";
+    settle(boot);assert(boot.installer_.contentReads==0); // The first map has not drawn yet.
+    boot.selectionHealth_.select(city().root,"","city","city",true);settle(boot);
+    assert(boot.installer_.contentReads==(found?0:3)&&boot.pendingRendererAcknowledgement_==found);
+    assert(contentsOf(boot,"city")==(found?ContentsState::Damaged:ContentsState::Proven));
+  }
+
+  // Transfer mode interrupts a first list that was never read; it is read
+  // afterwards instead of staying unknown.
+  {
+    reset();MapTransferHttpServer first;first.owner.result=ESP_OK;first.libraryKnown_=false;
+    first.libraryAction_="refresh";assert(first.setEnabled(true)&&first.libraryAction_.empty());
+    first.submitLibraryTask();assert(!first.queuedWork_);
+    first.server.enabled=false;first.submitLibraryTask();
+    assert(first.queuedWork_&&first.runQueued()&&first.libraryKnown_);
+  }
+
   // N5 and N6: failed manual/automatic switches keep the live renderer map as In
   // use, let the never-loaded version be removed, and keep the automatic policy.
   for(bool manual:{true,false}){
@@ -625,6 +1126,22 @@ int main(){using namespace map_transfer;
     for(const std::string session:{"city","home"}){
       assert(stuck.requestMapLibrary("remove",session,std::string(64,'b'),std::string(32,'d')));stuck.executeLibraryTask();
       assert(stuck.libraryCommandError_=="library_in_use");
+    }
+    assert(stuck.installer_.shownRoot.empty());
+    {
+      // The previous map is released once the renderer shows the selected one,
+      // not while its acknowledgement is open or after a read error.
+      reset();MapTransferHttpServer kept;liveHome(kept);
+      kept.installer_.previous.root=city().root;
+      const auto removeCity=[&](char id){
+        assert(kept.requestMapLibrary("remove","city",std::string(64,'b'),std::string(32,id)));kept.executeLibraryTask();
+        return kept.libraryCommandError_;
+      };
+      assert(kept.selectionHealth_.degrade(home().root));
+      assert(removeCity('1')=="library_in_use"&&kept.installer_.shownRoot.empty());
+      kept.selectionHealth_.select(home().root,"","home","home",true);
+      assert(removeCity('2').empty()&&kept.installer_.shownRoot==home().root&&kept.installer_.removed==1);
+      assert(kept.storageWriteCodes.back()=="library_removed");
     }
     // Unknown renderer state is not promoted by a failed switch.
     reset();MapTransferHttpServer unknown;liveHome(unknown);unknown.selectionHealth_.select(home().root,"","home","home",false);
@@ -749,13 +1266,21 @@ int main(){using namespace map_transfer;
                             '-c', str(path), '-o', str(Path(directory) / 'controller.o')], check=True)
             subprocess.run([shutil.which('g++'), '-std=c++17', str(Path(directory) / 'controller.o'),
                             str(ROOT/'lib/device_transfer/durable_operation.cpp'), '-o', str(binary)], check=True)
-            frames = []
+            # The device operation owner runs these on its small internal stack.
+            names = ('executeLibraryTask', 'executeLibraryFileCheck', 'finishLibraryFileCheck',
+                     'resumeLibraryContentsCheck', 'executeLibraryFallback')
+            frames = {name: [] for name in names}
             for usage in Path(directory).glob('*.su'):
                 for line in usage.read_text().splitlines():
-                    if 'executeLibraryTask' in line and all(marker not in line for marker in ('$_', 'lambda', 'clE', 'Workspace', '.cold')):
-                        frames.append(int(line.split('\t')[-2]))
-            self.assertEqual(len(frames), 1)
-            self.assertLessEqual(frames[0], 2048)
+                    if all(marker not in line for marker in ('$_', 'lambda', 'clE', 'Workspace', '.cold')):
+                        for name in names:
+                            if name in line:
+                                frames[name].append(int(line.split('\t')[-2]))
+            self.assertEqual([len(frames[name]) for name in names], [1] * len(names))
+            self.assertLessEqual(frames['executeLibraryTask'][0], 2048)
+            self.assertLessEqual(frames['executeLibraryFallback'][0], 2048)
+            for nested in ('finishLibraryFileCheck', 'resumeLibraryContentsCheck'):
+                self.assertLessEqual(frames['executeLibraryFileCheck'][0] + frames[nested][0], 2048)
             subprocess.run([str(binary)], check=True)
 
 

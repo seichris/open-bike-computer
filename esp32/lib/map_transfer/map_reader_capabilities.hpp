@@ -3,6 +3,7 @@
 #include <string>
 
 #include "../ble_navigation/map_profile_protocol.hpp"
+#include "../maps/src/mapBuildingPages.hpp"
 
 namespace map_transfer {
 
@@ -19,7 +20,9 @@ inline std::string mapReaderCapabilitiesJson() {
              "\"renderers\":[{\"renderer\":\"esp32-fmb\",\"formatVersions\":"
              "[1,2,3,4") +
          (MAP_POIS_RUNTIME_ENABLED ? ",5" : "") +
-         "],\"features\":[\"3d-buildings\",\"contours\"" +
+         "],\"features\":[\"3d-buildings\"" +
+         (MAP_BUILDING_PAGES_RUNTIME_ENABLED ? ",\"building-pages\"" : "") +
+         ",\"contours\"" +
          (MAP_POIS_RUNTIME_ENABLED ? ",\"map-pois\"" : "") +
          ",\"street-labels\",\"fine-hillshade\"]}]}";
 }

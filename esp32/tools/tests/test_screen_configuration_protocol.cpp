@@ -413,8 +413,8 @@ static void testClockProfileGate() {
   assertPersistable(decoded);
 }
 
-// Music is a version-only configurable screen that only development
-// touch-panel profiles draw: it needs the bonded link and the GATT client.
+// The version-only Music screen needs the bonded link and the GATT client.
+// Older clients must never see it, even on a two-link production build.
 static void testMusicProfileGate() {
   Document withMusic{}, plain{};
   withMusic.instanceCount = 1;
@@ -428,6 +428,10 @@ static void testMusicProfileGate() {
   assert(retired.allows(withMusic, plain));
   static_assert(static_cast<uint8_t>(ScreenType::Music) == 11);
   static_assert(MUSIC_SCREEN_ENABLED == bool(BICINO_TWO_LINK));
+  static_assert(!MUSIC_SCREEN_ENABLED || BICINO_EXPLICIT_LEASE);
+#ifdef BLE_DEV_RANDOM_IDENTITY
+  static_assert(!MUSIC_SCREEN_ENABLED);
+#endif
   uint8_t legacy[2 + CAPABILITIES_TLV_VALUE_BYTES]{};
   assert(encodeCapabilitiesTLV(legacy, sizeof(legacy), false) == sizeof(legacy));
   assert(!(wire_bytes::readU32(legacy + 6) & screenTypeBit(ScreenType::Music)));

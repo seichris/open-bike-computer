@@ -1,4 +1,5 @@
 #include "../../lib/map_transfer/map_stream_format.hpp"
+#include "../../lib/maps/src/mapBuildingPages.hpp"
 #include "../../lib/maps/src/mapRendererFileValidator.hpp"
 #include "../../lib/map_transfer/map_stream_crypto.hpp"
 #include "../../lib/map_transfer/map_stream_parser.hpp"
@@ -721,6 +722,37 @@ int main() {
     terrainHeader.fileCount--;
     terrainHeader.payloadBytes -= map_terrain::BYTES;
     assert(!parseMapStreamManifest(orphan, terrainHeader, parsedTerrain));
+
+    // FMD1 building pages sort between their block and its terrain
+    // sidecars. Only firmware that renders pages admits them.
+    const size_t pagesBytes = 4096;
+    auto pagedManifest = fineManifest;
+    pagedManifest.insert(pagedManifest.find(descriptor(".fme", map_terrain::BYTES)),
+                         descriptor(".fmd", pagesBytes));
+    MapStreamHeader pagedHeader;
+    pagedHeader.fileCount = 5;
+    pagedHeader.payloadBytes = 4374 + map_terrain::SHADE_BYTES + pagesBytes;
+    assert(parseMapStreamManifest(pagedManifest, pagedHeader, parsedTerrain) ==
+           static_cast<bool>(MAP_BUILDING_PAGES_RUNTIME_ENABLED));
+    assert(installer.validateManifestText(pagedManifest, installedTerrain).ok ==
+           static_cast<bool>(MAP_BUILDING_PAGES_RUNTIME_ENABLED));
+    // Pages without their block, above the file cap, or in a format
+    // without buildings are refused by every firmware.
+    auto orphanPages = pagedManifest;
+    orphanPages.erase(orphanPages.find(descriptor(".fmb", 1)), descriptor(".fmb", 1).size());
+    pagedHeader.fileCount = 4;
+    pagedHeader.payloadBytes -= 1;
+    assert(!parseMapStreamManifest(orphanPages, pagedHeader, parsedTerrain));
+    assert(!installer.validateManifestText(orphanPages, installedTerrain).ok);
+    auto oversizedPages = pagedManifest;
+    const size_t overCap = map_building_pages::kMaximumFileBytes + 1;
+    oversizedPages.replace(oversizedPages.find(descriptor(".fmd", pagesBytes)),
+                           descriptor(".fmd", pagesBytes).size(),
+                           descriptor(".fmd", overCap));
+    pagedHeader.fileCount = 5;
+    pagedHeader.payloadBytes = 4374 + map_terrain::SHADE_BYTES + overCap;
+    assert(!parseMapStreamManifest(oversizedPages, pagedHeader, parsedTerrain));
+    assert(!installer.validateManifestText(oversizedPages, installedTerrain).ok);
 
     std::vector<uint8_t> terrain(map_terrain::BYTES, 0);
     std::copy_n(reinterpret_cast<const uint8_t *>("FME1"), 4, terrain.begin());

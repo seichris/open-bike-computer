@@ -3223,6 +3223,9 @@ extension NavigationProtocolTests {
         let expectations: [(String?, String)] = [
             ("building_scope_exceeded", "Choose a smaller area"),
             ("building_source_snapshot_changed", "Retry the same area"),
+            ("building_artifact_too_large", "trying again won't help"),
+            ("building_pathological_block", "leaves out the densest city centre"),
+            ("poi_artifact_too_large", "too many places of interest"),
             ("source_cache_unavailable", "temporarily unavailable"),
             ("building_relation_incomplete", "Adjust the selected area slightly"),
             ("building_calibration_unavailable", "3D building data could not be prepared"),
@@ -3365,6 +3368,123 @@ extension NavigationProtocolTests {
             downloadRequest.url?.query?.contains("jobId=job-12345678") == true,
             "download URL lookup stays bound to the recovered job"
         )
+    }
+
+    static func testOfflineMapDownloadReceiptSyncPolicy() {
+        typealias Policy = OfflineMapDownloadReceiptSyncPolicy
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("receipt-policy-\(UUID().uuidString)", isDirectory: true)
+        try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let packURL = directory.appendingPathComponent("receipt-map.bmap")
+        try! Data("map".utf8).write(to: packURL)
+        var metadata = SavedMapArtifactMetadata(
+            schemaVersion: 1, mapID: "receipt-map", displayName: "Receipt map",
+            localArtifactFilename: packURL.lastPathComponent,
+            streamFormatVersion: 1, rendererFormatVersion: 3,
+            jobID: "expiredjob0000000001", serverURLString: "https://maps.example.com",
+            clientInstallationID: "installation-test",
+            primaryArtifact: nil, legacyArtifact: nil,
+            lastTransferProtocol: nil, lastTransferStreamFormat: nil,
+            lastTransferSessionID: nil, lastBackgroundTaskID: nil,
+            lastDeviceSequence: nil, lastDeviceState: nil, lastDeviceStep: nil,
+            lastDeviceStepCount: nil, lastDeviceProgress: nil,
+            expectedActiveMapID: nil, expectedActiveSessionID: nil,
+            lastTransferOutcome: "installed",
+            downloadReceiptID: "receipt-12345678"
+        )
+
+        assertEqual(Policy.decision(for: metadata, jobStatus: "ready", now: now), .send,
+                    "an unsettled receipt for a ready job is sent")
+        for status in ["expired", "failed", "cancelled"] {
+            assertEqual(Policy.decision(for: metadata, jobStatus: status, now: now),
+                        .settleJobEnded,
+                        "a receipt for an ended job settles without a request (\(status))")
+        }
+        assertEqual(Policy.decision(for: metadata, jobStatus: "converting_features", now: now),
+                    .jobNotReady, "a job still running records nothing yet")
+        assert(!Policy.jobAcceptsInventoryMutations(status: "expired"),
+               "catalog attachment is skipped for an expired job")
+
+        // Acknowledgment survives a relaunch: it is persisted with the map.
+        let acknowledged = Policy.applying(.settled(.acknowledged), to: metadata, now: now)
+        try! SavedMapArtifactMetadataStore.save(acknowledged, for: packURL)
+        let reloaded = SavedMapArtifactMetadataStore.load(for: packURL)
+        assertEqual(reloaded?.downloadReceiptState, "acknowledged",
+                    "an acknowledged receipt is stored with the saved map")
+        assertEqual(reloaded?.downloadReceiptID, "receipt-12345678",
+                    "the stable receipt ID is kept for idempotent replay")
+        assertEqual(reloaded.map { Policy.decision(for: $0, jobStatus: "ready", now: now) },
+                    .settled, "an acknowledged receipt is never sent again")
+        assertEqual(reloaded.map { Policy.decision(for: $0, jobStatus: "expired", now: now) },
+                    .settled, "an acknowledged receipt stays settled after the job expires")
+
+        // Older metadata without the new fields still decodes.
+        let legacyJSON = try! JSONSerialization.jsonObject(
+            with: try! JSONEncoder.offlineMap.encode(metadata)
+        ) as! [String: Any]
+        assert(legacyJSON["downloadReceiptState"] == nil,
+               "unsettled metadata omits the receipt state")
+        let legacy = try! JSONDecoder().decode(
+            SavedMapArtifactMetadata.self,
+            from: try! JSONSerialization.data(withJSONObject: legacyJSON)
+        )
+        assertEqual(legacy.downloadReceiptState, nil, "saved maps from older builds load unsettled")
+
+        // Server answers.
+        let jobEndedBody = #"{"detail":{"code":"map_job_not_ready","message":"map job is not ready","status":"expired"}}"#
+        assertEqual(Policy.outcome(for: OfflineMapPlatformError.serverStatus(409, jobEndedBody)),
+                    .settled(.jobEnded), "a typed not-ready conflict settles as job ended")
+        for status in [400, 404, 409, 410, 422] {
+            assertEqual(
+                Policy.outcome(for: OfflineMapPlatformError.serverStatus(status, #"{"detail":"map job is not ready"}"#)),
+                .settled(.rejected),
+                "a permanent HTTP \(status) stops resending the receipt"
+            )
+        }
+        for status in [401, 403, 408, 425, 429, 500, 503] {
+            assertEqual(Policy.outcome(for: OfflineMapPlatformError.serverStatus(status, "")),
+                        .retryLater, "HTTP \(status) is retried later")
+        }
+        assertEqual(Policy.outcome(for: URLError(.notConnectedToInternet)), .retryLater,
+                    "an offline phone retries later")
+        assertEqual(Policy.outcome(for: CancellationError()), .unchanged,
+                    "a cancelled sync leaves the receipt as it was")
+        assertEqual(Policy.outcome(for: URLError(.cancelled)), .unchanged,
+                    "a cancelled request leaves the receipt as it was")
+
+        // Transient failures back off exponentially and only they do.
+        let firstFailure = Policy.applying(.retryLater, to: metadata, now: now)
+        assertEqual(firstFailure.downloadReceiptFailureCount, 1, "one transient failure is counted")
+        assertEqual(firstFailure.downloadReceiptRetryAfter, now.timeIntervalSince1970 + 300,
+                    "the first retry waits five minutes")
+        assertEqual(firstFailure.downloadReceiptState, nil, "a transient failure does not settle")
+        assertEqual(Policy.decision(for: firstFailure, jobStatus: "ready", now: now),
+                    .waitForRetry(until: now.timeIntervalSince1970 + 300),
+                    "the receipt waits during the back-off")
+        assertEqual(Policy.decision(for: firstFailure, jobStatus: "ready",
+                                    now: now.addingTimeInterval(301)),
+                    .send, "the receipt is sent again after the back-off")
+        let secondFailure = Policy.applying(.retryLater, to: firstFailure, now: now)
+        assertEqual(secondFailure.downloadReceiptRetryAfter, now.timeIntervalSince1970 + 600,
+                    "the second retry waits twice as long")
+        assertEqual(Policy.retryDelaySeconds(failureCount: 40), 86_400,
+                    "the back-off is capped at one day")
+        let settledAfterFailures = Policy.applying(.settled(.rejected), to: secondFailure, now: now)
+        assertEqual(settledAfterFailures.downloadReceiptFailureCount, nil,
+                    "settling clears the failure count")
+        assertEqual(settledAfterFailures.downloadReceiptRetryAfter, nil,
+                    "settling clears the back-off")
+        assertEqual(Policy.decision(for: settledAfterFailures, jobStatus: "ready", now: now),
+                    .settled, "a rejected receipt is not sent again")
+        assertEqual(Policy.applying(.unchanged, to: metadata, now: now), metadata,
+                    "an unchanged outcome writes nothing")
+        assertEqual(metadata.lastTransferOutcome, "installed",
+                    "receipt bookkeeping never changes the transfer outcome")
+        metadata.downloadReceiptState = "unknown-future-state"
+        assertEqual(Policy.decision(for: metadata, jobStatus: "ready", now: now), .send,
+                    "an unknown stored state is treated as unsettled")
     }
 
     static func testOfflineMapInventoryMutationURLRequests() {
@@ -5689,8 +5809,15 @@ extension NavigationProtocolTests {
         }
     }
 
-    @MainActor
-    static func testUnknownInstalledMapRetryBypassesSelection() async {
+    private struct SavedGoldenMap {
+        let packURL: URL
+        let artifact: OfflineMapArtifact
+        let trustStore: BikeMapStreamTrustStore
+        let installed: DeviceInstalledMap
+    }
+
+    /// Saves the signed golden map, with its record, as a downloaded map.
+    private static func saveGoldenMap(in directory: URL, jobID: String? = nil) -> SavedGoldenMap {
         let signedFixtureURL = URL(
             fileURLWithPath: "map-platform/backend/tests/fixtures/map_stream_v1_golden.txt"
         )
@@ -5735,17 +5862,13 @@ extension NavigationProtocolTests {
             "map-test-2026-01": signedPublicKey,
         ])
 
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("unknown-map-retry-\(UUID().uuidString)", isDirectory: true)
-        try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
         let packURL = directory.appendingPathComponent(signedArtifact.filename)
         try! signedStream.write(to: packURL)
         try! SavedMapArtifactMetadataStore.save(SavedMapArtifactMetadata(
             schemaVersion: 1, mapID: "golden-map", displayName: "Golden map",
             localArtifactFilename: packURL.lastPathComponent,
             streamFormatVersion: 1, rendererFormatVersion: nil,
-            jobID: nil, serverURLString: nil, clientInstallationID: nil,
+            jobID: jobID, serverURLString: nil, clientInstallationID: nil,
             primaryArtifact: signedArtifact, legacyArtifact: nil,
             lastTransferProtocol: 2, lastTransferStreamFormat: 1,
             lastTransferSessionID: signedArtifact.signedManifestReceipt,
@@ -5758,6 +5881,19 @@ extension NavigationProtocolTests {
             manifestReceipt: signedArtifact.manifestReceipt!,
             signedManifestReceipt: signedArtifact.signedManifestReceipt!,
             displayName: "Golden map", payloadBytes: UInt64(signedStream.count), boundsE7: nil)
+        return SavedGoldenMap(packURL: packURL, artifact: signedArtifact,
+                              trustStore: signedTrustStore, installed: installed)
+    }
+
+    @MainActor
+    static func testUnknownInstalledMapRetryBypassesSelection() async {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("unknown-map-retry-\(UUID().uuidString)", isDirectory: true)
+        try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let golden = saveGoldenMap(in: directory)
+        let packURL = golden.packURL
+        let installed = golden.installed
 
         for outcome in ["installed", "unknown"] {
             let suite = "unknown-map-retry-\(UUID().uuidString)"
@@ -5768,7 +5904,7 @@ extension NavigationProtocolTests {
             defaults.set(packURL.lastPathComponent, forKey: "offlineMap.lastTransfer.artifactFilename")
             defaults.set(installed.sessionID, forKey: "offlineMap.lastTransfer.sessionId")
             let manager = OfflineMapManager(defaults: defaults, cacheDirectory: directory,
-                mapStreamTrustStore: signedTrustStore)
+                mapStreamTrustStore: golden.trustStore)
             let store = DeviceMapOperationStore(url: directory.appendingPathComponent(outcome + ".json"))
             manager.useMapOperationStoreForTesting(store)
             let ble = MapLibraryCommandTestBLEManager()
@@ -5796,6 +5932,182 @@ extension NavigationProtocolTests {
                        "a disconnected test device cannot manufacture installation proof")
             }
         }
+    }
+
+    /// A map transferred earlier, together with the summary of that transfer.
+    private static func saveEarlierInstalledMap(
+        in directory: URL, like golden: SavedGoldenMap, defaults: UserDefaults
+    ) -> URL {
+        let packURL = directory.appendingPathComponent("earlier-map.bmap")
+        try! Data("earlier map".utf8).write(to: packURL)
+        var metadata = SavedMapArtifactMetadataStore.load(for: golden.packURL)!
+        metadata = SavedMapArtifactMetadata(
+            schemaVersion: 1, mapID: "earlier-map", displayName: "Earlier map",
+            localArtifactFilename: packURL.lastPathComponent,
+            streamFormatVersion: 1, rendererFormatVersion: nil,
+            jobID: nil, serverURLString: nil, clientInstallationID: nil,
+            primaryArtifact: metadata.primaryArtifact, legacyArtifact: nil,
+            lastTransferProtocol: 2, lastTransferStreamFormat: 1,
+            lastTransferSessionID: "earlier-session",
+            lastBackgroundTaskID: nil, lastDeviceSequence: nil, lastDeviceState: nil,
+            lastDeviceStep: nil, lastDeviceStepCount: nil, lastDeviceProgress: nil,
+            expectedActiveMapID: "earlier-map", expectedActiveSessionID: "earlier-session",
+            lastTransferOutcome: "installed")
+        try! SavedMapArtifactMetadataStore.save(metadata, for: packURL)
+        defaults.set("earlier-map", forKey: "offlineMap.lastTransfer.mapId")
+        defaults.set("installed", forKey: "offlineMap.lastTransfer.outcome")
+        defaults.set(packURL.lastPathComponent, forKey: "offlineMap.lastTransfer.artifactFilename")
+        defaults.set("earlier-session", forKey: "offlineMap.lastTransfer.sessionId")
+        return packURL
+    }
+
+    @MainActor
+    static func testMapTransferOutcomeBelongsToItsOwnMap() async {
+        // "join-failed": the transfer ends before the upload.
+        // "newer-version": the earlier transfer sent an older version of this map.
+        // "refused": another transfer still owns the device, so none starts.
+        for scenario in ["join-failed", "newer-version", "refused"] {
+            let suite = "transfer-outcome-owner-\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent(suite, isDirectory: true)
+            try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let golden = saveGoldenMap(in: directory)
+            let earlierURL = saveEarlierInstalledMap(in: directory, like: golden, defaults: defaults)
+            let earlier = SavedMapArtifactMetadataStore.load(for: earlierURL)
+            if scenario == "newer-version" {
+                defaults.set("golden-map", forKey: "offlineMap.lastTransfer.mapId")
+                defaults.set(golden.packURL.lastPathComponent, forKey: "offlineMap.lastTransfer.artifactFilename")
+                defaults.set("older-version-session", forKey: "offlineMap.lastTransfer.sessionId")
+            }
+            let manager = OfflineMapManager(defaults: defaults, cacheDirectory: directory,
+                                            mapStreamTrustStore: golden.trustStore)
+            let store = DeviceMapOperationStore(url: directory.appendingPathComponent("operations.json"))
+            manager.useMapOperationStoreForTesting(store)
+            let ble = MapLibraryCommandTestBLEManager()
+            if scenario == "refused" {
+                try! store.save(DeviceMapOperationRecord(
+                    schemaVersion: 1, deviceID: ble.activeDeviceID!, operationID: UUID(),
+                    sessionID: "third-session", mapID: "third-map",
+                    manifestReceipt: String(repeating: "b", count: 64),
+                    signedManifestReceipt: String(repeating: "c", count: 64),
+                    streamSHA256: String(repeating: "d", count: 64), streamBytes: 1,
+                    artifactFilename: "third-map.bmap", appNamespace: "other-app",
+                    createdAt: Date(), connectionEpoch: 1, observation: "in_progress",
+                    cleanup: "pending", usesDurableProtocol: true, lastReceipt: nil))
+            }
+
+            // The test device has no link, so entering transfer mode fails as a
+            // cancelled Wi-Fi join does: before any byte is uploaded.
+            manager.transferCachedPack(at: golden.packURL, bleManager: ble)
+            let deadline = Date().addingTimeInterval(3)
+            while manager.isDeviceTransferBusy && Date() < deadline {
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            assert(!manager.isDeviceTransferBusy && manager.errorMessage != nil,
+                   "\(scenario): the transfer reports why it did not start")
+            assertEqual(SavedMapArtifactMetadataStore.load(for: earlierURL), earlier,
+                        "\(scenario): another map's transfer never changes the earlier map's record")
+            let requested = SavedMapArtifactMetadataStore.load(for: golden.packURL)!
+            if scenario == "refused" {
+                assertEqual(manager.lastTransferMapId, "earlier-map",
+                            "a transfer that never started leaves the summary alone")
+                assertEqual(manager.lastTransferOutcome, "installed",
+                            "a transfer that never started has no outcome")
+                assertEqual(requested.lastTransferOutcome, nil,
+                            "a transfer that never started leaves its map's record alone")
+                continue
+            }
+            assertEqual(manager.lastTransferMapId, "golden-map", "\(scenario): the summary names the requested map")
+            assertEqual(manager.lastTransferOutcome, "failed", "\(scenario): the requested transfer failed")
+            assertEqual(defaults.string(forKey: "offlineMap.lastTransfer.artifactFilename"),
+                        golden.packURL.lastPathComponent, "\(scenario): the summary names the requested file")
+            assertEqual(defaults.string(forKey: "offlineMap.lastTransfer.sessionId"),
+                        golden.installed.sessionID, "\(scenario): the summary names the requested version")
+            assertEqual(requested.lastTransferOutcome, "failed", "\(scenario): the failure is on the requested map")
+            assertEqual(requested.lastTransferSessionID, golden.installed.sessionID,
+                        "\(scenario): the failure is on the requested version")
+            let operation = try! store.records().first!
+            assert(operation.isTerminal && !operation.blocksNewTransfer(
+                       connectionEpoch: ble.transferConnectionEpoch,
+                       processID: DeviceMapOperationStore.observationProcessID),
+                   "\(scenario): a transfer that ended before its upload does not block the next map")
+        }
+    }
+
+    @MainActor
+    static func testMapTransferBeforeUploadIsNotPendingAfterRestart() {
+        let suite = "transfer-preparing-restart-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("golden-map", forKey: "offlineMap.lastTransfer.mapId")
+        defaults.set("golden-session", forKey: "offlineMap.lastTransfer.sessionId")
+        defaults.set("preparing", forKey: "offlineMap.lastTransfer.outcome")
+        let manager = OfflineMapManager(defaults: defaults)
+        assertEqual(manager.lastTransferOutcome, "failed",
+                    "an app that stopped before the upload has no device result to wait for")
+        assert(!manager.hasPendingDeviceActivation, "no upload means no pending activation")
+    }
+
+    @MainActor
+    static func testRecoveredInstalledMapKeepsOtherMapsRecord() async {
+        let suite = "recovered-installed-map-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(suite, isDirectory: true)
+        try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let golden = saveGoldenMap(in: directory, jobID: "golden-job")
+        let earlierURL = saveEarlierInstalledMap(in: directory, like: golden, defaults: defaults)
+        var earlier = SavedMapArtifactMetadataStore.load(for: earlierURL)!
+        earlier.lastTransferOutcome = "failed"
+        try! SavedMapArtifactMetadataStore.save(earlier, for: earlierURL)
+        defaults.set("failed", forKey: "offlineMap.lastTransfer.outcome")
+
+        let ble = MapLibraryCommandTestBLEManager()
+        ble.setConnectedDeviceIDForTesting(ble.activeDeviceID)
+        ble.isConnected = true
+        ble.isNavigationReady = true
+        // The device already confirmed this download's installation, but the
+        // summary still describes the transfer of another map.
+        var operation = DeviceMapOperationRecord(
+            schemaVersion: 1, deviceID: ble.activeDeviceID!, operationID: UUID(),
+            sessionID: golden.installed.sessionID, mapID: "golden-map",
+            manifestReceipt: golden.artifact.manifestReceipt!,
+            signedManifestReceipt: golden.artifact.signedManifestReceipt!,
+            streamSHA256: golden.artifact.sha256, streamBytes: UInt64(golden.artifact.bytes),
+            artifactFilename: golden.packURL.lastPathComponent, appNamespace: "test-app",
+            createdAt: Date(), connectionEpoch: 1, observation: "installed_confirmed",
+            cleanup: "complete", usesDurableProtocol: true, lastReceipt: nil)
+        operation.lastReceipt = DeviceMapOperationReceipt(
+            schemaVersion: 1, deviceID: operation.deviceID, operationID: operation.wireOperationID,
+            sessionID: operation.sessionID, mapID: operation.mapID,
+            manifestReceipt: operation.manifestReceipt,
+            signedManifestReceipt: operation.signedManifestReceipt,
+            streamSHA256: operation.streamSHA256, streamBytes: operation.streamBytes,
+            phase: "installed", revision: 4, status: nil)
+        let store = DeviceMapOperationStore(url: directory.appendingPathComponent("operations.json"))
+        try! store.save(operation)
+        defaults.set(operation.operationID.uuidString, forKey: "offlineMap.deviceOperationID")
+        OfflineMapJobPersistence.save(jobId: "golden-job", installOnDevice: true,
+                                      targetDeviceID: ble.activeDeviceID, defaults: defaults)
+        OfflineMapJobPersistence.markPackDownloaded(jobId: "golden-job", mapId: "golden-map", defaults: defaults)
+
+        let manager = OfflineMapManager(defaults: defaults, cacheDirectory: directory,
+                                        mapStreamTrustStore: golden.trustStore)
+        manager.useMapOperationStoreForTesting(store)
+        do {
+            try await manager.recoverPendingMapJobForTesting(bleManager: ble)
+        } catch { assert(false, "a confirmed installation finishes its download: \(error)") }
+        assert(OfflineMapJobPersistence.activeJobId(defaults: defaults) == nil,
+               "the confirmed download is finished")
+        assertEqual(SavedMapArtifactMetadataStore.load(for: earlierURL), earlier,
+                    "one map's installation never marks another map as installed")
+        assertEqual(manager.lastTransferOutcome, "failed",
+                    "the summary keeps the outcome of the map it names")
     }
 
     @MainActor
@@ -6101,6 +6413,227 @@ extension NavigationProtocolTests {
         unbound.reconcileLastTransfer(bleManager: bleManager)
         assert(defaults.object(forKey: acceptedKey) == nil,
                "a transfer observed in another connection adopts no attempt")
+    }
+
+    /// A Bicino that restarts while it installs a map finishes the job on its
+    /// own, but the result of the attempt is gone. Its map list then proves the
+    /// installation; anything less keeps the result unknown.
+    @MainActor
+    static func testOfflineMapManagerConfirmsInstallationFromMapList() {
+        let receipt = String(repeating: "a", count: 64)
+        let otherReceipt = String(repeating: "b", count: 64)
+        func map(_ session: String, id: String = "map-1", signed: String? = nil,
+                 available: Bool? = nil) -> DeviceInstalledMap {
+            DeviceInstalledMap(
+                sessionID: session, mapID: id, manifestReceipt: String(repeating: "c", count: 64),
+                signedManifestReceipt: signed ?? session, displayName: "Map", payloadBytes: 1,
+                boundsE7: nil, available: available)
+        }
+        func outcome(from start: String = "unconfirmed", maps: [DeviceInstalledMap], selected: String,
+                     busy: Bool = false, operationID: String? = nil,
+                     then: ((OfflineMapManager, MapLibraryCommandTestBLEManager) -> Void)? = nil) -> String {
+            let suite = "offline-map-list-proof-\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            defaults.set("map-1", forKey: "offlineMap.lastTransfer.mapId")
+            defaults.set(start, forKey: "offlineMap.lastTransfer.outcome")
+            defaults.set(receipt, forKey: "offlineMap.lastTransfer.sessionId")
+            defaults.set(operationID, forKey: "offlineMap.deviceOperationID")
+            let manager = OfflineMapManager(defaults: defaults)
+            let ble = MapLibraryCommandTestBLEManager()
+            ble.publish(maps: maps, selected: selected, command: "", busy: busy)
+            manager.reconcileLastTransfer(bleManager: ble)
+            then?(manager, ble)
+            return manager.lastTransferOutcome
+        }
+
+        assertEqual(outcome(maps: [map(receipt)], selected: receipt) { manager, _ in
+            assert(manager.errorMessage == nil && !manager.hasPendingDeviceActivation &&
+                   manager.statusMessage.hasPrefix("map installed"), "a proven installation reads as installed")
+        }, "installed", "the map list proves a map the restarted Bicino completed and shows")
+        assertEqual(outcome(from: "unknown", maps: [map(receipt)], selected: receipt), "installed",
+                    "a result given up before the list arrived is settled by it")
+
+        assertEqual(outcome(maps: [map(otherReceipt)], selected: otherReceipt), "unknown",
+                    "another version of the same map is no proof")
+        assertEqual(outcome(maps: [map(receipt), map(otherReceipt, id: "map-2")], selected: otherReceipt),
+                    "unknown", "a completed map that is not on the display is no proof")
+        assertEqual(outcome(maps: [map(receipt)], selected: ""), "unknown",
+                    "a pointer to a map the display has not loaded is no proof")
+        assertEqual(outcome(maps: [map(receipt, available: false)], selected: receipt), "unknown",
+                    "a map with damaged files is no proof")
+        assertEqual(outcome(maps: [map(receipt, signed: otherReceipt)], selected: receipt), "unknown",
+                    "a different signature is no proof")
+        assertEqual(outcome(maps: [map(receipt, id: "map-2")], selected: receipt), "unknown",
+                    "a different map is no proof")
+        for settled in ["failed", "cancelled"] {
+            assertEqual(outcome(from: settled, maps: [map(receipt)], selected: receipt), settled,
+                        "the list does not rewrite a \(settled) result")
+        }
+        assertEqual(outcome(maps: [map(receipt)], selected: receipt, operationID: UUID().uuidString),
+                    "unconfirmed", "a missing operation record still needs its own recovery")
+
+        // The list is still being built after the restart: no result yet.
+        assertEqual(outcome(maps: [map(receipt)], selected: receipt, busy: true) { manager, ble in
+            assertEqual(manager.lastTransferOutcome, "unconfirmed", "an unfinished list settles nothing")
+            assert(manager.errorMessage == nil, "waiting for the list is not an error")
+            ble.publish(maps: [map(receipt)], selected: receipt, command: "")
+            manager.reconcileLastTransfer(bleManager: ble)
+        }, "installed", "the finished list settles the result")
+    }
+
+    static func testMapErrorTextIsReadable() {
+        let address = "https://192.0.2.1:8080/map-transfer/sessions/secret-session/install-stream"
+        func transport(_ code: Int, _ text: String?) -> NSError {
+            var info: [String: Any] = [NSURLErrorFailingURLErrorKey: URL(string: address)!]
+            info[NSLocalizedDescriptionKey] = text
+            return NSError(domain: NSURLErrorDomain, code: code, userInfo: info)
+        }
+        let cancelled = transport(NSURLErrorCancelled, "cancelled")
+        let interrupted = "The connection to your Bicino was lost during the upload. " +
+            "The maps already on it are unchanged. Upload this map again."
+        func rider(_ error: Error, started: Bool = true, succeeded: Bool = false) -> String {
+            OfflineMapErrorText.riderMessage(for: MapTransferOutcomePolicy.riderError(
+                for: error, uploadStarted: started, uploadSucceeded: succeeded))
+        }
+        assertEqual(rider(cancelled), interrupted, "a Bicino that lost power during the upload is explained")
+        assertEqual(rider(transport(NSURLErrorNetworkConnectionLost, nil)), interrupted,
+                    "a lost connection during the upload is explained")
+        assertEqual(rider(cancelled, started: false), "The connection was interrupted. Try again.",
+                    "nothing was uploaded yet")
+        assertEqual(rider(cancelled, succeeded: true), "The connection was interrupted. Try again.",
+                    "a finished upload was not interrupted")
+        let rejected = OfflineMapPlatformError.deviceSDCardUnavailable
+        assertEqual(rider(rejected), rejected.localizedDescription, "the Bicino's own answer stays")
+        assertEqual(rider(transport(NSURLErrorFileDoesNotExist, "The file is missing.")), "The file is missing.",
+                    "a problem on the phone is not a lost connection")
+
+        struct Undescribed: Error {}
+        let errors: [Error] = [
+            cancelled, transport(NSURLErrorTimedOut, nil), transport(NSURLErrorTimedOut, "The request timed out."),
+            Undescribed(), NSError(domain: "Some.Domain", code: 7),
+            NSError(domain: "Some.Domain", code: 7, userInfo: [NSLocalizedDescriptionKey: "Failed at \(address)"]),
+            NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError),
+            OfflineMapPlatformError.transferServerProbeFailed(
+                "Bicino-Transfer", "no authenticated pinned HTTP 200 (timed_out, NSURLErrorDomain -1001)"),
+        ]
+        for error in errors {
+            let text = OfflineMapErrorText.riderMessage(for: error)
+            assert(!text.isEmpty && !text.contains("\n") && !text.contains("://") && !text.contains("secret") &&
+                   !text.contains("Domain") && !text.contains("Undescribed") && !text.contains("HTTP"),
+                   "a map error stays free of technical details: \(text)")
+        }
+        assertEqual(OfflineMapErrorText.riderMessage(for: transport(NSURLErrorTimedOut, "The request timed out.")),
+                    "The request timed out.", "readable system text is kept")
+    }
+
+    @MainActor
+    static func testActivationProgressBelongsToOwnUnfinishedTransfer() {
+        // Every activation the device reports, whoever started it: an upload
+        // has three steps, a switch to an installed map only one.
+        func status(_ state: String, session: String, step: Int, steps: Int,
+                    progress: Int) -> MapTransferDeviceStatus {
+            try! JSONDecoder().decode(MapTransferDeviceStatus.self, from: Data("""
+            {"activeMapId":"map-0","activeSessionId":"map-0-session","activation":{"status":"\(state)","sequence":9,"sessionId":"\(session)","mapId":"map-of-\(session)","step":\(step),"steps":\(steps),"progress":\(progress)}}
+            """.utf8))
+        }
+        let switchToOtherMap = status("activating", session: "map-2-session", step: 1, steps: 1, progress: 0)
+        let switchToSentMap = status("activating", session: "map-1-session", step: 1, steps: 1, progress: 0)
+        let otherUpload = status("receiving", session: "map-2-session", step: 1, steps: 3, progress: 30)
+        let ownUpload = status("receiving", session: "map-1-session", step: 1, steps: 3, progress: 60)
+        let ownInstall = status("activating", session: "map-1-session", step: 3, steps: 3, progress: 50)
+
+        // A manager whose last transfer sent map-1 and whose saved record
+        // holds what the device last reported about it.
+        func withManager(outcome: String,
+                         _ body: (OfflineMapManager, BLEManager, URL, () -> OfflineMapManager) -> Void) {
+            let suite = "activation-progress-owner-\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent(suite, isDirectory: true)
+            try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let packURL = directory.appendingPathComponent("map-1.bmap")
+            try! Data("map".utf8).write(to: packURL)
+            try! SavedMapArtifactMetadataStore.save(SavedMapArtifactMetadata(
+                schemaVersion: 1, mapID: "map-1", displayName: "Map 1",
+                localArtifactFilename: packURL.lastPathComponent,
+                streamFormatVersion: 1, rendererFormatVersion: nil,
+                jobID: nil, serverURLString: nil, clientInstallationID: nil,
+                primaryArtifact: nil, legacyArtifact: nil,
+                lastTransferProtocol: 2, lastTransferStreamFormat: 1,
+                lastTransferSessionID: "map-1-session",
+                lastBackgroundTaskID: nil, lastDeviceSequence: 4, lastDeviceState: "receiving",
+                lastDeviceStep: 1, lastDeviceStepCount: 3, lastDeviceProgress: 42,
+                expectedActiveMapID: "map-1", expectedActiveSessionID: "map-1-session",
+                lastTransferOutcome: outcome), for: packURL)
+            defaults.set("map-1", forKey: "offlineMap.lastTransfer.mapId")
+            defaults.set("map-1-session", forKey: "offlineMap.lastTransfer.sessionId")
+            defaults.set(packURL.lastPathComponent, forKey: "offlineMap.lastTransfer.artifactFilename")
+            defaults.set(outcome, forKey: "offlineMap.lastTransfer.outcome")
+            let bleManager = BLEManager()
+            let manager = OfflineMapManager(defaults: defaults, cacheDirectory: directory)
+            manager.recordTransferObservationForTesting(
+                connectionEpoch: bleManager.transferConnectionEpoch, outcome: outcome)
+            body(manager, bleManager, packURL) {
+                OfflineMapManager(defaults: defaults, cacheDirectory: directory)
+            }
+        }
+
+        // A finished transfer has no progress left to show, not even when the
+        // rider switches back to the very map it sent.
+        for outcome in ["installed", "failed", "cancelled", "unknown", ""] {
+            withManager(outcome: outcome) { manager, bleManager, _, _ in
+                for (name, report) in [("another map", switchToOtherMap), ("the sent map", switchToSentMap),
+                                       ("another app's upload", otherUpload)] {
+                    bleManager.applyAuthenticatedMapTransferStatus(report)
+                    manager.reconcileLastTransfer(bleManager: bleManager)
+                    assertEqual(manager.activationProgress, nil,
+                                "a finished transfer (\(outcome)) shows no progress for \(name)")
+                }
+            }
+        }
+
+        // While the app itself transfers, the device's steps for that session
+        // are the transfer's progress; another session's never are.
+        for outcome in ["preparing", "uploading", "activating", "unconfirmed"] {
+            withManager(outcome: outcome) { manager, bleManager, _, _ in
+                for report in [switchToOtherMap, otherUpload] {
+                    bleManager.applyAuthenticatedMapTransferStatus(report)
+                    manager.reconcileLastTransfer(bleManager: bleManager)
+                    assertEqual(manager.activationProgress, nil,
+                                "another session's activation is not the \(outcome) transfer's progress")
+                }
+                bleManager.applyAuthenticatedMapTransferStatus(ownUpload)
+                manager.reconcileLastTransfer(bleManager: bleManager)
+                assertEqual(manager.activationProgress?.label, "Step 1/3 - 60%",
+                            "a \(outcome) transfer shows its own upload")
+                bleManager.applyAuthenticatedMapTransferStatus(ownInstall)
+                manager.reconcileLastTransfer(bleManager: bleManager)
+                assertEqual(manager.activationProgress?.label, "Step 3/3 - 50%",
+                            "a \(outcome) transfer shows its own installation")
+            }
+        }
+
+        // The saved record outlives the app and sets where a resumed upload
+        // starts counting, so it follows the same rule.
+        withManager(outcome: "unconfirmed") { manager, bleManager, packURL, relaunch in
+            bleManager.applyAuthenticatedMapTransferStatus(switchToOtherMap)
+            manager.reconcileLastTransfer(bleManager: bleManager)
+            let record = SavedMapArtifactMetadataStore.load(for: packURL)
+            assertEqual(record?.lastDeviceState, "receiving", "a switch leaves the upload's saved state alone")
+            assertEqual(record?.lastDeviceProgress, 42, "a switch leaves the upload's saved progress alone")
+            assertEqual(manager.statusMessage, "Waiting for device map status",
+                        "a switch is not described as the upload's activation")
+            assertEqual(relaunch().activationProgress?.label, "Step 1/3 - 42%",
+                        "an app restart during a switch restores the upload's own progress")
+
+            bleManager.applyAuthenticatedMapTransferStatus(ownUpload)
+            manager.reconcileLastTransfer(bleManager: bleManager)
+            assertEqual(relaunch().activationProgress?.label, "Step 1/3 - 60%",
+                        "an app restart restores the progress of an upload the device still receives")
+        }
     }
 
     static func testOfflineMapPolygonClosesRing() {
@@ -11836,6 +12369,83 @@ extension NavigationProtocolTests {
                 ) <= 5_000_000_000,
             "the join-once retry waits longer for the removal, still bounded"
         )
+        testDeviceNetworkJoinSpeedAndEvidence()
+    }
+
+    static func testDeviceNetworkJoinSpeedAndEvidence() {
+        typealias Policy = DeviceNetworkJoinPolicy
+        let ssid = "Bicino-Transfer"
+        assert(!Policy.clearsSavedConfiguration(
+            ssid: ssid, savedSSIDs: ["Another"], afterStaleAssociation: false
+        ), "with no saved Bicino network there is nothing to remove or wait for")
+        assert(Policy.clearsSavedConfiguration(
+            ssid: ssid, savedSSIDs: [ssid], afterStaleAssociation: false
+        ), "a saved network is removed first")
+        assert(Policy.clearsSavedConfiguration(
+            ssid: ssid, savedSSIDs: nil, afterStaleAssociation: false
+        ), "an unknown answer counts as saved")
+        assert(Policy.clearsSavedConfiguration(
+            ssid: ssid, savedSSIDs: [], afterStaleAssociation: true
+        ), "a stale association is always removed")
+        assertEqual(Policy.retrySettleDelayNanoseconds(afterAcceptedWithoutAssociation: false),
+                    500_000_000, "a removed network keeps its settle delay")
+
+        func quick(
+            accepted: Bool = true, resolution: Policy.ApplyResolution = .callback,
+            elapsed: TimeInterval = 0.2, promptShown: Bool = false
+        ) -> Bool {
+            Policy.isQuickAcceptance(accepted: accepted, resolution: resolution,
+                                     elapsed: elapsed, promptShown: promptShown)
+        }
+        assert(quick(), "an acceptance in 0.2 s without a question joined nothing yet")
+        assert(!quick(elapsed: 4.8), "a normal join takes seconds")
+        assert(!quick(promptShown: true), "a rider who tapped Join gets the full window")
+        assert(!quick(accepted: false), "a refusal is not an acceptance")
+        for resolution in Policy.ApplyResolution.allCases where resolution != .callback {
+            assert(!quick(resolution: resolution), "only iOS's own answer counts")
+        }
+        assertEqual(Policy.associationTimeout(quickAcceptance: false),
+                    Policy.associationObservationTimeout, "normal joins keep their window")
+        let confirmation = Policy.associationTimeout(quickAcceptance: true)
+        assert(confirmation >= 5 && confirmation < Policy.associationObservationTimeout,
+               "a quick acceptance is confirmed over several seconds")
+
+        func probe(_ code: Int) -> DeviceTransferServerProbeResult {
+            DeviceTransferServerProbeResult(
+                outcome: .transportError(domain: NSURLErrorDomain, code: code),
+                diagnostics: DeviceTransferPinnedSessionDiagnostics().snapshot()
+            )
+        }
+        let limit = Policy.quickAcceptanceNoRouteProbeLimit
+        assert(Policy.quickAcceptanceFailed(
+            quickAcceptance: true, observation: .unavailable, consecutiveNoRouteProbes: limit
+        ), "a network never seen and never reached ends the attempt")
+        assert(!Policy.quickAcceptanceFailed(
+            quickAcceptance: true, observation: .unavailable, consecutiveNoRouteProbes: limit - 1
+        ) && !Policy.quickAcceptanceFailed(
+            quickAcceptance: false, observation: .unavailable, consecutiveNoRouteProbes: limit
+        ) && !Policy.quickAcceptanceFailed(
+            quickAcceptance: true, observation: .target, consecutiveNoRouteProbes: limit
+        ), "a joined, slow or normal attempt keeps the full probe window")
+        assert(DeviceTransferServerProbePolicy.retryDelaysNanoseconds.prefix(limit).reduce(0, +) >=
+                   2_000_000_000, "those probes cover more than one moment")
+        assert(Policy.neverJoined(observation: .unavailable, probe: probe(NSURLErrorNotConnectedToInternet)),
+               "no network and no route is a failed join")
+        assert(!Policy.neverJoined(observation: .target, probe: probe(NSURLErrorNotConnectedToInternet)) &&
+                   !Policy.neverJoined(observation: .unavailable, probe: probe(NSURLErrorTimedOut)),
+               "a joined phone, or a server that did not answer, is a server failure")
+
+        var prompt = DeviceNetworkPromptTimeline()
+        assert(prompt.appBecameActive() == nil && !prompt.wasShown,
+               "becoming active alone is no question")
+        assertEqual(prompt.appBecameInactive(), .shown, "the question makes the app inactive")
+        assertEqual(prompt.appBecameInactive(), nil, "it is recorded once")
+        assertEqual(prompt.appBecameActive(), .closed, "the answer makes it active again")
+        assertEqual(prompt.appBecameActive(), nil, "and is recorded once")
+        assertEqual(prompt.appBecameInactive(), nil, "a later interruption is not a second question")
+        for field in ["phase", "attempt", "generation", "durationMs", "origin", "kind"] {
+            assert(RideDiagnosticsFieldPolicy.isAllowed(field), "\(field) is exportable")
+        }
     }
 
     @MainActor
@@ -14247,6 +14857,20 @@ extension NavigationProtocolTests {
                "ending freshness loss uses the priority lane")
     }
 
+    static func testDeviceMapRowActivityBelongsToOneRow() {
+        let pack = DeviceMapRowActivity(kind: .uploading, artifactFilename: "a.bmap")
+        assert(pack.concerns(artifactFilename: "a.bmap", sessionID: nil), "wrong row for \(#line)")
+        assert(pack.concerns(artifactFilename: "a.bmap", sessionID: "s1"), "wrong row for \(#line)")
+        assert(!pack.concerns(artifactFilename: "b.bmap", sessionID: nil), "wrong row for \(#line)")
+        assert(!pack.concerns(artifactFilename: nil, sessionID: "s1"),
+               "a map only on the Bicino has no file to match")
+        let installed = DeviceMapRowActivity(kind: .switching, sessionID: "s1")
+        assert(installed.concerns(artifactFilename: nil, sessionID: "s1"), "wrong row for \(#line)")
+        assert(installed.concerns(artifactFilename: "a.bmap", sessionID: "s1"), "wrong row for \(#line)")
+        assert(!installed.concerns(artifactFilename: "a.bmap", sessionID: "s2"), "wrong row for \(#line)")
+        assert(!installed.concerns(artifactFilename: "a.bmap", sessionID: nil))
+    }
+
     static func testDeviceMapLibraryCommandDelivery() async {
         let map = DeviceInstalledMap(sessionID: "saved-map", mapID: "shanghai",
             manifestReceipt: String(repeating: "a", count: 64),
@@ -14310,6 +14934,30 @@ extension NavigationProtocolTests {
             try await ble.performDeviceMapLibraryCommand("select", map: map, timeoutSeconds: 0.15)
             assert(false, "busy inventory is not renderer confirmation")
         } catch { assert(error.localizedDescription.contains("not confirmed"), "unconfirmed stays unconfirmed") }
+
+        // The Bicino can find damage right after the switch and be back on the
+        // map before by the time its list arrives. That ends the wait.
+        var damaged = map
+        damaged.available = false
+        let earlier = DeviceInstalledMap(sessionID: "earlier-map", mapID: "singapore",
+            manifestReceipt: String(repeating: "c", count: 64),
+            signedManifestReceipt: String(repeating: "d", count: 64),
+            displayName: "Singapore", payloadBytes: 100, boundsE7: nil)
+        ble.onStatus = { [weak ble] in
+            guard let ble else { return }
+            ble.publish(maps: [earlier, damaged], selected: earlier.sessionID, command: ble.commandID)
+        }
+        do {
+            try await ble.performDeviceMapLibraryCommand("select", map: map, timeoutSeconds: 5)
+            assert(false, "a map that was left again is not selected")
+        } catch { assert(error.localizedDescription.contains("needs repair"), "damage is named: \(error)") }
+        // Without a map to go back to it stays in use, and its row says so.
+        ble.onStatus = { [weak ble] in
+            guard let ble else { return }
+            ble.publish(maps: [damaged], selected: damaged.sessionID, command: ble.commandID)
+        }
+        do { try await ble.performDeviceMapLibraryCommand("select", map: map, timeoutSeconds: 5) }
+        catch { assert(false, "the switch itself succeeded: \(error)") }
 
         ble.onStatus = { [weak ble] in
             guard let ble else { return }
@@ -14555,7 +15203,7 @@ extension NavigationProtocolTests {
                !DeviceMapLibrary.requiresLibraryAction(CancellationError()), "ordinary interruptions still resume")
         assert(DeviceMapLibrary.errorDescription("library_operation_pending").contains("cancel"),
                "a pending installation prerequisite is actionable")
-        assert(DeviceMapLibrary.errorDescription("library_in_use").contains("in use"),
+        assert(DeviceMapLibrary.errorDescription("library_in_use").contains("as a backup"),
                "protected removal explains why it is refused")
         // A Bike Computer without a card for this boot answers its list with an
         // error instead of staying busy, so Saved Maps names the card.
@@ -14573,8 +15221,71 @@ extension NavigationProtocolTests {
                "a missing card is named with the way out")
         assert(noCardText != DeviceMapLibrary.errorDescription("unknown_code"),
                "a missing card is not the generic refresh advice")
-        let encoded = try! JSONEncoder().encode(library)
-        assertEqual(try! JSONDecoder().decode(DeviceMapLibrary.self, from: encoded), library, "inventory wire round trip")
+        // The list is usable while the Bicino still checks the files behind it.
+        var listed = library
+        listed.filesChecked = false
+        assert(listed.isComplete, "an unchecked list already enables Saved Maps")
+        assertEqual(listed.installed(mapID: "shanghai", manifestReceipt: receipt, signedManifestReceipt: signed), map,
+                    "a listed map is selected, not uploaded again; the selection verifies it")
+        pages = DeviceMapLibraryPages()
+        for offset in [0, 4, 8] {
+            var page = sdPage(offset); page.filesChecked = false
+            _ = pages.ingest(page)
+        }
+        var settledPage = sdPage(8); settledPage.filesChecked = true
+        let settledCheck = pages.ingest(settledPage)
+        assert(settledCheck.library?.isComplete == true && settledCheck.library?.filesChecked == true &&
+               settledCheck.library?.maps == nineMaps && settledCheck.nextOffset == nil,
+               "the end of the file check neither pages again nor disables the list")
+        assertEqual(pages.ingest(settledPage).library?.filesChecked, true, "the finished check is kept")
+
+        // Saved Maps explains every wait, and holds uploads until the list is known.
+        let unknown = DeviceMapLibrary(schemaVersion: 1, known: false, automatic: true, busy: true,
+            revision: 0, error: "", selectedSessionID: "", maps: [], offset: 0, total: 0)
+        let updating = DeviceMapLibrary(schemaVersion: 1, known: true, automatic: true, busy: true,
+            revision: 8, error: "", selectedSessionID: "", maps: [map])
+        let interrupted = DeviceMapLibrary(schemaVersion: 1, known: false, automatic: true, busy: false,
+            revision: 1, error: "", selectedSessionID: "", maps: [])
+        let listStates: [(DeviceMapLibrary?, Bool, Bool, DeviceMapListState, Bool)] = [
+            (nil, false, false, .none, true),
+            (nil, true, false, .checking, false),
+            (nil, true, true, .none, true),
+            (unknown, true, true, .checking, false),
+            (interrupted, true, true, .checking, false),
+            (updating, true, true, .updating, false),
+            (noCard, true, true, .failed, false),
+            (library, true, true, .ready, true),
+            (listed, true, true, .ready, true)
+        ]
+        for (index, entry) in listStates.enumerated() {
+            let state = DeviceMapListState.evaluate(library: entry.0, isConnected: entry.1, hasFreshStatus: entry.2)
+            assertEqual(state, entry.3, "Saved Maps list state \(index)")
+            assertEqual(state.allowsUpload, entry.4, "Saved Maps upload gate \(index)")
+        }
+        func copyState(_ installed: DeviceInstalledMap?, active: Bool = false,
+                       _ library: DeviceMapLibrary?, connected: Bool = true,
+                       fresh: Bool = true) -> DeviceMapCopyState {
+            DeviceMapCopyState.evaluate(installed: installed, isActive: active, library: library,
+                                        isConnected: connected, hasFreshStatus: fresh)
+        }
+        assertEqual(copyState(map, listed), .checking, "an unchecked copy is not called saved")
+        assertEqual(copyState(map, library), .saved, "a checked copy is saved")
+        assertEqual(copyState(map, updating), .saved, "an unrelated map action does not reset a checked copy")
+        assertEqual(copyState(map, active: true, listed), .saved, "the map on screen is saved")
+        assertEqual(copyState(damagedMap, active: true, damagedLibrary), .needsRepair, "damage comes first")
+        assertEqual(copyState(nil, library), .missing, "a complete list proves that a map is missing")
+        assertEqual(copyState(nil, unknown), .checking, "an unknown list proves nothing")
+        assertEqual(copyState(nil, updating), .checking, "a changing list proves nothing")
+        assertEqual(copyState(nil, nil, fresh: false), .checking, "a new connection proves nothing")
+        assertEqual(copyState(nil, noCard), .unknown, "without a card there is no check to wait for")
+        assertEqual(copyState(nil, nil), .unknown, "without a map library there is no check to wait for")
+        assertEqual(copyState(nil, nil, connected: false), .disconnected, "a disconnected Bicino cannot be checked")
+        for code in ["library_file", "library_integrity"] {
+            assert(DeviceMapLibrary.errorDescription(code).contains("needs repair"),
+                   "a refused damaged copy names the repair")
+        }
+        let encoded = try! JSONEncoder().encode(listed)
+        assertEqual(try! JSONDecoder().decode(DeviceMapLibrary.self, from: encoded), listed, "inventory wire round trip")
         let duplicate = DeviceMapLibrary(schemaVersion: 1, known: true, automatic: true, busy: false,
             revision: 8, error: "", selectedSessionID: "", maps: [map, map])
         assert(!duplicate.isValid, "duplicate installed identities cannot drive actions")

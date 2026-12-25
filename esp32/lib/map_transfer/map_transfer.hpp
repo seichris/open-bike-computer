@@ -141,8 +141,14 @@ struct InstalledMap {
   std::string sessionId, mapId, root, manifestReceipt, signedManifestReceipt;
   MapPresentationMetadata presentation;
   uint64_t payloadBytes = 0;
+  // False only once a check found a missing, truncated or damaged payload file.
   bool available = true;
+  // False until this boot has compared every payload file with the manifest.
+  bool filesChecked = false;
+  root_state::ContentsState contents = root_state::ContentsState::Settled;
   bool contains(int32_t latitudeE7, int32_t longitudeE7) const;
+  // Everything but the file verdict, which is not part of the installation.
+  bool sameInstallation(const InstalledMap &other) const;
 };
 uint64_t libraryPositionBlockKey(int32_t latitudeE7, int32_t longitudeE7);
 const InstalledMap *coveringLibraryMap(const std::vector<InstalledMap> &maps,
@@ -297,30 +303,84 @@ public:
       const ActiveMapSelection &selection,
       MapPresentationRevision &revision) const;
   InstallStatus readActiveMapId(std::string &mapId) const;
-  // Inventory readers can yield before checking the next file and discard
-  // their partial snapshot. Selection always uses the complete validation.
-  using InventoryYield = bool (*)();
+  // Card readers that can pause before the next read and resume later.
+  using InventoryYield = std::function<bool()>;
+  // Lists the completed maps. A directory whose metadata is already in `known`
+  // (this boot's list, or the saved index after a restart) costs no further
+  // reads; any other one has its metadata read. So the list is a hint about
+  // the card: resumeInstalledMapCheck() re-reads every map afterwards, and
+  // selection and removal always re-read the map they act on.
   struct LibraryScan {
     // One read-only directory cursor, closed before a map root can change.
     std::unique_ptr<DIR, int (*)(DIR *)> directory{nullptr, ::closedir};
     bool opened = false;
+    std::vector<InstalledMap> known;
     std::vector<InstalledMap> maps;
-    std::optional<InstalledMap> candidate;
+    std::string pendingSession;
+    MapManifest manifest;
+  };
+  InstallStatus resumeMapLibrary(LibraryScan &scan, const InventoryYield &shouldYield) const;
+  InstallStatus readMapLibrary(std::vector<InstalledMap> &maps,
+                              std::vector<InstalledMap> known = {}) const;
+  // Re-reads one listed map and compares its payload files with its manifest.
+  // An error other than library_deferred means it is no installed map.
+  struct LibraryFileCheck {
+    std::string sessionId;
+    bool opened = false;
+    InstalledMap map;
     MapManifest manifest;
     size_t nextFile = 0;
   };
-  InstallStatus resumeMapLibrary(LibraryScan &scan, InventoryYield shouldYield) const;
-  InstallStatus readInstalledMap(const std::string &sessionId, InstalledMap &map,
-                                bool requirePayload = true,
-                                InventoryYield shouldYield = nullptr) const;
-  InstallStatus readMapLibrary(std::vector<InstalledMap> &maps,
-                              InventoryYield shouldYield = nullptr) const;
+  InstallStatus resumeInstalledMapCheck(LibraryFileCheck &check,
+                                        const InventoryYield &shouldYield) const;
+  // Reads every payload byte of one installed map against its manifest and
+  // settles the map's contents marker: library_contents_proven removes it,
+  // library_contents_damaged makes it say so. Any other result is no verdict.
+  struct ContentsCheck {
+    std::string sessionId;
+    // Frees the file list. The files read so far stay proven for this receipt.
+    void park();
+    bool opened = false;
+    std::string root, receipt;
+    // What the check needs of the manifest, in two blocks instead of several
+    // small strings per file: it lives for minutes beside a map that is drawn.
+    struct File { uint32_t text; uint64_t bytes; };
+    std::vector<File> files;
+    std::string text; // Per file: relative path, NUL, SHA-256 in hex, NUL.
+    size_t nextFile = 0;
+    // The position inside nextFile, so that a large file needs no long slice.
+    uint64_t offset = 0;
+    Sha256Hasher sha;
+    // A file that differs is read a second time before it counts as damaged.
+    bool secondRead = false;
+  };
+  InstallStatus resumeContentsCheck(ContentsCheck &check,
+                                    const InventoryYield &shouldYield) const;
+  root_state::ContentsState contentsState(const std::string &root) const;
+  bool readLibraryIndex(std::vector<InstalledMap> &maps) const;
+  bool writeLibraryIndex(const std::vector<InstalledMap> &maps) const;
+  // One installed map with all its payload files present.
+  InstallStatus readInstalledMap(const std::string &sessionId, InstalledMap &map) const;
   bool mapRootHasBlock(const std::string &root, int32_t latitudeE7, int32_t longitudeE7) const;
   bool installedMapCovers(const InstalledMap &map, int32_t latitudeE7, int32_t longitudeE7) const;
+  // Moves the pointer after the cheap checks: identity, receipts, markers and
+  // file sizes. The contents are owed to resumeContentsCheck() from then on,
+  // unless this boot has proven them. Only without an intact map to go back to
+  // are they read here, before the pointer moves.
   InstallStatus selectInstalledMap(const std::string &sessionId,
-                                   const std::string &receipt) const;
+                                   const std::string &receipt,
+                                   bool contentsProven = false) const;
+  // Leaves the selected map after its contents turned out damaged. The map
+  // before it is selected again if its files are complete and not known to be
+  // damaged; otherwise library_no_fallback, and the selection stays. `shown` is
+  // what the pointer names afterwards.
+  InstallStatus leaveDamagedMap(const std::string &sessionId,
+                                ActiveMapSelection &shown) const;
+  // A map kept for recovery is released only while the selection is proven:
+  // shownRoot names the map the renderer shows without errors, or is empty.
   InstallStatus removeInstalledMap(const std::string &sessionId,
-                                   const std::string &receipt) const;
+                                   const std::string &receipt,
+                                   const std::string &shownRoot = std::string()) const;
   bool automaticMapSelection() const;
   bool setAutomaticMapSelection(bool enabled) const;
   // A manual Use journals its exact target before the canonical pointer moves.
@@ -434,7 +494,20 @@ private:
   InstallStatus readInstalledMapMetadata(const std::string &sessionId,
                                          InstalledMap &map, MapManifest &manifest) const;
   bool finishInstalledMapAvailability(InstalledMap &map, const MapManifest &manifest,
-                                      size_t &nextFile, InventoryYield shouldYield) const;
+                                      size_t &nextFile, const InventoryYield &shouldYield) const;
+  __attribute__((noinline)) InstallStatus openContentsCheck(ContentsCheck &check) const;
+  enum class FileContents { Deferred, Match, Differs };
+  FileContents readFileContents(ContentsCheck &check, const InventoryYield &shouldYield) const;
+  bool writeContentsMarker(const std::string &root, const char *text) const;
+  bool clearContentsMarker(const std::string &root) const;
+  __attribute__((noinline)) InstallStatus recordContentsCheck(
+      const InstalledMap &map, bool contentsProven) const;
+  bool canReturnTo(const ActiveMapSelection &selection) const;
+  __attribute__((noinline)) InstallStatus switchToInstalledMap(
+      const InstalledMap &map, const MapManifest &manifest,
+      const ActiveMapSelection &previous) const;
+  InstallStatus readCompleteMap(const std::string &sessionId, InstalledMap &map,
+                                MapManifest &manifest) const;
   bool installedMapReceiptMatches(const std::string &root,
                                   const MapManifest &manifest) const;
   bool installedMapContentsMatch(const std::string &root,
@@ -443,9 +516,23 @@ private:
   __attribute__((noinline)) bool writeCanonicalActiveMap(const ActiveMapSelection &selection) const;
   InstallStatus parseActiveMapText(const std::string &text, ActiveMapSelection &selection) const;
   __attribute__((noinline)) bool persistPredecessorAnchor(const ActiveMapSelection &incoming) const;
+  struct AnchorSlots;
+  __attribute__((noinline)) bool readAnchorSlots(AnchorSlots &slots) const;
+  __attribute__((noinline)) bool writeSelectionAnchor(
+      unsigned slot, uint64_t sequence, const std::string &sessionId,
+      const std::string &selection) const;
+  // Rewrites the recovery records without this kept map, so that its files can
+  // go. The selected map stays selected and the other kept maps stay kept.
+  __attribute__((noinline)) InstallStatus releaseRetainedMap(const std::string &root) const;
   InstallStatus recoverSelectionAnchor() const;
   bool selectionAnchorProtectsRoot(const std::string &root) const;
-  __attribute__((noinline)) bool anchorSelectionVerified(const ActiveMapSelection &selection) const;
+  // Whether recovery could restore this selection with its predecessor. Sizes
+  // skips reading the payload and rejects only maps that are known to be
+  // damaged. Recovery itself always reads the contents.
+  enum class AnchorPayload { Contents, Sizes };
+  __attribute__((noinline)) bool anchorSelectionVerified(
+      const ActiveMapSelection &selection,
+      AnchorPayload payload = AnchorPayload::Contents) const;
   __attribute__((noinline)) InstallStatus
   recoverStreamActivationTransaction(const std::string &transaction) const;
   __attribute__((noinline)) InstallStatus recoverLegacyActivationTransaction(

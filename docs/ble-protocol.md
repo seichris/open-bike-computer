@@ -415,11 +415,11 @@ Watch must then send protected `LEASE_CLAIM`. `LEASE_RENEW` and
 `LEASE_RELEASE` gives it up. The holder identity includes the full controller
 ID, a fresh non-zero authentication-session ID, and role. Every accepted ride
 write refreshes the lease. Disconnect, revocation, or timeout releases it.
-In released firmware, owner sessions claim during authentication and may reclaim an expired lease on
-their first ride write for compatibility with iPhone versions predating the
-lease commands. A scoped Watch never receives that compatibility bypass.
+On profiles without explicit leases, owner sessions claim during authentication
+and may reclaim an expired lease on their first ride write for compatibility
+with iPhone versions predating the lease commands. A scoped Watch never receives that compatibility bypass.
 
-#### Experimental explicit leases and Music
+#### Explicit leases and Music
 
 These extensions are gated by the build and the client version. Keep the
 [physical acceptance gates](plans/two-link-ble-plan.md) open until measured.
@@ -1518,10 +1518,12 @@ since boot. They show `--:--` before any position or UTC offset is known and
 during polar day and night. The position is not stored across a restart.
 
 Music (`11`) is an opt-in configurable instance with a version-only payload,
-advertised only by development profiles with a stable identity; production and
-random-identity development firmware exclude it, and legacy settings 13 and 14
-cannot select it. A board without a touch panel says the screen needs one and
-never asks the phone. It is the one feature that uses the Bluetooth
+offered to authenticated owners using client version 42 or later outside
+maintenance mode. The standard 1.75-inch and 2.06-inch AMOLED development
+and production profiles enable two links and Music. The 1.75-inch GNSS
+variant enables Music only in development. E-paper and random-identity
+profiles exclude it. Legacy settings 13 and 14 cannot select it.
+It is the one feature that uses the Bluetooth
 Security Manager. The screen shows the player, track title and artist, a
 position bar with elapsed and total time, and previous, play/pause and next
 buttons. None of this passes through the Bicino app or the services in this
@@ -1552,8 +1554,8 @@ document: the device is a GATT client of the iPhone's own Apple Media Service
 - Bond lifetime. iOS encrypts every later connection to a bonded accessory
   and refuses to connect ("Peer removed pairing information") once the
   accessory's half is missing. Older one-link Music firmware kept bonds
-  across restarts. Two-link diagnostic firmware migrates them as described
-  above. Profiles without Music, including production one-link firmware,
+  across restarts. Two-link firmware migrates them as described above.
+  Profiles without Music, including older one-link production firmware,
   clear bonds at boot. After switching to such a profile, forget the
   corresponding accessory in iOS Settings > Bluetooth to reconnect. Erasing
   settings also removes the advertised identity, so iOS sees a new accessory.
@@ -1597,11 +1599,10 @@ document: the device is a GATT client of the iPhone's own Apple Media Service
   service, and otherwise waits until the oldest of the two is 31 seconds old
   and reconnects then. It asks iOS for background time for that wait and
   reconnects early if iOS ends the background time first. Each
-  table change therefore costs a bonded phone one extra reconnect. The
-  profiles that have the Music screen use the single-slot developer layout,
-  which cannot take a firmware update, so there the table changes only when
-  a different build is flashed; a firmware update's maintenance boot (and the
-  return from it) would cost one reconnect each way on a dual-slot profile.
+  table change therefore costs a bonded phone one extra reconnect. On
+  dual-slot production firmware, budget for one reconnect on entry to the
+  single-link maintenance boot and another on return to normal operation.
+  Single-slot developer firmware changes its table only when flashed.
   For a bonded phone the stack also restores stored subscriptions when the
   link is encrypted, before the app writes them again.
 - Checked on a 1.75-inch board with an iPhone 13 Pro (2026-12-10): the Pair
@@ -1996,7 +1997,7 @@ Map + Navigation Show Street Name setting, and version `40` extended bit `11`,
 its Turn Panel Size; firmware with screen configuration advertises both.
 Version `41` requests extended bit `12`, explicit owner leases, and version
 `42` extended bit `13`, the Music pairing lifecycle (see
-[Experimental explicit leases and Music](#experimental-explicit-leases-and-music)).
+[Explicit leases and Music](#explicit-leases-and-music)).
 Version `43` requires extended bit `14`, the device language (see
 [Device language](#device-language)).
 The current iPhone client negotiates version `43`; older direct Watch clients
@@ -2598,11 +2599,11 @@ The authenticated `2A6E` framed command channel carries these control commands:
 | `MTRN` | iOS -> ESP32 | `library` | Refresh the completed SD-map inventory without enabling Wi-Fi. |
 | `MTRN` | iOS -> ESP32 | `library-page\|offset` | Read four cached entries at offsets 0, 4, 8, ... without filesystem access. |
 | `MTRN` | iOS -> ESP32 | `library-auto` / `library-manual` | Legacy automatic/manual policy commands; current GPS updates only suggest maps. |
-| `MTRN` | iOS -> ESP32 | `library-select\|sessionID\|manifestReceipt` | Verify and select an exact completed installation; disables automatic selection. |
-| `MTRN` | iOS -> ESP32 | `library-remove\|sessionID\|manifestReceipt` | Remove an exact unselected installation, subject to recovery protection. |
+| `MTRN` | iOS -> ESP32 | `library-select\|sessionID\|manifestReceipt` | Select an exact completed installation after checking its receipts and file sizes; disables automatic selection. |
+| `MTRN` | iOS -> ESP32 | `library-remove\|sessionID\|manifestReceipt` | Remove an exact unselected installation. A map kept for recovery needs the selected map proven first. |
 | `MSTS` | iOS -> ESP32 | empty | Request current map-transfer status. |
 | `MSTC` | ESP32 -> iOS | Framed UTF-8 JSON chunk | Current map-transfer status notification. |
-| `DTRN` | iOS -> ESP32 | `enter\|map` | Preferred atomic map-mode entry; publishes both map status and generic device-transfer status. |
+| `DTRN` | iOS -> ESP32 | `enter\|map` | Preferred atomic map-mode entry; publishes the compact `DRDY` session message once the listener is up, then map status and generic device-transfer status. |
 | `DTRN` | iOS -> ESP32 | `prepare\|firmware` | Validate OTA eligibility, write a one-shot maintenance request, acknowledge `reboot_pending`, then reboot. |
 | `DTRN` | iOS -> ESP32 | `enter\|firmware` | Enter firmware-update transfer mode after reconnecting and authenticating in maintenance boot. Normal boot rejects this command. |
 | `DTRN` | iOS -> ESP32 | `enter\|debug` | Enter opt-in real-device browser-debug mode when CAP2 bit `16` is present. |
@@ -2624,6 +2625,7 @@ The authenticated `2A6E` framed command channel carries these control commands:
 | `DSTS` | iOS -> ESP32 | empty | Request generic device-transfer status and the current HTTPS credential/pin. |
 | `DSTS` | ESP32 -> iOS | UTF-8 JSON | Complete generic device-transfer status when it fits one authenticated notification. |
 | `DSTC` | ESP32 -> iOS | Framed UTF-8 JSON chunk | Chunked generic device-transfer status. |
+| `DRDY` | ESP32 -> iOS | Binary, one frame | Compact map-transfer session: what the phone needs to join and authenticate, sent ahead of the statuses. |
 
 With persistent ride diagnostics, `DSTS` includes `diagnosticsPolicy`, the
 device's observed effective policy, not an acknowledgement of a queued write:
@@ -2668,13 +2670,27 @@ session and must not depend on a later write-without-response readiness callback
 to leave the shared command queue. Firmware exposing only
 write-without-response remains supported through CoreBluetooth flow control.
 
-For an accessory AP session (`baseUrl` host `192.168.4.1`), iOS clears any
-failed saved configuration for the advertised `apSsid`, waits for the AP to
-settle, applies one persistent background-transfer configuration, and verifies
-the token-authenticated, certificate-pinned HTTPS status endpoint. Only transient NetworkExtension
-errors receive one bounded retry. A failed or unreachable join removes the
-configuration, exits transfer mode, and surfaces the exact error domain and
-code; bulk upload never starts on an unverified network path.
+For an accessory AP session (`baseUrl` host `192.168.4.1`), iOS first asks
+which configurations the app has saved. A saved one for the advertised `apSsid`,
+or no answer within a second, is removed and given 0.5 seconds to settle; with
+none saved the app applies at once. It then applies one persistent
+background-transfer configuration and verifies the token-authenticated,
+certificate-pinned HTTPS status endpoint. Only transient NetworkExtension errors
+and an accepted configuration that did not join receive one bounded retry, after
+their settle delay.
+
+iOS can accept a configuration almost at once, without asking the rider, and
+never join, for example while the iPhone shares its Personal Hotspot. An
+acceptance within 1.5 seconds without the Join message gets six seconds to
+appear on the network, then three probes over about three seconds, instead of
+the normal 12 and 20 seconds. The one retry follows the same rule. A phone that
+was asked, or that iOS answered later, keeps the full windows.
+
+A failed or unreachable join removes the configuration and exits transfer mode.
+When the phone was never on the network and had no route to it, the app reports
+a failed join and what to check, not a server failure. The error domain and code
+stay in the transfer diagnostics; bulk upload never starts on an unverified
+network path.
 
 Map stream app-build attestation remains fail closed. A transport-only app
 update may resume an already downloaded stream only when its complete prior
@@ -2709,6 +2725,50 @@ Polling does not restart an incomplete stream. A changed body uses a new
 transfer id, so chunks from different snapshots cannot be combined. Mode
 transitions and BLE authorization boundaries discard the incomplete stream and
 its pending follow-up before publishing status for the new state.
+
+### Compact map session message
+
+A full `DSTS` takes about twenty notifications, and a map status about as many.
+`DRDY` carries only the session, in one authenticated notification, so the phone
+can ask iOS to join Bicino's Wi-Fi while the statuses are still on their way.
+It uses the same encrypted channel, owner checks and per-session secrets as
+`DSTS`, and neither side writes its contents to a log.
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 0 | 4 | ASCII `DRDY` |
+| 4 | 1 | Version, `1` |
+| 5 | 1 | Mode, `1` (map) |
+| 6 | 1 | Transport: `1` hotspot, `2` LAN |
+| 7 | 1 | Flags: bit 0 `secureTransferV1`, bit 1 `signedMapStreamV1`, bit 2 legacy archives disabled |
+| 8 | 4 | `transferGeneration`, nonzero |
+| 12 | 4 | TLS `identityVersion`, nonzero |
+| 16 | 4 | IPv4 address octets, in order |
+| 20 | 2 | Port |
+| 22 | 32 | SHA-256 of the leaf certificate |
+| 54 | 16 | Session token; its lowercase hexadecimal form is `sessionToken` |
+| 70 | 1 | Network name length, 1-32 (`0` for LAN) |
+| 71 | n | Network name, UTF-8 |
+| 71 + n | 1 | Password length, 8-63 (`0` for LAN) |
+| 72 + n | m | Password, UTF-8 |
+
+Integers are little-endian and the frame ends exactly after the password. With
+the name `Bicino-Transfer` and the 24-character session password it is 111
+bytes, or 136 with the 22-byte protection and the 3-byte ATT header. Pairing
+already requires an MTU of 185.
+
+After `DTRNenter|map` succeeds, firmware holds the map and device statuses until
+`DRDY` is queued or the network start fails, for at most two seconds. Composed
+earlier they have no address and only fill the queue. Both statuses then follow
+and remain the only source of everything else. If the frame cannot be sent, the
+full `DSTS` still opens the session. Only the owner session that entered map
+mode receives `DRDY`; a mode change, a disconnect or a new owner session drops
+it. Firmware, debug and diagnostics entry do not use it.
+
+iOS accepts a `DRDY` received after its enter request, applies the same checks
+as to `DSTS`, and starts joining. It ignores any other version, mode or length
+and waits for the full status. A `DRDY` never counts as a fresh device status:
+cleanup, recovery and error reports still wait for `DSTS`.
 
 Firmware-update clients require `capabilities.firmwareMaintenanceV1`. Before
 downloading or rebooting, iOS checks `firmware.otaEligible`,
@@ -2777,7 +2837,9 @@ exactly 32 lowercase hexadecimal characters, whose `transferGeneration` is
 nonzero, and whose `tls` and
 `capabilities` objects advertise a valid certificate fingerprint,
 `secureTransferV1`, `signedMapStreamV1`, and `legacyArchivePolicy: "disabled"`.
-A status cached before the enter request is not sufficient. The app pins the
+The compact `DRDY` message meets the same requirements, with its flags in place
+of the `capabilities` object. A status or message cached before the enter
+request is not sufficient. The app pins the
 exact leaf certificate from that response and sends the token as
 `X-BikeComputer-Transfer-Token` on every local HTTPS request.
 
@@ -3726,6 +3788,7 @@ Authenticated `MSTS` and `GET /map-transfer/status` include `mapLibrary`:
   "schemaVersion": 1,
   "known": true,
   "automatic": true,
+  "filesChecked": true,
   "busy": false,
   "revision": 1,
   "error": "",
@@ -3777,6 +3840,18 @@ journal already pins the manual choice. `selectedSessionID` names only the root
 the renderer acknowledged; after a failed library switch it keeps naming the
 renderer's previous live map.
 
+`filesChecked` is false while the device still compares the payload file sizes of
+the listed maps with their manifests. The list is complete and usable meanwhile:
+`busy` stays false, pages and commands are served, and every selection checks
+the map's receipts and file sizes again before the pointer moves. Until the check
+reaches a map, its `available` is the last known verdict, or `true` after a
+restart unless the card records the map as damaged; it is not proof that the
+files are intact. The end of the check changes `filesChecked` without a
+new `revision`, so clients take it from the latest page and never page again for
+it. A map that turns out damaged, replaced or gone publishes a new `revision`. A
+missing field means that the files are checked. An explicit `library` refresh
+starts the check again for every map.
+
 `boundsE7` is optional. `payloadBytes` sums installed manifest payloads, excluding
 archive framing and filesystem allocation overhead. Inventory is boot/connection
 scoped, bounded to 32 maps, and not persistent evidence of a completed new upload.
@@ -3791,11 +3866,28 @@ exit and reject unresolved durable map operations with `library_operation_pendin
 except that removal may proceed while a *different* map's upload is Receiving or
 Prepared (removal frees space for it); that upload's own map and any Accepted
 activation still block it. Selection retains the prior
-map, rechecks file checksums and reader contracts, and uses the existing canonical
-pointer/readback/recovery mechanism. The renderer must acknowledge the new root
-before `selectedSessionID` identifies it as in use. Selection does not issue or
-rewrite an upload operation's Installed receipt. Removal cannot delete selected,
-rollback, transaction, selection-anchor or live-renderer roots. Selection anchors
+map, checks receipts and file sizes, and uses the existing canonical
+pointer/readback/recovery mechanism. It does not read the files in full when the
+previous map can be restored; without one it does, and refuses a damaged map with
+`library_integrity`. The renderer must acknowledge the new root
+before `selectedSessionID` identifies it as in use. The device then reads the map
+in full in the background with `busy:false`; no field reports that progress. If
+the contents are damaged, a new `revision` lists the map with `available:false`
+and `error` `library_integrity`. Where possible the device then switches back to
+the previous map by itself: `busy` is true until the renderer acknowledges it,
+and `selectedSessionID` then names that map (see
+[Device map library](device-map-library.md#switching-and-the-full-read)). This can
+be over before a client has read a complete list. A client that waits for its
+`library-select` therefore ends the wait as failed when a complete list with its
+`commandID` names another `selectedSessionID` and the requested map is
+`available:false`. Selection does not issue or
+rewrite an upload operation's Installed receipt. Removal cannot delete
+selected, transaction or live-renderer roots. A root that is only kept as the
+rollback or in a selection anchor can be removed while the renderer shows the
+selected map and that map's files are complete: firmware rewrites the anchors and
+the pointer without it before deleting its files (see
+[Device map library](device-map-library.md)). Otherwise the command returns
+`library_in_use` and changes nothing. Selection anchors
 and the operation ledger are bound to the device that wrote them. On a card moved
 from another Bike Computer, that board's anchors protect no root and block no
 selection. This board's anchors replace them one slot at a time and are
@@ -3832,7 +3924,8 @@ Library follow-up semantics: `library-select|session|receipt|requestID` and
 `library-remove|session|receipt|requestID` accept an optional 32-lowercase-hex client
 request ID. `mapLibrary.commandID` / `commandError` echo only explicit command
 results; coverage probes do not overwrite them. Pages must also agree on these
-fields. `available:false` keeps a completed version with damaged payload files
+fields. `available:false` keeps a completed version with missing, truncated or
+damaged payload files
 visible for removal while disabling reuse. Busy rejections and owner failures
 publish a revision and the exact request result. BLE status requests received
 while a chunk stream is active schedule a fresh snapshot after it finishes.

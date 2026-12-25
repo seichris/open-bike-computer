@@ -608,50 +608,37 @@ enum RideSharedTests {
             )
         }
         expect(
-            StravaOAuthPurposeV1.routeImport.accepts(scope: "read,read_all") &&
-                StravaOAuthPurposeV1.routeImport.accepts(
-                    scope: "read,read_all,activity:write"
-                ) &&
-                StravaOAuthPurposeV1.rideUpload.accepts(
-                    scope: "read,read_all,activity:write"
+            StravaOAuthPurposeV1.connect.rawValue == "connect" &&
+                StravaOAuthPurposeV1.connect.accepts(
+                    scope: "read,read_all,activity:read,activity:read_all,activity:write"
                 ),
-            "a sign-in address may ask for routes, or routes and ride upload"
+            "the one sign-in asks for routes, activity reads and ride upload"
         )
         expect(
-            !StravaOAuthPurposeV1.rideUpload.accepts(scope: "read,read_all") &&
-                [
-                    "read", "activity:write", "read,read_all,activity:read_all",
-                    "read,read_all,activity:write,profile:write",
-                    "read_all,read,activity:write", "",
-                ].allSatisfy { scope in
-                    !StravaOAuthPurposeV1.routeImport.accepts(scope: scope) &&
-                        !StravaOAuthPurposeV1.rideUpload.accepts(scope: scope)
-                },
+            [
+                "read,read_all", "read,read_all,activity:write",
+                "read", "activity:write", "read,read_all,activity:read_all",
+                "read,read_all,activity:read,activity:read_all,activity:write,profile:write",
+                "read_all,read,activity:read,activity:read_all,activity:write",
+                "read,read_all,activity:read_all,activity:read,activity:write", "",
+            ].allSatisfy { !StravaOAuthPurposeV1.connect.accepts(scope: $0) },
             "a sign-in address asking for anything else is refused"
         )
         expect(
-            StravaOAuthPurposeV1.routeImport.isFinished(connected: true, canUploadActivities: false) &&
-                !StravaOAuthPurposeV1.routeImport.isFinished(connected: false, canUploadActivities: true) &&
-                !StravaOAuthPurposeV1.rideUpload.isFinished(connected: true, canUploadActivities: false) &&
-                !StravaOAuthPurposeV1.rideUpload.isFinished(connected: false, canUploadActivities: true) &&
-                StravaOAuthPurposeV1.rideUpload.isFinished(connected: true, canUploadActivities: true),
-            "being connected does not finish a sign-in that was started to allow ride upload"
+            StravaOAuthPurposeV1.connect.isFinished(connected: true, signInConfirmed: true) &&
+                !StravaOAuthPurposeV1.connect.isFinished(connected: true, signInConfirmed: false) &&
+                !StravaOAuthPurposeV1.connect.isFinished(connected: false, signInConfirmed: true),
+            "a sign-in is finished only once this phone's own sign-in was confirmed"
         )
         expect(
-            StravaOAuthPurposeV1.routeImport.statusCompletesSignIn(
-                finishedAtStart: false, connected: true, canUploadActivities: false
+            StravaOAuthPurposeV1.connect.statusCompletesSignIn(
+                finishedAtStart: false, connected: true, signInConfirmed: true
             ) &&
-                !StravaOAuthPurposeV1.routeImport.statusCompletesSignIn(
-                    finishedAtStart: true, connected: true, canUploadActivities: false
+                !StravaOAuthPurposeV1.connect.statusCompletesSignIn(
+                    finishedAtStart: true, connected: true, signInConfirmed: true
                 ) &&
-                !StravaOAuthPurposeV1.rideUpload.statusCompletesSignIn(
-                    finishedAtStart: true, connected: true, canUploadActivities: true
-                ) &&
-                StravaOAuthPurposeV1.rideUpload.statusCompletesSignIn(
-                    finishedAtStart: false, connected: true, canUploadActivities: true
-                ) &&
-                !StravaOAuthPurposeV1.rideUpload.statusCompletesSignIn(
-                    finishedAtStart: false, connected: true, canUploadActivities: false
+                !StravaOAuthPurposeV1.connect.statusCompletesSignIn(
+                    finishedAtStart: false, connected: true, signInConfirmed: false
                 ),
             "a rider who signs in again while already connected keeps the sign-in open for its return"
         )

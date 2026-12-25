@@ -7,14 +7,20 @@ from funcs import (
     lat2y,
     lon2x,
     merge_geometry_diagnostics,
+    order_areas_for_drawing,
     process_features,
     render_map,
     style_features,
 )
 from feature_types import get_type_id
 from map_format import (
+    MAX_BLOCK_BUILDINGS,
     MAX_BLOCK_FEATURES,
+    MAX_BUILDING_POINTS,
+    LIMIT_SUBTYPE_BLOCK_BYTES,
     MapFormatError,
+    decode_building_section,
+    encode_building_pages,
     encode_building_section,
     write_fmb,
 )
@@ -23,12 +29,17 @@ from label_pipeline import join_named_roads, normalize_preferred_languages, prep
 from block_progress import BlockProgressReporter
 from building_pipeline import (
     clip_buildings,
+    fit_block_building_records,
+    page_building_records,
     collect_building_features,
     load_relation_index,
     load_rules,
     prepare_buildings,
     projected_selection_geometry,
 )
+from relation_outers import lost_relation_outers, relation_outer_ways
+from build_building_closure import output_bounds_e7
+from building_source_index import BuildingSourceIndex, BuildingSourceIndexError
 from building_calibration_cache import CalibrationCache, CalibrationCacheError, canonical_json
 from building_block_cache import (
     BuildingBlockCache,
@@ -44,6 +55,7 @@ from poi_pipeline import (
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from itertools import product
 from shapely import box
+from shapely.strtree import STRtree
 from shapely.geometry import shape
 import argparse, hashlib, json, yaml
 import os, sys, threading, time
@@ -67,12 +79,18 @@ parser.add_argument(
 )
 parser.add_argument("--scope-plan")
 parser.add_argument("--suppress-scope-marker", action="store_true")
+parser.add_argument("--source-index-manifest")
 parser.add_argument("--calibration-manifest")
 parser.add_argument("--calibration-source-sha256")
 parser.add_argument("--building-block-cache-root")
 parser.add_argument("--building-block-cache-identity")
 parser.add_argument("--building-block-workers", type=int, default=4)
 parser.add_argument("--allow-dense-building-blocks", action="store_true")
+parser.add_argument(
+    "--building-pages",
+    action="store_true",
+    help="store a block over the standard building limits as FMD1 pages",
+)
 parser.add_argument(
     "--debug-image-dir",
     help="write explicitly requested block preview PNGs outside the map output",
@@ -103,12 +121,15 @@ if args.debug_image_limit is not None and not 1 <= args.debug_image_limit <= 100
     parser.error("--debug-image-limit must be between 1 and 10000")
 if args.allow_dense_building_blocks and args.renderer_format != 3:
     parser.error("--allow-dense-building-blocks requires renderer format 3")
+if args.building_pages and args.renderer_format not in {3, 5}:
+    parser.error("--building-pages requires a building renderer format (3 or 5)")
 if args.output_blocks is not None and args.renderer_format != 5:
     parser.error("--output-blocks requires renderer format 5")
 
 LINES_INPUT_FILE = "{}_lines.geojson".format(args.geojson_prefix)
 POLYGONS_INPUT_FILE = "{}_polygons.geojson".format(args.geojson_prefix)
 POINTS_INPUT_FILE = "{}_points.geojson".format(args.geojson_prefix)
+RELATION_OUTERS_INPUT_FILE = "{}_relation_outers.geojson".format(args.geojson_prefix)
 CONF_FEATURES = '../conf/conf_extract.yaml'
 CONF_STYLES = '../conf/conf_styles.yaml'
 CONF_POIS = '../conf/poi_categories.yaml'
@@ -136,7 +157,17 @@ includes_buildings = args.renderer_format >= 3
 includes_pois = args.renderer_format == 5
 
 
-def fail_building_preprocess(code, message):
+def building_failure_payload(code, message, diagnostic=None):
+    payload = {
+        "code": code,
+        "message": str(message)[:1024],
+    }
+    if diagnostic is not None:
+        payload["diagnostic"] = diagnostic
+    return payload
+
+
+def fail_building_preprocess(code, message, diagnostic=None):
     """Emit a machine-readable target-3 preflight failure before exiting.
 
     Scope-plan, relation-closure, and calibration validation happens before
@@ -149,10 +180,7 @@ def fail_building_preprocess(code, message):
     print(
         "BUILDING_PREPROCESS_FAILURE:"
         + json.dumps(
-            {
-                "code": code,
-                "message": str(message)[:1024],
-            },
+            building_failure_payload(code, message, diagnostic),
             sort_keys=True,
             separators=(",", ":"),
         ),
@@ -178,13 +206,15 @@ def fail_generic_geometry(error):
 
 
 def fail_poi(error):
+    diagnostic = error.diagnostic() if isinstance(error, MapFormatError) else None
     print(
         "POI_FAILURE:"
         + json.dumps(
-            {
-                "code": getattr(error, "code", "poi_artifact_validation_failed"),
-                "message": str(error)[:1024],
-            },
+            building_failure_payload(
+                getattr(error, "code", "poi_artifact_validation_failed"),
+                error,
+                diagnostic,
+            ),
             sort_keys=True,
             separators=(",", ":"),
         ),
@@ -321,6 +351,19 @@ if args.scope_plan:
             flush=True,
         )
 
+incomplete_building_relations = None
+if args.source_index_manifest:
+    # The index, not this run's conversion, is what knows them: a chunk assembled
+    # from cached blocks never sees the relations again.
+    if scope_plan is None:
+        fail_building_preprocess("building_scope_policy_invalid", "source index requires a scope plan")
+    try:
+        incomplete_building_relations = BuildingSourceIndex.from_manifest(
+            args.source_index_manifest, validate_database=False
+        ).incomplete_relation_report(output_bounds_e7(scope_plan))
+    except BuildingSourceIndexError as exc:
+        fail_building_preprocess(exc.code, str(exc))
+
 x_positions = range(area_min_x, area_max_x, 4096)
 y_positions = range(area_min_y, area_max_y, 4096)
 block_positions = tuple(
@@ -362,6 +405,35 @@ print("  Step 1/5 reading lines files")
 lines = json.load( open( LINES_INPUT_FILE, "r"))
 print("  Step 2/5 reading polygons files")
 polygons = json.load( open( POLYGONS_INPUT_FILE, "r"))
+building_source_polygons = polygons["features"]
+poi_only_polygons = []
+if os.path.isfile(RELATION_OUTERS_INPUT_FILE):
+    # Areas GDAL reported only through a relation that says something else
+    # rejoin the polygon layer under their own way identity.
+    with open(RELATION_OUTERS_INPUT_FILE, "r") as outers_file:
+        relation_outers = json.load(outers_file)["features"]
+    with open(f"{args.geojson_prefix}_building_relations.json", "r") as relations_file:
+        outer_relations = relation_outer_ways(json.load(relations_file))
+    restored_outers = lost_relation_outers(
+        polygons["features"], relation_outers, outer_relations
+    )
+    building_source_polygons = polygons["features"] + restored_outers.areas
+    polygons["features"] = building_source_polygons + restored_outers.not_building
+    poi_only_polygons = restored_outers.poi_only
+    print(
+        "RELATION_OUTERS:"
+        + json.dumps(
+            {
+                "candidates": len(relation_outers),
+                "restoredAreas": len(restored_outers.areas)
+                + len(restored_outers.not_building),
+                "restoredPois": len(poi_only_polygons),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ),
+        flush=True,
+    )
 points = {"features": []}
 if includes_pois:
     print("  Step 2/5 reading points file")
@@ -408,7 +480,7 @@ if includes_pois:
         poi_config = load_poi_config(CONF_POIS)
         poi_records, poi_stats = prepare_pois(
             points["features"],
-            polygons["features"],
+            polygons["features"] + poi_only_polygons,
             poi_config,
             selection_geometry=(selection_geometry if apply_selection_mask else None),
             emitted_blocks=block_positions,
@@ -437,6 +509,71 @@ building_cache_generation_seconds = 0.0
 # block loop; cache workers fold their counts in under the lock.
 geometry_diagnostics = {}
 geometry_diagnostics_lock = threading.Lock()
+def report_building_block_fit(report):
+    """Print how this run fitted an over-limit block (tier, coalescing).
+
+    The coalescing counters also stay in the block's stats, and a dense block
+    is recognisable from its record and point counts, so cache hits keep
+    reporting both through BUILDING_STATS.
+    """
+    print(
+        "BUILDING_BLOCK_FIT:"
+        + json.dumps(report, sort_keys=True, separators=(",", ":")),
+        flush=True,
+    )
+
+
+def densest_blocks_first(buildings, positions):
+    """Order blocks by how many building footprints reach them, densest first.
+
+    The output does not depend on this order: each block is encoded on its own
+    and stored by position. Starting with the densest blocks surfaces a
+    deterministic per-block limit failure at the start of the cache pass
+    instead of after every other block of the chunk has been encoded.
+    """
+    positions = list(positions)
+    geometries = [
+        building.geometry
+        for building in buildings
+        if building.resolved is not None and (building.extrude or building.flat_base)
+    ]
+    if len(positions) < 2 or not geometries:
+        return positions
+    tree = STRtree(geometries)
+    counts = {
+        position: len(
+            tree.query(box(position[0], position[1], position[0] + 4096, position[1] + 4096))
+        )
+        for position in positions
+    }
+    return sorted(positions, key=lambda position: (-counts[position], position))
+
+
+def fit_block_buildings(records, stats, min_x, min_y):
+    records, stats, report, pages = fit_block_building_records(
+        records,
+        stats,
+        allow_pages=args.building_pages,
+        allow_dense=args.allow_dense_building_blocks,
+        min_x=min_x,
+        min_y=min_y,
+    )
+    if report is not None:
+        report_building_block_fit(report)
+    return records, stats, pages
+
+
+def encode_block_buildings(records, pages):
+    """Return (stored section, metadata) for a block's building payload.
+
+    A paged block stores its FMD1 sidecar bytes; any other block stores its
+    FMB v4 building section. The metadata totals cover every record.
+    """
+    if pages is not None:
+        return encode_building_pages(pages)
+    return encode_building_section(
+        records, allow_dense=args.allow_dense_building_blocks
+    )
 if includes_buildings:
     rules_path = os.path.join(os.path.dirname(__file__), "..", "conf", "building_height_rules.yaml")
     building_rules, building_rules_sha256 = load_rules(rules_path)
@@ -635,7 +772,7 @@ if includes_buildings:
             building_normalization_started = time.perf_counter()
             buildings, building_report, _ = prepare_buildings(
                 collect_building_features(
-                    polygons["features"],
+                    building_source_polygons,
                     lines["features"],
                     relation_index,
                 ),
@@ -686,9 +823,15 @@ if includes_buildings:
                         merge_geometry_diagnostics(
                             geometry_diagnostics, block_diagnostics
                         )
-                    section, section_metadata = encode_building_section(
-                        records, allow_dense=args.allow_dense_building_blocks
-                    )
+                    try:
+                        records, block_stats, pages = fit_block_buildings(
+                            records, block_stats, min_x, min_y
+                        )
+                        section, section_metadata = encode_block_buildings(
+                            records, pages
+                        )
+                    except MapFormatError as exc:
+                        raise exc.with_block(min_x, min_y)
                     if (
                         section_metadata["buildings"] != block_stats["recordCount"]
                         or section_metadata["buildingPoints"]
@@ -716,24 +859,34 @@ if includes_buildings:
             with ThreadPoolExecutor(max_workers=worker_count) as executor:
                 futures = [
                     executor.submit(materialize_building_block, position)
-                    for position in missing_building_blocks
+                    for position in densest_blocks_first(
+                        buildings, missing_building_blocks
+                    )
                 ]
-                for future in as_completed(futures):
-                    position, entry = future.result()
-                    building_block_cache_entries[position] = entry
-                    building_cache_report[
-                        "builtCount" if entry.outcome == "built" else "raceHitCount"
-                    ] += 1
-                    building_cache_report["lockWaitMilliseconds"] += max(
-                        0,
-                        int(round(entry.lock_wait_seconds * 1000)),
-                    )
-                    completed += 1
-                    publish_preprocess_progress(
-                        "building_cache_generation",
-                        completed,
-                        len(missing_building_blocks),
-                    )
+                try:
+                    for future in as_completed(futures):
+                        position, entry = future.result()
+                        building_block_cache_entries[position] = entry
+                        building_cache_report[
+                            "builtCount" if entry.outcome == "built" else "raceHitCount"
+                        ] += 1
+                        building_cache_report["lockWaitMilliseconds"] += max(
+                            0,
+                            int(round(entry.lock_wait_seconds * 1000)),
+                        )
+                        completed += 1
+                        publish_preprocess_progress(
+                            "building_cache_generation",
+                            completed,
+                            len(missing_building_blocks),
+                        )
+                except BaseException:
+                    # A block limit failure is deterministic. Cancel the
+                    # queued blocks instead of encoding the rest of the chunk
+                    # before reporting it; running blocks finish normally.
+                    for pending in futures:
+                        pending.cancel()
+                    raise
             building_cache_generation_seconds = (
                 time.perf_counter() - cache_generation_started
             )
@@ -751,7 +904,11 @@ if includes_buildings:
         print(
             "BUILDING_PREPROCESS_FAILURE:"
             + json.dumps(
-                {"code": code, "message": str(exc)},
+                building_failure_payload(
+                    code,
+                    exc,
+                    exc.diagnostic() if isinstance(exc, MapFormatError) else None,
+                ),
                 sort_keys=True,
                 separators=(",", ":"),
             ),
@@ -778,7 +935,7 @@ normalization_seconds = time.perf_counter() - normalization_started
 print("Applying styles")
 # apply styles
 lines = style_features( lines, styles) # styled_lines
-polygons = style_features( polygons, styles) # styled_polygons
+polygons = order_areas_for_drawing( style_features( polygons, styles)) # styled_polygons
 if includes_buildings:
     polygons = [
         feature
@@ -836,6 +993,18 @@ building_totals = {
     "inheritedHeightCount": 0,
     "localMedianHeightCount": 0,
     "classDefaultHeightCount": 0,
+    # Blocks whose records were coalesced to fit the per-block limits,
+    # whether encoded by this run or read back from the block cache.
+    "coalescedBlockCount": 0,
+    "coalescedRecordCount": 0,
+    "coalescedSourceRecordCount": 0,
+    # Blocks above the standard reader limits (dense tier, newer readers only).
+    "denseBlockCount": 0,
+    # Blocks stored as FMD1 building pages (readers with building-pages).
+    "pagedBlockCount": 0,
+    "buildingPageCount": 0,
+    "buildingPageBytes": 0,
+    "maximumBlockPages": 0,
 }
 
 building_block_encoding_started = (
@@ -851,7 +1020,7 @@ for init_x, init_y in progress.track(block_positions):
         # print("init_x, init_y", init_x, init_y)
         min_x = init_x & (~mapblock_mask)
         min_y = init_y & (~mapblock_mask)
-        mapblock_bbox = box( min_x, min_y, min_x + mapblock_mask, min_y + mapblock_mask + 1) # we add 1 in max_y to compensate rounding errors when rendering
+        mapblock_bbox = box(min_x, min_y, min_x + 4096, min_y + 4096)  # neighbours share their edge
         building_block_bbox = box(min_x, min_y, min_x + 4096, min_y + 4096)
 
         # clip features to the block area
@@ -871,6 +1040,7 @@ for init_x, init_y in progress.track(block_positions):
             fail_generic_geometry(exc)
         clipped_buildings = []
         building_block_stats = {}
+        building_pages = None
         cached_building_block = None
         if includes_buildings:
             cached_building_block = building_block_cache_entries.get(
@@ -886,6 +1056,14 @@ for init_x, init_y in progress.track(block_positions):
                     min_y,
                     geometry_diagnostics=geometry_diagnostics,
                 )
+                try:
+                    clipped_buildings, building_block_stats, building_pages = (
+                        fit_block_buildings(
+                            clipped_buildings, building_block_stats, min_x, min_y
+                        )
+                    )
+                except MapFormatError as exc:
+                    fail_building_preprocess(exc.code, exc, exc.diagnostic())
         building_record_count = building_block_stats.get("recordCount", 0)
         poi_block_records = poi_records_by_block.get((min_x, min_y), ())
         if (
@@ -931,8 +1109,6 @@ for init_x, init_y in progress.track(block_positions):
             )
             debug_images_rendered += 1
 
-        # TODO: order features by z_order, first the ones to be drawn below the others
-        
         # ASCII VERSION (.fmp)
         if args.renderer_format == 1:
           with open( f"{file_name}.fmp", "w", encoding='ascii') as file:
@@ -968,7 +1144,15 @@ for init_x, init_y in progress.track(block_positions):
             "font_builder": font_builder,
             "allow_dense_buildings": args.allow_dense_building_blocks,
         }
-        if cached_building_block is not None:
+        building_page_bytes = None
+        if cached_building_block is not None and building_block_stats.get(
+            "buildingPageCount"
+        ):
+            # A paged block keeps every building in its FMD1 sidecar and an
+            # empty building section in the block itself.
+            building_page_bytes = cached_building_block.section
+            fmb_kwargs["building_records"] = []
+        elif cached_building_block is not None:
             fmb_kwargs.update(
                 {
                     "building_section": cached_building_block.section,
@@ -979,25 +1163,84 @@ for init_x, init_y in progress.track(block_positions):
                     },
                 }
             )
+        elif building_pages is not None:
+            try:
+                building_page_bytes, _ = encode_building_pages(building_pages)
+            except MapFormatError as exc:
+                fail_building_preprocess(
+                    exc.code, exc.with_block(min_x, min_y), exc.diagnostic()
+                )
+            fmb_kwargs["building_records"] = []
         elif includes_buildings:
             fmb_kwargs["building_records"] = clipped_buildings
         if includes_pois:
             fmb_kwargs["poi_records"] = [record.encoded() for record in poi_block_records]
         try:
-            block_metadata = write_fmb(
-                f"{file_name}.fmb",
-                clipped_polygons,
-                clipped_lines,
-                min_x,
-                min_y,
-                **fmb_kwargs,
-            )
+            try:
+                block_metadata = write_fmb(
+                    f"{file_name}.fmb",
+                    clipped_polygons,
+                    clipped_lines,
+                    min_x,
+                    min_y,
+                    **fmb_kwargs,
+                )
+            except MapFormatError as exc:
+                # Base features and buildings together can exceed the block
+                # byte limit even when the buildings alone fit. Moving the
+                # buildings into pages frees the block for its base features.
+                if not (
+                    args.building_pages
+                    and exc.subtype == LIMIT_SUBTYPE_BLOCK_BYTES
+                    and building_page_bytes is None
+                    and building_record_count > 0
+                ):
+                    raise
+                page_records = (
+                    clipped_buildings
+                    if cached_building_block is None
+                    else decode_building_section(cached_building_block.section)
+                )
+                building_pages = page_building_records(
+                    page_records, min_x=min_x, min_y=min_y
+                )
+                building_page_bytes, _ = encode_building_pages(building_pages)
+                building_block_stats = {
+                    **building_block_stats,
+                    "buildingPageCount": len(building_pages),
+                }
+                fmb_kwargs.pop("building_section", None)
+                fmb_kwargs.pop("building_metadata", None)
+                fmb_kwargs["building_records"] = []
+                report_building_block_fit(
+                    {
+                        "blockMinX": int(min_x),
+                        "blockMinY": int(min_y),
+                        "tier": "paged",
+                        "reason": "block_bytes",
+                        "recordsBefore": building_record_count,
+                        "recordsAfter": building_record_count,
+                        "pageCount": len(building_pages),
+                    }
+                )
+                block_metadata = write_fmb(
+                    f"{file_name}.fmb",
+                    clipped_polygons,
+                    clipped_lines,
+                    min_x,
+                    min_y,
+                    **fmb_kwargs,
+                )
         except MapFormatError as exc:
+            exc.with_block(min_x, min_y)
             if getattr(exc, "code", "").startswith("poi_"):
                 fail_poi(exc)
             if not includes_buildings:
                 raise
-            fail_building_preprocess(exc.code, exc)
+            fail_building_preprocess(exc.code, exc, exc.diagnostic())
+        if building_page_bytes is not None:
+            with open(f"{file_name}.fmd", "wb") as file:
+                file.write(building_page_bytes)
         fmb_writing_seconds += time.perf_counter() - block_write_started
         if font_builder is not None:
             label_totals["blocks"] += 1
@@ -1021,6 +1264,28 @@ for init_x, init_y in progress.track(block_positions):
                 "localMedianHeightCount", "classDefaultHeightCount",
             ):
                 building_totals[key] += building_block_stats[key]
+            if building_page_bytes is not None:
+                page_count = building_block_stats["buildingPageCount"]
+                building_totals["blockBytes"] += len(building_page_bytes)
+                building_totals["pagedBlockCount"] += 1
+                building_totals["buildingPageCount"] += page_count
+                building_totals["buildingPageBytes"] += len(building_page_bytes)
+                building_totals["maximumBlockPages"] = max(
+                    building_totals["maximumBlockPages"], page_count
+                )
+            elif (
+                building_block_stats["recordCount"] > MAX_BLOCK_BUILDINGS
+                or building_block_stats["pointCount"] > MAX_BUILDING_POINTS
+            ):
+                building_totals["denseBlockCount"] += 1
+            if building_block_stats.get("coalescedRecordCount"):
+                building_totals["coalescedBlockCount"] += 1
+                building_totals["coalescedRecordCount"] += building_block_stats[
+                    "coalescedRecordCount"
+                ]
+                building_totals["coalescedSourceRecordCount"] += (
+                    building_block_stats["coalescedSourceRecordCount"]
+                )
             building_totals["maximumBlockRecords"] = max(
                 building_totals["maximumBlockRecords"],
                 building_block_stats["recordCount"],
@@ -1073,6 +1338,8 @@ if includes_buildings:
     for key, value in building_report.items():
         if key not in building_totals:
             building_totals[key] = value
+    if incomplete_building_relations is not None:
+        building_totals["incompleteRelations"] = incomplete_building_relations
     building_totals["complexity"] = building_complexity
     building_totals["rulesSha256"] = building_rules_sha256
     if building_cache_report is not None:

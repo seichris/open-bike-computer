@@ -28,6 +28,7 @@ private struct SocialHubContent: View {
 
     var body: some View {
         List {
+            StravaProfileSection(signedIn: store.session.state == .signedIn)
             if store.session.state == .unavailable {
                 Section { Text("Your account could not be initialized. Reopen Bicino to try again. Navigation and private workouts are still available.") }
             } else if store.session.state == .restoring {

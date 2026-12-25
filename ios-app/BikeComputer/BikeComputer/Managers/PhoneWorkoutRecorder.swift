@@ -556,6 +556,16 @@ final class PhoneWorkoutRecorder: NSObject, PhoneWorkoutRecording {
                             to: builder, healthStore: healthStore, endDate: endDate ?? Date()
                         )
                         cyclingMetricsWriteFailed = cyclingMetricsWriteFailed || !exported
+                        // Whether route points were saved, for Strava upload.
+                        await WorkoutRouteRecordedMark.write(
+                            WorkoutAssociatedRoutePolicy.routeStatus(
+                                hasRouteBuilder: routeBuilder != nil,
+                                insertedPointCount: insertedRoutePoints,
+                                routeSavingFailed: routeWriteFailed,
+                                mayContainExistingRouteData: recoveredRoute
+                            ),
+                            to: builder
+                        )
                         // Set before calling out: a failed/ambiguous completion
                         // is reconciled, not blindly retried or rebuilt.
                         var attempted = self.record ?? record

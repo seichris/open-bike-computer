@@ -200,6 +200,23 @@ assert "CONFIG_LWIP_IPV6=n" in waveshare_sdkconfig
 assert "CONFIG_LWIP_IPV4_NAPT=n" in waveshare_sdkconfig
 
 
+def assert_upload_receive_window(sdkconfig: str, context: str) -> None:
+    """The upload window must fit the driver's buffers and lwIP's mailbox."""
+    def value(name: str) -> int:
+        return int(re.search(rf"^\s*{name}=(\d+)$", sdkconfig, re.MULTILINE).group(1))
+
+    segments, remainder = divmod(value("CONFIG_LWIP_TCP_WND_DEFAULT"), 1436)
+    assert remainder == 0 and segments == 22, context
+    assert value("CONFIG_LWIP_TCP_RECVMBOX_SIZE") >= segments + 2, context
+    wifi_runtime = (project_dir / "lib/firmware_update/device_wifi_runtime.cpp").read_text(
+        encoding="utf-8")
+    dynamic = int(re.search(r"dynamic_rx_buf_num = (\d+);", wifi_runtime).group(1))
+    assert dynamic >= segments + 8, context
+
+
+assert_upload_receive_window(waveshare_sdkconfig, "waveshare_common")
+
+
 # Production-slot profiles (both *_PRODUCTION environments and everything that
 # extends them) compile ESP_LOGx out; every other profile keeps the Arduino
 # default so diagnostics serial output is unchanged.
@@ -232,6 +249,7 @@ for section in config.sections():
     if not section.startswith("env:WAVESHARE_AMOLED_"):
         continue
     sdk = inherited_option(section, "custom_sdkconfig")
+    assert_upload_receive_window(sdk, section)
     if section in production_log_profiles:
         # The Arduino default member must be switched off explicitly, or the
         # choice keeps CONFIG_LOG_DEFAULT_LEVEL=1 (measured: identical image).
@@ -423,7 +441,18 @@ expected_targets = {
     "env:WAVESHARE_AMOLED_206_PRODUCTION": "WAVESHARE_AMOLED_206",
 }
 
+media_hooks = {
+    "-DBICINO_MEDIA_HOOKS=1",
+    "-Wl,--wrap=ble_gap_enc_event",
+    "-Wl,--wrap=ble_gap_repeat_pairing_event",
+    "-Wl,--wrap=ble_store_write_our_sec",
+    "-Wl,--wrap=ble_store_write_peer_sec",
+}
+for environment in ("env:WAVESHARE_AMOLED_175_GNSS_PRODUCTION", "env:WAVESHARE_EPAPER_397_PRODUCTION"):
+    assert media_hooks.isdisjoint(inherited_option(environment, "build_flags").split()), environment
+
 for environment, target in expected_targets.items():
+    assert media_hooks.issubset(inherited_option(environment, "build_flags").split()), environment
     assert inherited_option(environment, "custom_firmware_target") == target
     base = diagnostic_profiles[environment.replace("_PRODUCTION", "")][0]
     assert config.get(environment, "extends") == base

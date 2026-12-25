@@ -30,6 +30,21 @@ polyline[polylineCount]
   points                    pointCount * (i16 x, i16 y)
 ```
 
+### Area rings
+
+An area has one ring, filled by the even-odd rule. An area with holes stores
+them in that ring: from a vertex, the ring walks a straight bridge to a vertex
+of the hole, around the hole, and back over the same bridge. Bridges can chain
+from hole to hole. Walked once in each direction, a bridge encloses nothing, so
+readers need no special case, but their edge rounding must not depend on the
+direction of an edge.
+
+Areas are stored in drawing order: a reader must fill them in ascending index
+order, or an area can cover one stored after it. An area whose bounds reach the
+block edge (0 or 4096) can be part of a larger one, so a reader must not judge
+its size when it leaves out small areas. The producer limits a ring to 8192
+points and splits larger areas.
+
 Coordinates are projected metres relative to the block origin.
 
 ## Extension directory

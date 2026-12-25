@@ -33,6 +33,7 @@ def identity():
         "geometryBufferMeters": 256,
         "relationRetryBufferMeters": 512,
         "maxGeometryBufferMeters": 2048,
+        "extractionAlgorithmVersion": 2,
         "normalizationAlgorithmVersion": 2,
         "blockEncodingAlgorithmVersion": 2,
         "geometryEngine": {"name": "shapely", "version": "2.0.7"},

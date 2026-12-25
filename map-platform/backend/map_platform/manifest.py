@@ -11,7 +11,9 @@ from typing import Any
 
 from .building_scope import nearby_output_blocks
 from .map_artifact_validation import (
+    building_page_paths,
     summarize_fmb_buildings,
+    validate_fmd1,
     validate_fmb5,
     validate_fmb6,
     summarize_fmb6_pois,
@@ -44,10 +46,14 @@ from .topography_artifacts import (
 
 ALLOWED_PACK_FILE_RE = re.compile(
     r"VECTMAP/[A-Za-z0-9._-]+/(?:"
-    r"[A-Za-z0-9+._-]+/[A-Za-z0-9+._-]+\.fm[bpeh]|"
+    r"[A-Za-z0-9+._-]+/[A-Za-z0-9+._-]+\.fm[bpehd]|"
     r"assets/(?:street-labels\.fma|nearby-pois\.fpi))"
 )
 DENSE_BUILDING_MIN_FIRMWARE = (0, 3, 5)
+# First firmware with the FMD1 building-page reader. The building-pages
+# reader feature (derived from the .fmd files) is the precise install gate;
+# the floor keeps older firmware from even being offered such a map.
+BUILDING_PAGES_MIN_FIRMWARE = (0, 3, 8)
 MAX_PACK_MAP_ID_BYTES = 64
 MAX_PACK_PATH_COMPONENT_BYTES = 64
 MAX_PACK_RELATIVE_PATH_BYTES = 202
@@ -205,6 +211,7 @@ def build_manifest(
     topography: dict[str, Any] | None = None,
     compatibility: dict[str, int] | None = None,
     allow_dense_buildings: bool = False,
+    allow_building_pages: bool = False,
 ) -> dict[str, Any]:
     map_id = job.map_id or stable_map_id(job)
     files = collect_map_files(map_root, map_id)
@@ -240,12 +247,25 @@ def build_manifest(
     dense_buildings = validate_renderer_artifacts(
         map_root, map_id, files, format_version,
         allow_dense_buildings=allow_dense_buildings,
+        allow_building_pages=allow_building_pages,
     )
+    building_pages = bool(building_page_paths(file_paths))
     firmware_version = str(job.request.get("target", {}).get("firmwareVersion", "0.0.0"))
-    if dense_buildings:
-        # Older readers reject a dense block even though the wire layout and
-        # renderer target are unchanged. Require the new reader before upload.
-        version_parts = DENSE_BUILDING_MIN_FIRMWARE
+    reader_floor = max(
+        [
+            floor
+            for floor, required in (
+                (DENSE_BUILDING_MIN_FIRMWARE, dense_buildings),
+                (BUILDING_PAGES_MIN_FIRMWARE, building_pages),
+            )
+            if required
+        ],
+        default=None,
+    )
+    if reader_floor is not None:
+        # Older readers reject a dense block or building pages. Require the
+        # new reader before upload.
+        version_parts = reader_floor
         if re.fullmatch(r"(0|[1-9][0-9]{0,9})(\.(0|[1-9][0-9]{0,9})){2}", firmware_version):
             requested_parts = tuple(int(part) for part in firmware_version.split("."))
             if all(part <= 0xFFFFFFFF for part in requested_parts):
@@ -297,7 +317,7 @@ def build_manifest(
     build_identity = build_identity_manifest(job, building_preprocessing)
     if build_identity is not None:
         manifest["buildIdentity"] = build_identity
-    if compatibility is not None and not dense_buildings:
+    if compatibility is not None and not dense_buildings and not building_pages:
         # Signed with the content, so every copy and reader sees the same
         # durable-contract classification; see map_compatibility.py.
         manifest["compatibility"] = dict(compatibility)
@@ -312,7 +332,7 @@ def build_manifest(
             [
                 map_root / entry["path"]
                 for entry in files
-                if entry["path"].endswith(".fmb")
+                if entry["path"].endswith((".fmb", ".fmd"))
             ],
             format_version,
             allow_dense_buildings=allow_dense_buildings,
@@ -406,12 +426,18 @@ def build_manifest(
             for entry in files
             if entry["path"].endswith(".fmb")
         ]
+        paged_building_records = sum(
+            validate_fmd1((map_root / entry["path"]).read_bytes()).building_records
+            for entry in files
+            if entry["path"].endswith(".fmd")
+        )
         if (
             sum(value.contour_records for value in block_metadata)
             != topography["recordCount"]
             or sum(value.contour_points for value in block_metadata)
             != topography["pointCount"]
             or sum(value.building_records for value in block_metadata)
+            + paged_building_records
             != topography["buildingCount"]
             or any(
                 value.contour_intervals

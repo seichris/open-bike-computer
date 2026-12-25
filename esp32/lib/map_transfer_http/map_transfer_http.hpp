@@ -146,6 +146,7 @@ private:
   uint8_t libraryRetryStreak_ = 0;
   void scheduleLibraryRetry(uint32_t baseMs);
   void discardIdleLibraryRefreshLocked(const char *code);
+  void queueLibraryRefreshLocked();
   bool libraryShuttingDown_ = false;
   bool libraryRetryPending();
   uint64_t libraryAutomaticBlock_ = 0;
@@ -155,10 +156,30 @@ private:
   std::string libraryCoveringSession_, libraryCoverageSelection_;
   size_t libraryPageOffset_ = 0;
   int32_t libraryLatitudeE7_ = 0, libraryLongitudeE7_ = 0;
+  // These require the state lock.
+  bool libraryActionSubmittedLocked() const {
+    return librarySubmitted_ && !libraryFileCheckSubmitted_;
+  }
+  bool libraryFilesUncheckedLocked() const;
+  bool libraryWorkQueuedLocked() const;
+  const InstalledMap *shownLibraryMapLocked() const;
+  bool libraryContentsDueLocked() const;
+  bool libraryFallbackDueLocked() const;
+  void handOffLibrarySelectionLocked(const ActiveMapSelection &selected,
+                                     bool contentsPending, const std::string &commandID);
+  void clearLibraryHandoffLocked();
+  void releaseLibraryChecks();
+  void dropLibraryFileCheckLocked();
+  void recheckLibraryMapLocked(const std::string &session);
   void submitLibraryTask();
   static void libraryTask(void *context);
   static void ownedLibraryTask(void *context, const char *, bool);
   void executeLibraryTask();
+  void executeLibraryFileCheck();
+  void finishLibraryFileCheck(const std::string &session, InstalledMap *found);
+  void resumeLibraryContentsCheck(const MapTransferInstaller::InventoryYield &shouldYield);
+  void executeLibraryFallback();
+  std::vector<InstalledMap> knownLibraryMaps(bool *saved = nullptr) const;
   void recoverLibraryTask(const char *code);
   std::string selectionOperationID(const ActiveMapSelection &selected) const;
   mutable operation::AdmissionFence operationAdmission_;
@@ -255,6 +276,17 @@ private:
   MapTransferInstaller::InventoryYield inventoryYield_ = nullptr;
   std::unique_ptr<MapTransferInstaller::LibraryScan> libraryScan_;
   bool libraryNeedsNextSlice_ = false;
+  // The payload-file check behind an already published list. While its slice
+  // is submitted it holds librarySubmitted_ too, but no action waits for it.
+  std::unique_ptr<MapTransferInstaller::LibraryFileCheck> libraryFileCheck_;
+  // The full read of the shown map, in the same slices after the size check.
+  std::unique_ptr<MapTransferInstaller::ContentsCheck> libraryContentsCheck_;
+  // A damaged map that stays selected because nothing intact came before it.
+  std::string libraryNoFallbackSession_;
+  bool libraryFileCheckSubmitted_ = false;
+  bool libraryFileCheckStale_ = false; // Its slice must drop what it has read.
+  bool libraryRefreshOwed_ = false;
+  bool libraryIndexSaved_ = false; // Storage worker only.
   std::string libraryScanPolicyError_;
   firmware_update::DeviceOperationOwner *operationOwner_ = nullptr;
   RollbackKind rollbackKind_ = RollbackKind::None;
@@ -275,6 +307,14 @@ private:
       const device_transfer::HttpRequest &request) override;
   bool handleInstallStream(const device_transfer::HttpRequest &request,
                            device_transfer::TransferClient &client);
+  // Lowest internal memory seen while one upload was running.
+  struct StreamMemoryLow {
+    size_t freeBytes = SIZE_MAX;
+    size_t largestBytes = SIZE_MAX;
+    void sample();
+  };
+  void recordStreamTiming(const MapStreamInstallSnapshot &snapshot,
+                          const StreamMemoryLow &memory, uint64_t networkBytes);
   void handleStatus(device_transfer::TransferClient &client);
   bool sendJson(device_transfer::TransferClient &client, int status, const std::string &body);
   void sendError(device_transfer::TransferClient &client, int status, const std::string &code,

@@ -623,11 +623,13 @@ nonisolated enum BikeMapStreamArtifactValidator {
     private static let maximumBlockBytes = 2 * 1024 * 1024
     private static let maximumFontAssetBytes = 16 * 1024 * 1024
     private static let maximumPOIIndexBytes = 16 + 32 * 16_384
+    /// FMD1 building pages of one crowded block (docs/fmd-building-pages.md).
+    private static let maximumBuildingPagesBytes = 16 * 1024 * 1024
     private static let ioChunkBytes = 64 * 1024
     private static let lowercaseSHA256Pattern = "^[0-9a-f]{64}$"
     private static let safeMapIDPattern = "^[A-Za-z0-9._-]+$"
     private static let mapPathPattern =
-        "^VECTMAP/[A-Za-z0-9._-]+/(?:[A-Za-z0-9+._-]+/[A-Za-z0-9+._-]+\\.fm[bpeh]|assets/(?:street-labels\\.fma|nearby-pois\\.fpi))$"
+        "^VECTMAP/[A-Za-z0-9._-]+/(?:[A-Za-z0-9+._-]+/[A-Za-z0-9+._-]+\\.fm[bpehd]|assets/(?:street-labels\\.fma|nearby-pois\\.fpi))$"
 
     struct Manifest: Decodable {
         struct Producer: Decodable {
@@ -917,6 +919,9 @@ nonisolated enum BikeMapStreamArtifactValidator {
         if manifest.files.contains(where: { $0.path.hasSuffix(".fmh") }) {
             manifestFeatures.insert("fine-hillshade")
         }
+        if manifest.files.contains(where: { $0.path.hasSuffix(".fmd") }) {
+            manifestFeatures.insert("building-pages")
+        }
         let derivedReaderRequirements = OfflineMapReaderRequirements(
             schemaVersion: 1,
             streamFormat: artifact.format,
@@ -1148,10 +1153,18 @@ nonisolated enum BikeMapStreamArtifactValidator {
                 "VECTMAP/\(manifest.mapId)/assets/street-labels.fma"
             let isPOIIndex = file.path ==
                 "VECTMAP/\(manifest.mapId)/assets/nearby-pois.fpi"
+            let isBuildingPages = file.path.hasSuffix(".fmd")
             guard file.bytes > 0,
                   file.bytes <= Int64(isFontAsset ? maximumFontAssetBytes :
-                    (isPOIIndex ? maximumPOIIndexBytes : maximumBlockBytes)) else {
+                    (isPOIIndex ? maximumPOIIndexBytes :
+                        (isBuildingPages ? maximumBuildingPagesBytes : maximumBlockBytes))) else {
                 throw BikeMapStreamFormatError.invalidManifest("map file size is invalid")
+            }
+            if isBuildingPages {
+                guard (3...5).contains(manifest.target.formatVersion),
+                      paths.contains(String(file.path.dropLast(4)) + ".fmb") else {
+                    throw BikeMapStreamFormatError.invalidManifest("building pages require their 3D-building block")
+                }
             }
             if file.path.hasSuffix(".fmh") {
                 let stem = String(file.path.dropLast(4))
@@ -1407,6 +1420,10 @@ nonisolated enum BikeMapStreamArtifactValidator {
                 throw BikeMapStreamFormatError.invalidManifest(
                     "binary map block version does not match its target"
                 )
+            }
+        } else if path.hasSuffix(".fmd") {
+            guard (3...5).contains(rendererFormatVersion), prefix == Data("FMD1".utf8) else {
+                throw BikeMapStreamFormatError.invalidManifest("building pages header does not match its target")
             }
         } else if path.hasSuffix(".fma") && prefix != Data("FMA1".utf8) {
             throw BikeMapStreamFormatError.invalidManifest(

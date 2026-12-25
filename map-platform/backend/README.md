@@ -38,7 +38,10 @@ contract and operating procedure.
 - Fail-closed exact-pack and contained bounding-box block reuse, keyed by the
   actual cached PBF snapshot and immutable worker identity.
 - Installation-authenticated saved-map names and successful-download receipts,
-  plus a redacted admin inventory at `GET /v1/admin/maps`.
+  plus a redacted admin inventory at `GET /v1/admin/maps`. Receipts are
+  idempotent by `receiptId`: replaying an accepted receipt returns 200 even
+  after the job expires, and a new receipt for a job that is not ready returns
+  409 with `detail.code = "map_job_not_ready"` and the job `status`.
 - Durable map-build timing records and p50/p95 summaries at the admin-only
   `GET /v1/admin/map-monitoring` endpoint. Worker completion logs emit the same
   timing data as structured JSON for Coolify log search.
@@ -98,6 +101,12 @@ refresh token: it authenticates these endpoints with its existing Bicino
 installation credential, and the backend owns OAuth and provider traffic. For
 route import no athlete token reaches the app either; [ride upload](#strava-ride-upload)
 is the one exception.
+
+`GET /v1/integrations/strava/profile?authorizationId=…` looks up the current
+athlete only for a confirmed sign-in on this installation. It returns the
+authorization ID and optional Strava username or display name for the local
+Profile screen. No profile fields are persisted or shared with other riders.
+Older deployments can omit this endpoint without affecting uploads or imports.
 
 `GET /v1/integrations/strava/routes?page=N` uses the encrypted connection's
 athlete ID and access token to request 200 routes at a time from Strava. Its

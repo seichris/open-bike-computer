@@ -18,10 +18,13 @@
 
 // One-shot failure, armed only at the label-validation boundary below.
 static size_t rejectAllocationSize = 0;
+static bool rejectWorkspace = false; // The next allocation of 16 KiB or more.
 static unsigned rejectedAllocations = 0;
 void *operator new(size_t size) {
-  if (rejectAllocationSize != 0 && size == rejectAllocationSize) {
+  if ((rejectAllocationSize != 0 && size == rejectAllocationSize) ||
+      (rejectWorkspace && size >= 16U * 1024U)) {
     rejectAllocationSize = 0;
+    rejectWorkspace = false;
     ++rejectedAllocations;
     throw std::bad_alloc();
   }
@@ -34,6 +37,7 @@ void operator delete(void *memory) noexcept { std::free(memory); }
 void operator delete(void *memory, size_t) noexcept { std::free(memory); }
 #endif
 
+using map_transfer::root_state::ContentsState;
 using map_transfer::ActivationBeginResult;
 using map_transfer::ActivationStatus;
 using map_transfer::ActiveMapSelection;
@@ -491,10 +495,10 @@ static void testTargetTwoLabelContractValidation() {
   const auto exhausted = installer.validateStagedMap(
       session, parsed, [&](const map_transfer::ActivationProgress &progress) {
         if (progress.completed == progress.total && progress.total != 0)
-          rejectAllocationSize = block.size();
+          rejectWorkspace = true;
       });
   assert(rejectedAllocations == 1);
-  assert(rejectAllocationSize == 0);
+  assert(!rejectWorkspace);
   assert(!exhausted.ok && exhausted.code == "out_of_memory");
   assert(!exists(root + "/VECTMAP/active-map.json"));
   // Same transfer remains retryable after memory becomes available.
@@ -1973,6 +1977,124 @@ static void testPendingArchiveActivationSurvivesRestart() {
   assert(!afterRestart.readPendingArchiveActivation(recoveredSession));
 }
 
+static map_transfer::InstalledMap checkedMap(const MapTransferInstaller &installer,
+                                             const std::string &session) {
+  map_transfer::MapTransferInstaller::LibraryFileCheck check;
+  check.sessionId = session;
+  // Pausing before every other card read must not change the answer.
+  unsigned calls = 0;
+  const auto shouldYield = [&calls] { return calls++ % 2 == 0; };
+  auto status = installer.resumeInstalledMapCheck(check, shouldYield);
+  assert(status.code == "library_deferred");
+  while (status.code == "library_deferred")
+    status = installer.resumeInstalledMapCheck(check, shouldYield);
+  assert(status.ok);
+  return check.map;
+}
+
+// Reads one map in full, pausing before every other card read.
+static std::string contentsVerdict(const MapTransferInstaller &installer,
+                                   const std::string &session) {
+  map_transfer::MapTransferInstaller::ContentsCheck check;
+  check.sessionId = session;
+  unsigned calls = 0;
+  for (;;) {
+    const auto status = installer.resumeContentsCheck(check, [&calls] { return calls++ % 2 == 0; });
+    if (status.code != "library_deferred") return status.code;
+  }
+}
+
+// The saved index spares reads. It never adds a map that the card lacks, hides
+// one that it holds, or decides anything about the payload files.
+static void testLibraryIndex(const std::string &root,
+                             const std::vector<map_transfer::InstalledMap> &maps) {
+  MapTransferInstaller installer(root);
+  const auto path = root + "/VECTMAP/.library-index.jsonl";
+  std::vector<map_transfer::InstalledMap> index, listed;
+  assert(!installer.readLibraryIndex(index) && index.empty());
+  auto saved = maps;
+  saved[0].presentation.displayName = "S\xc3\xa3o \\ \"payloadBytes\":7,\"mapId\":\"x\"";
+  saved[1].presentation.hasBoundsE7 = false;
+  saved[1].presentation.boundsE7.fill(0);
+  saved[1].presentation.displayName.clear();
+  saved[2].signedManifestReceipt = std::string(64, 'c');
+  saved[3].available = false; saved[3].filesChecked = true;
+  assert(installer.writeLibraryIndex(saved));
+  assert(MapTransferInstaller(root).readLibraryIndex(index) && index.size() == saved.size());
+  for (size_t i = 0; i < saved.size(); ++i) {
+    assert(index[i].sameInstallation(saved[i]));
+    // A restart checks every map again, a damaged one included.
+    assert(index[i].available && !index[i].filesChecked);
+  }
+  assert(installer.writeLibraryIndex(maps) && installer.readLibraryIndex(index));
+
+  // Every directory is known: nothing is left to pause for.
+  map_transfer::MapTransferInstaller::LibraryScan scan;
+  scan.known = index;
+  const auto neverRead = []() -> bool { assert(!"a known map needs no metadata read"); return true; };
+  assert(installer.resumeMapLibrary(scan, neverRead).ok && scan.maps.size() == maps.size());
+
+  // Stale: one map is gone from the index, one from the card.
+  auto stale = index; stale.erase(stale.begin());
+  auto gone = index.back(); gone.sessionId = "zz-gone"; gone.root = "/VECTMAP/.maps/zz-gone";
+  stale.push_back(gone);
+  assert(installer.readMapLibrary(listed, stale).ok && listed.size() == maps.size());
+  for (size_t i = 0; i < maps.size(); ++i) assert(listed[i].sameInstallation(maps[i]));
+
+  // Stale metadata under a present directory is listed, but the check behind
+  // the list reports the card, and a selection with the stale receipt fails.
+  auto wrong = index; wrong[1].manifestReceipt = std::string(64, 'd');
+  assert(installer.readMapLibrary(listed, wrong).ok && !listed[1].sameInstallation(maps[1]));
+  assert(checkedMap(installer, listed[1].sessionId).sameInstallation(maps[1]));
+  assert(installer.selectInstalledMap(listed[1].sessionId, listed[1].manifestReceipt).code ==
+         "library_identity");
+  assert(installer.removeInstalledMap(listed[1].sessionId, listed[1].manifestReceipt).code ==
+         "library_identity");
+
+  // A directory that is no completed installation fails its check.
+  assert(::system(("mkdir -p " + root + "/VECTMAP/.maps/unfinished").c_str()) == 0);
+  map_transfer::MapTransferInstaller::LibraryFileCheck unfinished;
+  unfinished.sessionId = "unfinished";
+  assert(installer.resumeInstalledMapCheck(unfinished, nullptr).code == "library_manifest");
+  assert(installer.readMapLibrary(listed, index).ok && listed.size() == maps.size());
+  assert(::system(("rm -r " + root + "/VECTMAP/.maps/unfinished").c_str()) == 0);
+
+  // A damaged, truncated or future file is no index, never a shorter list.
+  std::string text = readFile(path);
+  for (const auto &bad : {std::string(), text.substr(0, text.size() - 40),
+                          text.substr(0, text.find('\n')), text + "{}\n",
+                          "{\"schemaVersion\":2" + text.substr(text.find(','))}) {
+    writeFile(path, bad);
+    assert(!installer.readLibraryIndex(index) && index.empty());
+  }
+  // A power cut at any step of a write leaves the old index, the new one or
+  // none, and the next write succeeds.
+  class IndexCut : public MapTransferInstaller {
+  public:
+    using MapTransferInstaller::MapTransferInstaller;
+    mutable int remaining = 0;
+  protected:
+    void storageMutationBoundary(const char *, const std::string &, bool) const override {
+      if (remaining-- == 0) throw 42;
+    }
+  };
+  auto shorter = maps; shorter.pop_back();
+  bool cut = true;
+  for (int step = 0; cut; ++step) {
+    assert(step < 64);
+    assert(installer.writeLibraryIndex(maps));
+    IndexCut cutting(root);
+    cutting.remaining = step;
+    cut = false;
+    try { assert(cutting.writeLibraryIndex(shorter)); } catch (int) { cut = true; }
+    if (installer.readLibraryIndex(index))
+      assert(index.size() == maps.size() || index.size() == shorter.size());
+    assert(cut || index.size() == shorter.size());
+  }
+  assert(installer.writeLibraryIndex({}) && installer.readLibraryIndex(index) && index.empty());
+  assert(::unlink(path.c_str()) == 0);
+}
+
 static void testPersistentMapLibrary() {
   const auto root = tempRoot();
   MapTransferInstaller installer(root);
@@ -2036,8 +2158,8 @@ static void testPersistentMapLibrary() {
   assert(!installer.removeInstalledMap(maps[5].sessionId, maps[5].manifestReceipt).ok);
   assert(installer.removeInstalledMap(maps[2].sessionId, maps[2].manifestReceipt).ok);
   assert(installer.readMapLibrary(maps).ok && maps.size() == 5);
-  // Resume the real filesystem scan across repeated pauses. It must keep
-  // each file size and payload contribution exactly once.
+  // Resume the real filesystem scan across repeated pauses. It must list each
+  // map exactly once, without reading any payload file.
   map_transfer::MapTransferInstaller::LibraryScan scan;
   static unsigned yieldChecks = 0;
   const auto shouldYield = [] { return ++yieldChecks % 3 == 0; };
@@ -2047,14 +2169,22 @@ static void testPersistentMapLibrary() {
     scanStatus = installer.resumeMapLibrary(scan, shouldYield);
   assert(scanStatus.ok && scan.maps.size() == maps.size());
   for (size_t i = 0; i < maps.size(); ++i) {
-    assert(scan.maps[i].sessionId == maps[i].sessionId);
-    assert(scan.maps[i].available == maps[i].available);
-    assert(scan.maps[i].payloadBytes == maps[i].payloadBytes);
+    assert(scan.maps[i].sameInstallation(maps[i]));
+    assert(scan.maps[i].available && !scan.maps[i].filesChecked);
   }
-  // Same-size corruption is deliberately invisible to cheap inventory, but
-  // must be rejected before selecting/reusing the installed payload.
+  testLibraryIndex(root, maps);
+  // Same-size corruption is deliberately invisible to the inventory and to a
+  // switch. The full read behind the switch finds it and names the way back.
   const auto corrupt = root + maps[1].root + "/+0000+0000/0.fmb";
   writeFile(corrupt, std::string(data.size(), 'x'));
+  assert(installer.selectInstalledMap(maps[1].sessionId, maps[1].manifestReceipt).ok);
+  assert(installer.contentsState(maps[1].root) == ContentsState::Pending);
+  assert(contentsVerdict(installer, maps[1].sessionId) == "library_contents_damaged");
+  assert(installer.leaveDamagedMap(maps[1].sessionId, selected).ok && selected.sessionId == "city-0");
+  assert(selected.previousSessionId == maps[1].sessionId);
+  // From then on it is listed as damaged and refused at once.
+  assert(installer.contentsState(maps[1].root) == ContentsState::Damaged);
+  assert(!checkedMap(installer, maps[1].sessionId).available);
   assert(installer.selectInstalledMap(maps[1].sessionId, maps[1].manifestReceipt).code == "library_integrity");
   assert(installer.readActiveMap(selected).ok && selected.sessionId == "city-0");
   MetadataWriteFailingInstaller failing(root);
@@ -2068,11 +2198,15 @@ static void testPersistentMapLibrary() {
   assert(MapTransferInstaller(root).automaticMapSelection());
   // A truncated completed root remains visible and removable; a cut after
   // rename can no longer hide an undeletable half-removed installation.
-  auto damaged = maps[1];
+  auto damaged = maps[3];
   writeFile(root + damaged.root + "/+0000+0000/0.fmb", "");
   assert(installer.readMapLibrary(maps).ok);
   const auto unavailable = std::find_if(maps.begin(), maps.end(), [&](const auto &m) { return m.sessionId == damaged.sessionId; });
-  assert(unavailable != maps.end() && !unavailable->available);
+  // The list itself never looks at payload files; the check behind it does.
+  assert(unavailable != maps.end() && unavailable->available && !unavailable->filesChecked);
+  assert(checkedMap(installer, damaged.sessionId).filesChecked);
+  assert(!checkedMap(installer, damaged.sessionId).available);
+  assert(!installer.selectInstalledMap(damaged.sessionId, damaged.manifestReceipt).ok);
   class RemovalCut : public MapTransferInstaller {
   public: using MapTransferInstaller::MapTransferInstaller;
   protected:
@@ -2142,6 +2276,65 @@ static std::vector<map_transfer::InstalledMap> buildLibrary(const std::string &r
   std::vector<map_transfer::InstalledMap> maps;
   assert(installer.readMapLibrary(maps).ok && maps.size() == size_t(count));
   return maps;
+}
+
+// A large file is read in steps over many pauses, continues at the same byte,
+// and stays read after the memory of the check was given back.
+static void testContentsCheckResumesInsideAFile() {
+  const auto root = tempRoot();
+  MapTransferInstaller installer(root);
+  const std::string session = "large", folder = "/VECTMAP/large-map/+0000+0000/";
+  const auto stage = installer.stagingRoot(session);
+  assert(::system(("mkdir -p " + stage + folder).c_str()) == 0);
+  std::string files;
+  std::string contents[2];
+  for (int i = 0; i < 2; ++i) {
+    contents[i] = "Polygons:0\nPolylines:500\n";
+    for (int line = 0; line < 500; ++line)
+      contents[i] += "0x5678\n2\n14\n7\nbbox:0,0,5,6\ncoords:0," + std::to_string(i) + ";5,6;\n";
+    const auto name = folder + std::to_string(i) + ".fmp";
+    writeFile(stage + name, contents[i]);
+    files += std::string(i ? "," : "") + "{\"path\":\"" + name.substr(1) + "\",\"bytes\":" +
+        std::to_string(contents[i].size()) + ",\"sha256\":\"" + sha(contents[i]) + "\"}";
+  }
+  writeFile(stage + "/manifest.json",
+            "{\"schemaVersion\":1,\"mapId\":\"large-map\",\"files\":[" + files + "]}");
+  MapManifest manifest;
+  const auto staged = installer.validateStagedMap(session, manifest);
+  if (!staged.ok) std::cerr << staged.code << ": " << staged.message << "\n";
+  assert(staged.ok && installer.activateStagedMap(session, manifest).ok);
+
+  map_transfer::MapTransferInstaller::ContentsCheck check;
+  check.sessionId = session;
+  uint64_t lastOffset = 0;
+  bool insideAFile = false;
+  int slices = 0;
+  // One read per slice at most.
+  const auto oneRead = [&](unsigned &calls) { return [&calls, &check] { return check.opened && calls++ > 0; }; };
+  while (check.nextFile == 0) {
+    unsigned calls = 0;
+    assert(installer.resumeContentsCheck(check, oneRead(calls)).code == "library_deferred");
+    if (check.nextFile == 0) {
+      insideAFile = insideAFile || check.offset != 0;
+      assert(check.offset > lastOffset || slices == 0);
+      lastOffset = check.offset;
+    }
+    assert(++slices < 20);
+  }
+  assert(insideAFile && slices >= 5);
+  check.park();
+  assert(!check.opened && check.nextFile == 1 && check.files.empty() && check.text.empty());
+  // The first file is not read again; the second one is, from its start.
+  const auto first = root + "/VECTMAP/.maps/large/+0000+0000/0.fmp";
+  const auto second = root + "/VECTMAP/.maps/large/+0000+0000/1.fmp";
+  assert(::chmod(first.c_str(), 0) == 0);
+  assert(installer.resumeContentsCheck(check, nullptr).code == "library_contents_proven");
+  assert(::chmod(first.c_str(), 0644) == 0);
+  // One changed byte at the end of a large file is found.
+  auto changed = contents[1]; changed.back() = ' ';
+  writeFile(second, changed);
+  assert(contentsVerdict(installer, session) == "library_contents_damaged");
+  assert(installer.contentsState("/VECTMAP/.maps/large") == ContentsState::Damaged);
 }
 
 // N6: a manual Use journals its exact target before the pointer moves. Every
@@ -2301,6 +2494,7 @@ static void testHasPendingSelectionActivationUsesExistingDurableState() {
 int main() {
   testHasPendingSelectionActivationUsesExistingDurableState();
   testNearbyIndexReadsYieldBetweenBatches();
+  testContentsCheckResumesInsideAFile();
   testManualSelectionJournalRecovery();
   testPersistentMapLibrary();
   testSha256KnownVector();

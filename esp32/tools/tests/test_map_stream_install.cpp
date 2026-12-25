@@ -54,6 +54,7 @@ public:
         operation_(operation), pathNeedle_(std::move(pathNeedle)) {}
 
   bool createDirectories(const std::string &path) override {
+    createdDirectories.push_back(path);
     return delegate_->createDirectories(path);
   }
   bool removeTree(const std::string &path) override {
@@ -89,6 +90,7 @@ public:
   bool write(int descriptor, const uint8_t *data, size_t size) override {
     if (fail(FaultOperation::Write, pathFor(descriptor)))
       return false;
+    writes.push_back({pathFor(descriptor), size});
     return delegate_->write(descriptor, data, size);
   }
   bool syncFile(int descriptor) override {
@@ -118,6 +120,8 @@ public:
   }
 
   bool fired() const { return fired_; }
+  std::vector<std::pair<std::string, size_t>> writes;
+  std::vector<std::string> createdDirectories;
 
 private:
   std::shared_ptr<MapStreamStorage> delegate_;
@@ -542,6 +546,7 @@ void testResumeSkipsDurablePrefixWithoutRewriting() {
   assert(retry.onComplete(manifest));
   assert(retry.snapshot().bytesSkipped == kPayload0.size());
   assert(retry.snapshot().bytesWritten == kPayloadBytes - kPayload0.size());
+  assert(retry.snapshot().committedFiles == 2 && retry.snapshot().completedFiles == 3);
   assert(retry.snapshot().completedPayloadBytes == kPayloadBytes);
 }
 
@@ -1351,19 +1356,157 @@ void testCrashBoundariesRemainRetryableWithMonotonicFinalization() {
     const MapStreamFileView file = fileView(manifest, 0);
     assert(failing.onFileBegin(file, 0) ==
            MapStreamFileAction::VerifyAndConsume);
-    const bool wrote = failing.onFileData(
+    // A file smaller than the write buffer reaches the card at its end.
+    assert(failing.onFileData(
         file, reinterpret_cast<const uint8_t *>(kPayload0.data()),
-        kPayload0.size());
-    if (operation == FaultOperation::Write) {
-      assert(!wrote);
-    } else {
-      assert(wrote);
-      assert(!failing.onFileEnd(file, 0));
-    }
+        kPayload0.size()));
+    assert(!failing.onFileEnd(file, 0));
+    assert(failing.snapshot().errorCode ==
+           (operation == FaultOperation::Write ? "stream_file_write"
+            : operation == FaultOperation::SyncFile ||
+                    operation == FaultOperation::CloseFile
+                ? "stream_file_sync"
+                : "stream_file_publish"));
     assert(storage->fired());
     assert(failing.snapshot().state == MapStreamInstallState::Failed);
     assert(failing.snapshot().step() == 1);
   }
+}
+
+std::string largeTextBlock(size_t polylines) {
+  std::string payload =
+      "Polygons:0\nPolylines:" + std::to_string(polylines) + "\n";
+  for (size_t index = 0; index != polylines; ++index)
+    payload += "0x5678\n2\n14\nbbox:0,0,5,6\ncoords:0,0;5,6;\n";
+  return payload;
+}
+
+// What the TLS adapter delivered per 16 KiB record before and after the read
+// size stopped following available().
+bool feedInSlices(MapStreamInstallSession &session, const MapStreamFileView &file,
+                  const std::string &payload, const std::vector<size_t> &slices) {
+  for (size_t offset = 0, slice = 0; offset != payload.size(); ++slice) {
+    const size_t count =
+        std::min(payload.size() - offset, slices[slice % slices.size()]);
+    if (!session.onFileData(
+            file, reinterpret_cast<const uint8_t *>(payload.data()) + offset, count))
+      return false;
+    offset += count;
+  }
+  return true;
+}
+
+void testPayloadReachesTheCardInAlignedBlocks() {
+  static_assert(map_transfer::mapStreamWriteBufferBytes(58000, 45000, 8192) == 8192);
+  // Too little internal memory lowers the size and finally writes directly.
+  static_assert(map_transfer::mapStreamWriteBufferBytes(40000, 45000, 8192) == 4096);
+  static_assert(map_transfer::mapStreamWriteBufferBytes(58000, 18500, 8192) == 2048);
+  static_assert(map_transfer::mapStreamWriteBufferBytes(34000, 45000, 8192) == 0);
+  static_assert(map_transfer::mapStreamWriteBufferBytes(58000, 16384, 8192) == 0);
+  static_assert(map_transfer::mapStreamWriteBufferBytes(58000, 45000, 0) == 0);
+
+  const auto manifest = verified();
+  const std::string large = largeTextBlock(1500);
+  assert(large.size() > 3 * 16384 && large.size() % 512 != 0);
+  for (const size_t maximum : {size_t(8192), size_t(4096), size_t(2048), size_t(0)}) {
+    const std::string root = tempRoot();
+    auto storage = std::make_shared<FaultInjectingStorage>(FaultOperation::Write, "never");
+    MapStreamInstallSession session(root, "aligned", {UINT64_MAX, UINT64_MAX}, {}, storage);
+    session.setMaximumWriteBufferBytes(maximum);
+    assert(session.onManifest(manifest, kManifest));
+    assert(session.snapshot().writeBufferBytes == maximum);
+    storage->writes.clear();
+    storage->createdDirectories.clear();
+    consumeFile(session, manifest, 0, kPayload0, MapStreamFileAction::VerifyAndConsume);
+    consumeFile(session, manifest, 1, kPayload1, MapStreamFileAction::VerifyAndConsume);
+    const auto file = fileView(manifest, 2);
+    assert(session.onFileBegin(file, 2) == MapStreamFileAction::VerifyAndConsume);
+    const std::vector<size_t> slices = {1, 4096, 4096, 4096, 4095};
+    assert(feedInSlices(session, file, large, slices));
+    assert(session.onFileEnd(file, 2));
+
+    // The three files share one folder.
+    assert(storage->createdDirectories.size() == 1);
+    std::vector<size_t> sizes;
+    for (const auto &[path, size] : storage->writes)
+      if (path.size() > 10 && path.compare(path.size() - 10, 10, "2.fmp.part") == 0)
+        sizes.push_back(size);
+    if (maximum == 0) {
+      assert(sizes.front() == 1);
+    } else {
+      for (size_t index = 0; index + 1 < sizes.size(); ++index)
+        assert(sizes[index] == maximum);
+      assert(sizes.size() == (large.size() + maximum - 1) / maximum);
+    }
+    assert(session.snapshot().sdWrites == sizes.size() + 2);
+    assert(session.snapshot().bytesWritten == large.size() + 16);
+    const std::string folder = root + "/VECTMAP/.maps/aligned/+0000+0000/";
+    assert(readFile(folder + "0.fmb") == kPayload0);
+    assert(readFile(folder + "1.fmb") == kPayload1);
+    assert(readFile(folder + "2.fmp") == large);
+    assert(session.onComplete(manifest));
+    std::filesystem::remove_all(root);
+  }
+
+  // A failing card ends the upload during the file, publishes nothing, and
+  // leaves no payload of the failed attempt to the next one.
+  const std::string root = tempRoot();
+  auto broken = std::make_shared<FaultInjectingStorage>(FaultOperation::Write, "2.fmp.part");
+  MapStreamInstallSession session(root, "broken", {1, UINT64_MAX}, {}, broken);
+  assert(session.onManifest(manifest, kManifest));
+  consumeFile(session, manifest, 0, kPayload0, MapStreamFileAction::VerifyAndConsume);
+  consumeFile(session, manifest, 1, kPayload1, MapStreamFileAction::VerifyAndConsume);
+  const auto file = fileView(manifest, 2);
+  assert(session.onFileBegin(file, 2) == MapStreamFileAction::VerifyAndConsume);
+  assert(!feedInSlices(session, file, large, {4096}));
+  assert(session.snapshot().errorCode == "stream_file_write");
+  assert(session.snapshot().durableFilePrefix == 2);
+  const std::string destination =
+      root + "/VECTMAP/.maps/broken/+0000+0000/2.fmp";
+  session.onAbort(map_transfer::MapStreamParserError::ConsumerRejected);
+  assert(!exists(destination) && !exists(destination + ".part"));
+
+  MapStreamInstallSession partial(root, "broken", {1, UINT64_MAX});
+  assert(partial.onManifest(manifest, kManifest));
+  consumeFile(partial, manifest, 0, kPayload0, MapStreamFileAction::VerifyAndConsume);
+  consumeFile(partial, manifest, 1, kPayload1, MapStreamFileAction::VerifyAndConsume);
+  assert(partial.onFileBegin(file, 2) == MapStreamFileAction::VerifyAndConsume);
+  assert(partial.onFileData(file, reinterpret_cast<const uint8_t *>(large.data()), 100));
+  assert(partial.snapshot().bytesWritten == 0); // Buffered, so not on the card.
+  assert(partial.onManifest(manifest, kManifest));
+  assert(consumeAll(partial, manifest));
+  assert(partial.onComplete(manifest));
+  assert(readFile(destination) == kPayload2);
+  std::filesystem::remove_all(root);
+}
+
+void testTimeSplitIsInTheStatus() {
+  uint64_t now = 0;
+  const std::string root = tempRoot();
+  const auto manifest = verified();
+  // Every clock read is one millisecond later, so each timed step counts.
+  MapStreamInstallSession session(root, "timing", {1, UINT64_MAX}, [&] { return ++now; });
+  assert(session.onManifest(manifest, kManifest));
+  assert(consumeAll(session, manifest));
+  session.setTransportTimings({5000, 3000, 41, 700, 500, 1200});
+  const auto &snapshot = session.snapshot();
+  assert(snapshot.validationMilliseconds == 3 && snapshot.sdWriteMilliseconds == 3 &&
+         snapshot.sdWrites == 3 && snapshot.fileCommitMilliseconds >= 3 &&
+         snapshot.checkpointMilliseconds == 3);
+  assert(snapshot.hashMilliseconds() ==
+         1200 - 3 - 3 - snapshot.fileCommitMilliseconds - 3);
+  const std::string json = snapshot.json();
+  for (const char *expected :
+       {"\"streamMilliseconds\":5000", "\"networkWaitMilliseconds\":3000",
+        "\"networkReads\":700", "\"longestNetworkWaitMilliseconds\":41",
+        "\"decryptMilliseconds\":500", "\"validationMilliseconds\":3",
+        "\"sdWrites\":3", "\"writeBufferBytes\":8192", "\"sdWriteMilliseconds\":3"})
+    assert(json.find(expected) != std::string::npos);
+  assert(snapshot.json(true).find("timings") == std::string::npos);
+  // Feeding can round below the sum of the separately timed steps.
+  session.setTransportTimings({1, 0, 0, 0, 0, 1});
+  assert(session.snapshot().hashMilliseconds() == 0);
+  std::filesystem::remove_all(root);
 }
 
 struct SimulatedInstallerPowerCut {};
@@ -2069,8 +2212,10 @@ void testDamagedLibraryVersionRepairRequiresRemoval() {
     const auto victim = payloadFile(root, session);
     if (missing) std::filesystem::remove(victim); else std::filesystem::resize_file(victim, 1);
     MapTransferInstaller installer(root);
-    map_transfer::InstalledMap damaged;
-    assert(installer.readInstalledMap(session, damaged, false).ok && !damaged.available);
+    MapTransferInstaller::LibraryFileCheck check;
+    check.sessionId = session;
+    assert(installer.resumeInstalledMapCheck(check, nullptr).ok && !check.map.available);
+    const auto &damaged = check.map;
     MapStreamReceiver repair(trust, root, session, stream.size(), "9.0.0", 1024 * 1024);
     assert(!repair.feed(stream.data(), stream.size()));
     const auto refused = repair.abort();
@@ -2091,9 +2236,9 @@ void testDamagedLibraryVersionRepairRequiresRemoval() {
     const auto refused = repair.abort();
     assert(!refused.ok && refused.httpStatus == 409 && refused.code == "stream_session_conflict");
     MapTransferInstaller installer(root);
-    map_transfer::InstalledMap selected;
-    assert(installer.readInstalledMap(session, selected, false).ok);
-    assert(installer.removeInstalledMap(session, selected.manifestReceipt).code == "library_in_use");
+    std::vector<map_transfer::InstalledMap> listed;
+    assert(installer.readMapLibrary(listed).ok && listed.size() == 1);
+    assert(installer.removeInstalledMap(session, listed[0].manifestReceipt).code == "library_in_use");
   }
 }
 
@@ -3210,6 +3355,8 @@ void testStreamMetadataWritesStaySubSectorAndRejectSilentCorruption() {
 } // namespace
 
 int main() {
+  testPayloadReachesTheCardInAlignedBlocks();
+  testTimeSplitIsInTheStatus();
   testPromotionUsesValidatedMarkerBackup();
   testDamagedPreparedPayloadNeverWinsSelection();
   testTransactionRecoveryKeepsCompletedReactivation();

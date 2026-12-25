@@ -278,6 +278,11 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
         self.assertIn("prepareMapScene", worker)
         preparation = function_body(MAP_RENDERER_SOURCE, "bool Maps::prepareMapScene")
         self.assertIn("getMapBlocks", preparation)
+        # A reused scene covers whole blocks, but only the buildings near its
+        # last view are resident.
+        reuse = preparation[preparation.index("preparedScene.covers("):
+                            preparation.index("getMapBlocks(")]
+        self.assertIn("return refreshBuildingPages(bounds, memCache);", reuse)
         self.assertIn("preparedScene.covers", preparation)
         self.assertNotIn("lv_", preparation)
         self.assertIn("readVectorMap", worker)

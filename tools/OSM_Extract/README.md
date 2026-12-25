@@ -102,11 +102,22 @@ be included in a packaged map.
 
 Generic polygon clipping first reduces valid geometry through GEOS' valid-output
 one-metre precision model, matching the integer coordinate grid stored by FMB.
-Only then are holes decomposed into bounded hole-free pieces. This lets
-unrepresentable sub-metre edges collapse deterministically while retaining
-representable holes. The encoder still rejects decomposition amplification or
-an area change larger than the geometric boundary strip permitted by that
-one-metre quantization.
+This lets unrepresentable sub-metre edges collapse deterministically while
+retaining representable holes. An FMB area has a single ring, so holes are then
+joined to it by zero-width bridges (see [`docs/fmb-v3.md`](../../docs/fmb-v3.md)).
+An area therefore stays one record per block, whatever its holes: a lake cut
+into triangles lost the pieces that navigation considers too small to draw. The
+encoder rejects a ring whose edges do not cancel to exactly the source boundary.
+Neighbouring blocks share their edge, so an area continues without a gap.
+
+Areas are stored largest first, by the size of the whole source area, so nothing
+is painted over by what surrounds it. Marinas and swimming areas go right before
+the water they lie on, and nature reserves before everything else. The tag that
+says what is there decides the type: an area tagged `natural=water` is water
+even if it is also a fishing pond, and a wood stays a wood in a nature reserve.
+
+An area whose outline crosses or touches itself is repaired, not dropped; only
+buildings keep their own stricter rules.
 
 ## Renderer formats and OSM 3D buildings
 
@@ -213,6 +224,61 @@ index restores that exact relation geometry under the way's outline identity.
 A missing or non-unique geometry provider, a part outside every declared
 outline tolerance, or a part shared across different building relations still
 fails closed.
+
+GDAL also never reports a closed area on its own while it is an `outer` of an
+assembled multipolygon or boundary relation; only the relation's geometry and
+tags come out. A building on a campus, a park in a borough or a wood on an
+island would vanish, including explicit `type=building` outlines. The relation
+index therefore lists every closed area way in that position as
+`relationOuterWays`. `convert_relation_outers.py` copies exactly those ways into
+a relation-free PBF, `ogr2ogr` converts it with the same options to
+`*_relation_outers.geojson`, and `relation_outers.py` compares the result with
+GDAL's own output. A way GDAL kept (a relation cut by clipping leaves its ways
+in place) is left alone; tags one of its relations repeats are dropped so
+nothing is drawn or listed twice; whatever remains rejoins the map. If the
+relation supplies the building, the way never competes as a building source.
+Deciding from the output also covers old-style multipolygons (tagged only
+`type`/`created_by`), which GDAL tags from one of their outers. A sole outer of
+such a relation is a fallback geometry provider for an explicit outline, after
+any tagged building multipolygon. `RELATION_OUTERS:` in the log counts what was
+restored. The building block cache binds this through
+`extractionAlgorithmVersion` 2.
+
+A public extract can also refer to objects it does not contain, for example a
+hole whose way was deleted. GDAL then ignores the whole multipolygon. One such
+building relation must not fail a region, so the source index reads the source a
+second time, looking only for the absent IDs, and applies one rule by role
+(`incomplete_relations.py`):
+
+| Missing from the source | Result |
+| --- | --- |
+| Hole (`inner`) of a multipolygon | Drawn without that hole; leftover pieces of the same hole go too |
+| Outline (`outer`, or any other ring role) of a multipolygon | Relation left out |
+| `outline`/`outer` of a `type=building` relation | Relation left out |
+| Anything else (part, entrance, label) | Drawn without that member |
+
+Leaving a relation out removes only the relation: its remaining ways keep
+whatever their own tags say, and relations that refer to it follow the same rule.
+`repair_incomplete_relations.py` gives GDAL and the closure audit a copy of the
+clip with the reduced member lists. A member that **is** in the source but was
+lost by the scan, the clip or the hydration still fails with
+`building_relation_incomplete`. `BUILDING_STATS` reports the relations in the
+output blocks as `incompleteRelations` (`relationCount`, `leftOutCount` and up to
+eight `relationKeys`), also when every block comes from the cache.
+
+The index database gets its `incomplete_relations` table only for such a source.
+No algorithm version changes: a source like that could never be indexed before,
+so no sealed index or cached block of one exists, and all others are unaffected.
+
+The firmware fills areas in the order a block lists them, so
+`order_areas_for_drawing` writes larger source areas first. A lake or pitch stays
+visible on the park around it whatever order the source has them in.
+
+`ogr2ogr` can report an error, write an empty or partial layer and still exit 0,
+for example when its temporary directory is full or read-only. That would
+produce a finished map without roads, so `pbf_to_geojson.sh` fails on any GDAL
+error except a GEOS complaint about a single geometry, and keeps GDAL's
+temporary files beside the conversion output.
 
 Buildings are clipped only when FMB blocks are emitted; new clip edges receive
 a cleared wall bit so adjacent blocks do not render artificial seam facades.

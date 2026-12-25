@@ -59,6 +59,7 @@ from map_platform.reuse import MapBlock, aligned_projected_extent
 from map_platform import reuse as reuse_module
 from map_platform.sources import SourceIndex
 from tests.map_label_fixtures import (
+    building_pages_fmd1,
     one_building_fmb4,
     one_label_fma1,
     repeated_building_fmb4,
@@ -743,6 +744,7 @@ class MapBuildingContractTests(unittest.TestCase):
                 scope_plan=global_plan,
                 calibration_generation=calibration_generation,
                 allow_dense_buildings=True,
+                building_pages=True,
             )
             namespace, _section_sha = self._write_cache_block(
                 pipeline.paths.building_cache_root,
@@ -2274,6 +2276,50 @@ class MapBuildingContractTests(unittest.TestCase):
             self.assertEqual(len(runner.calls), 2)
             self.assertFalse((root / "clipped-with-building-closure.osm.pbf").exists())
 
+    @unittest.skipUnless(shutil.which("osmium"), "osmium is required")
+    def test_closure_rehydration_accepts_only_members_the_source_lacks(self):
+        repo_root = Path(__file__).resolve().parents[3]
+        fixture = (
+            repo_root
+            / "tools/OSM_Extract/tests/fixtures/incomplete_building_relations.osm"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source_pbf = root / "source.osm.pbf"
+            clipped_pbf = root / "clipped.osm.pbf"
+            for args in (
+                ["cat", str(fixture), "-o", str(source_pbf)],
+                ["getid", "-r", str(source_pbf), "w50", "-o", str(clipped_pbf)],
+            ):
+                subprocess.run(["osmium", *args], check=True, capture_output=True)
+            source_sha = hashlib.sha256(source_pbf.read_bytes()).hexdigest()
+            pipeline = MapBuildPipeline(
+                PipelinePaths(repo_root, root / "work", root / "packs")
+            )
+            ids = root / "ids.txt"
+            # r100 refers to w91 and w92, which the source does not have.
+            closure = [
+                "r100", "w10", "w11",
+                *(f"n{node}" for node in range(1, 9)),
+            ]
+            ids.write_text("".join(f"{key}\n" for key in closure))
+            pipeline._rehydrate_building_closure(
+                source_pbf, clipped_pbf, ids, source_sha, root
+            )
+            merged = subprocess.run(
+                ["osmium", "cat", str(clipped_pbf), "-f", "opl"],
+                check=True, capture_output=True, text=True,
+            ).stdout
+            self.assertTrue(
+                {*closure, "w50"} <= {line.split(" ")[0] for line in merged.splitlines()}
+            )
+
+            ids.write_text("r100\nw10\nw91\n")
+            with self.assertRaises(subprocess.CalledProcessError):
+                pipeline._rehydrate_building_closure(
+                    source_pbf, clipped_pbf, ids, source_sha, root
+                )
+
     def test_prepared_closure_uses_verified_index_instead_of_country_getid(self):
         class MaterializingRunner(RecordingRunner):
             def run(self, args, *, cwd=None):
@@ -2896,6 +2942,27 @@ class MapBuildingContractTests(unittest.TestCase):
             self.assertEqual(metrics["buildingBuild"]["recordCount"], 1)
             self.assertEqual(metrics["labelBuild"]["blocks"], 1)
 
+    def test_scoped_extraction_reads_incomplete_relations_from_the_source_index(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            job = self._service(JobStore(root / "jobs")).create_job(self._request())
+            runner = CapturingRunner()
+            pipeline = MapBuildPipeline(
+                PipelinePaths(root, root / "work", root / "packs"), runner=runner
+            )
+            pipeline._extract_features(
+                job,
+                root / "features",
+                root / "raw",
+                scope_plan_path=root / "scope.json",
+                source_index_manifest=root / "index.json",
+                planned_scope_marker={"scopePlanSha256": "0" * 64},
+            )
+            self.assertEqual(
+                runner.args[runner.args.index("--source-index-manifest") + 1],
+                str(root / "index.json"),
+            )
+
     def test_target_three_preserves_polygon_selection_and_completes_building_relations(self):
         request = self._request()
         request.pop("bbox")
@@ -3091,6 +3158,117 @@ class MapBuildingContractTests(unittest.TestCase):
             )
             self.assertEqual(manifest["target"]["minFirmwareVersion"], "0.0.0")
             self.assertEqual(manifest["compatibility"], {"contract": 1})
+
+    def test_building_pages_need_the_reader_feature_and_sign_its_floor(self):
+        from map_platform.map_stream import stream_reader_features
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            request = self._request()
+            request["target"].pop("firmwareVersion")
+            job = self._service(JobStore(root / "jobs")).create_job(request)
+            job.map_id = stable_map_id(job)
+            map_root = root / "VECTMAP" / job.map_id
+            block = map_root / "+0000+0000" / "1.fmb"
+            pages = block.with_suffix(".fmd")
+            asset = map_root / "assets" / "street-labels.fma"
+            block.parent.mkdir(parents=True)
+            asset.parent.mkdir(parents=True)
+            asset.write_bytes(one_label_fma1())
+            block.write_bytes(repeated_building_fmb4(0))
+            pages.write_bytes(building_pages_fmd1((3, 2)))
+
+            # Production jobs and catalog promotion never pass the permission.
+            with self.assertRaisesRegex(ValueError, "building-pages feature"):
+                build_manifest(job, root, PipelineMetadata())
+            manifest = build_manifest(
+                job, root, PipelineMetadata(), allow_building_pages=True,
+                compatibility={"contract": 1},
+            )
+            self.assertEqual(manifest["target"]["minFirmwareVersion"], "0.3.8")
+            self.assertEqual(manifest["buildings"]["recordCount"], 5)
+            self.assertNotIn("compatibility", manifest)
+            self.assertIn(
+                {"path": f"VECTMAP/{job.map_id}/+0000+0000/1.fmd",
+                 "bytes": pages.stat().st_size,
+                 "sha256": hashlib.sha256(pages.read_bytes()).hexdigest()},
+                manifest["files"],
+            )
+            self.assertIn("building-pages", stream_reader_features(manifest))
+            job.request["target"]["firmwareVersion"] = "1.2.3"
+            manifest = build_manifest(
+                job, root, PipelineMetadata(), allow_building_pages=True,
+            )
+            self.assertEqual(manifest["target"]["minFirmwareVersion"], "1.2.3")
+
+            # A paged block keeps every building only in its pages.
+            block.write_bytes(one_building_fmb4())
+            with self.assertRaisesRegex(ValueError, "only in its pages"):
+                build_manifest(job, root, PipelineMetadata(), allow_building_pages=True)
+            block.write_bytes(repeated_building_fmb4(0))
+            pages.rename(block.with_name("2.fmd"))
+            with self.assertRaisesRegex(ValueError, "no map block"):
+                build_manifest(job, root, PipelineMetadata(), allow_building_pages=True)
+            block.with_name("2.fmd").unlink()
+            manifest = build_manifest(job, root, PipelineMetadata(), allow_building_pages=True)
+            self.assertNotIn("building-pages", stream_reader_features(manifest))
+            self.assertEqual(manifest["target"]["minFirmwareVersion"], "1.2.3")
+
+    def test_building_page_validation_rejects_every_inconsistency(self):
+        import struct
+        import zlib
+        from map_platform.map_artifact_validation import validate_fmd1
+
+        data = building_pages_fmd1((3, 2))
+        metadata = validate_fmd1(data)
+        self.assertEqual(
+            (metadata.page_count, metadata.building_records), (2, 5)
+        )
+        self.assertEqual(sum(metadata.building_provenance), 5)
+
+        def entry(value, index, field, replacement):
+            body = bytearray(value)
+            fields = list(struct.unpack_from("<IIIHHhhhh", body, 16 + index * 24))
+            fields[field] = replacement
+            struct.pack_into("<IIIHHhhhh", body, 16 + index * 24, *fields)
+            return bytes(body)
+
+        first_offset = struct.unpack_from("<I", data, 16)[0]
+        payload_flip = bytearray(data)
+        payload_flip[first_offset + 20] ^= 0x01
+        cases = {
+            "truncated": data[:-1],
+            "trailing": data + b"\0",
+            "payload": bytes(payload_flip),
+            "bounds": entry(data, 0, 7, struct.unpack_from("<h", data, 16 + 20)[0] + 1),
+            "gap": entry(data, 1, 0, struct.unpack_from("<I", data, 16 + 24)[0] + 1),
+            "records": entry(data, 1, 3, 3),
+            "reserved": entry(data, 0, 4, 1),
+            "magic": b"FMD2" + data[4:],
+            "totals": data[:8] + struct.pack("<I", 6) + data[12:],
+            "pages": data[:6] + struct.pack("<H", 1025) + data[8:],
+        }
+        for name, value in cases.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                validate_fmd1(value)
+        # Each page keeps the standard per-block building limit.
+        with self.assertRaisesRegex(ValueError, "development building limit"):
+            validate_fmd1(building_pages_fmd1((12289,)))
+        self.assertEqual(validate_fmd1(building_pages_fmd1((12288,))).building_records, 12288)
+
+    def test_building_pages_are_a_development_policy_with_their_own_cache_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            job = self._service(JobStore(root / "jobs")).create_job(self._request())
+            development = MapBuildPipeline(PipelinePaths(root, root / "work", root / "packs"))
+            production = MapBuildPipeline(
+                PipelinePaths(root, root / "work", root / "packs"),
+                deployment_channel="production",
+            )
+            self.assertTrue(development._building_pages_enabled(job))
+            self.assertFalse(production._building_pages_enabled(job))
+            job.request["target"]["rendererFormatVersion"] = 2
+            self.assertFalse(development._building_pages_enabled(job))
 
     def test_manifest_derives_signed_building_summary_from_fmb4(self):
         with tempfile.TemporaryDirectory() as tmp:

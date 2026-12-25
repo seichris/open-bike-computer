@@ -32,7 +32,9 @@ from map_platform.pipeline import (
     parse_building_complexity,
     parse_building_scope,
     parse_map_progress,
+    parse_building_failure,
     safe_build_failure,
+    sanitize_limit_diagnostic,
 )
 from map_platform.sources import SourceIndex
 
@@ -300,6 +302,135 @@ class PipelineProgressTests(unittest.TestCase):
         self.assertIn("source relation r11258294", message)
         self.assertIn("w813033938", message)
         self.assertIn("jobId=job-123", message)
+
+    def test_block_limit_failure_keeps_a_sanitized_operator_diagnostic(self):
+        line = "BUILDING_PREPROCESS_FAILURE:" + json.dumps(
+            {
+                "code": "building_artifact_too_large",
+                "message": "building record count exceeds FMB v4 limits",
+                "diagnostic": {
+                    "subtype": "building_records",
+                    "measured": 14012,
+                    "limit": 12288,
+                    "measuredBeforeCoalescing": 15873,
+                    "block": [-4096, 6664192],
+                    "path": "/private/source.pbf",
+                },
+            }
+        )
+        failure = parse_building_failure("progress\n" + line)
+        self.assertEqual(
+            failure["diagnostic"],
+            {
+                "subtype": "building_records",
+                "measured": 14012,
+                "limit": 12288,
+                "measuredBeforeCoalescing": 15873,
+                "block": [-4096, 6664192],
+            },
+        )
+        message, code = safe_build_failure(
+            SimpleNamespace(job_id="job-123", building_preprocessing_inputs=None),
+            BuildingScopeError(
+                failure["code"], failure["message"], diagnostic=failure["diagnostic"]
+            ),
+        )
+        self.assertEqual(code, "building_artifact_too_large")
+        self.assertEqual(
+            message,
+            "selected building artifact exceeds the format limit; "
+            "limit=building_records; measured=14012; maximum=12288; "
+            "measuredBeforeCoalescing=15873; block=-4096,6664192; jobId=job-123",
+        )
+        self.assertNotIn("private", message)
+
+    def test_limit_diagnostic_sanitizer_rejects_untyped_values(self):
+        self.assertIsNone(sanitize_limit_diagnostic({"subtype": "anything"}))
+        self.assertEqual(
+            sanitize_limit_diagnostic(
+                {"subtype": "building_pages", "measured": 1025, "limit": 1024}
+            ),
+            {"subtype": "building_pages", "measured": 1025, "limit": 1024},
+        )
+        self.assertIsNone(sanitize_limit_diagnostic("building_records"))
+        self.assertEqual(
+            sanitize_limit_diagnostic(
+                {
+                    "subtype": "building_points",
+                    "measured": True,
+                    "limit": -1,
+                    "block": [1, "2"],
+                }
+            ),
+            {"subtype": "building_points"},
+        )
+        # A failure line without a diagnostic parses as before.
+        legacy = parse_building_failure(
+            'BUILDING_PREPROCESS_FAILURE:{"code":"building_artifact_too_large",'
+            '"message":"building point count exceeds FMB v4 limits"}'
+        )
+        self.assertEqual(
+            legacy,
+            {
+                "code": "building_artifact_too_large",
+                "message": "building point count exceeds FMB v4 limits",
+            },
+        )
+        message, _ = safe_build_failure(
+            SimpleNamespace(job_id="job-123", building_preprocessing_inputs=None),
+            BuildingScopeError("building_artifact_too_large", legacy["message"]),
+        )
+        self.assertEqual(
+            message,
+            "selected building artifact exceeds the format limit; jobId=job-123",
+        )
+
+    def test_terminal_task_failure_recovers_the_durable_limit_diagnostic(self):
+        diagnostic = {
+            "subtype": "building_points",
+            "measured": 132000,
+            "limit": 131072,
+            "block": [8192, 4096],
+        }
+        attempts = (
+            {"task_id": "other", "actual_resource_json": json.dumps({"limitDiagnostic": {"subtype": "base_features"}})},
+            {"task_id": "task-1", "actual_resource_json": "not json"},
+            {
+                "task_id": "task-1",
+                "actual_resource_json": json.dumps(
+                    {"peakRssBytes": 1, "limitDiagnostic": {**diagnostic, "extra": "x"}}
+                ),
+            },
+        )
+        owner = SimpleNamespace(
+            building_task_store=SimpleNamespace(list_attempts=lambda job_id: attempts)
+        )
+        task = SimpleNamespace(task_id="task-1", typed_error="building_artifact_too_large")
+        self.assertEqual(
+            MapBuildPipeline._durable_limit_diagnostic(owner, "job-1", task),
+            diagnostic,
+        )
+        other_failure = SimpleNamespace(task_id="task-1", typed_error="building_scope_exceeded")
+        self.assertIsNone(
+            MapBuildPipeline._durable_limit_diagnostic(owner, "job-1", other_failure)
+        )
+
+    def test_single_block_limits_are_neither_split_nor_retried(self):
+        from map_platform import pipeline as pipeline_module
+
+        single_block = pipeline_module._SINGLE_BLOCK_LIMIT_FAILURE_CODES
+        self.assertFalse(single_block & pipeline_module._CHUNK_SPLIT_FAILURE_CODES)
+        self.assertFalse(single_block & pipeline_module._PATHOLOGICAL_BLOCK_FAILURE_CODES)
+        self.assertIn(
+            "building_object_limit_exceeded",
+            pipeline_module._CHUNK_SPLIT_FAILURE_CODES,
+        )
+        for code in single_block:
+            self.assertFalse(
+                MapBuildPipeline._chunk_failure_is_transient(
+                    BuildingScopeError(code, "limit"), code
+                )
+            )
 
     def test_pipeline_uses_relocated_osm_extract_tool(self):
         repo_root = Path("/repo")

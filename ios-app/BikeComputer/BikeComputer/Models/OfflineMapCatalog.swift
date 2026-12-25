@@ -437,7 +437,10 @@ nonisolated struct OfflineMapReaderCapabilities: Codable, Equatable, Sendable {
             Renderer(
                 renderer: "esp32-fmb",
                 formatVersions: [1, 2, 3, 4, 5],
-                features: ["3d-buildings", "contours", "map-pois", "street-labels", "fine-hillshade"]
+                features: [
+                    "3d-buildings", "building-pages", "contours", "map-pois",
+                    "street-labels", "fine-hillshade",
+                ]
             ),
         ]
     )
@@ -473,8 +476,11 @@ nonisolated enum OfflineMapReaderCompatibilityPolicy {
               requirements.streamFormat == artifact.format,
               requirements.renderer == map.renderer,
               requirements.rendererFormatVersion == map.rendererFormatVersion,
+              // Features derived from the files (not declared by the map):
+              // fine hillshade on target 4, building pages on any target.
               Set(requirements.requiredFeatures).subtracting(
-                map.rendererFormatVersion == 4 ? ["fine-hillshade"] : []
+                map.rendererFormatVersion == 4
+                    ? ["fine-hillshade", "building-pages"] : ["building-pages"]
               ) == Set(map.features) else {
             return false
         }

@@ -90,6 +90,7 @@ RENDERER_ENTRY_POINTS = (
     "Maps::MapBlock *Maps::readMapBlock(String fileName)",
     "map_probe_diagnostics::Result\nMaps::activateVectorMapFolderOnStorageOwner(",
     "map_probe_diagnostics::Result\nMaps::probeVectorMapFolderOnStorageOwner(",
+    "void Maps::dropCachedBlocks()",
     "bool Maps::switchVectorMapFolderOnStorageOwner(",
     "bool Maps::requestStorageControl(",
     "bool Maps::requestVectorMapFolderActivation(",
@@ -100,8 +101,10 @@ RENDERER_ENTRY_POINTS = (
 
 def renderer_harness(mutate=None):
     maps = source("lib/maps/src/maps.cpp")
-    renderer = "".join(definition(maps, signature)
-                       for signature in RENDERER_ENTRY_POINTS)
+    renderer = between(maps, "struct Maps::MapReadBuffer {",
+                       "bool Maps::refreshBuildingPages(")
+    renderer += "".join(definition(maps, signature)
+                        for signature in RENDERER_ENTRY_POINTS)
     if mutate is not None:
         renderer = mutate(renderer)
     harness = source("tools/tests/map_storage_boundary_harness.cpp")
@@ -346,6 +349,18 @@ class SdOnlyRendererStorageTests(unittest.TestCase):
     def test_renderer_reads_maps_only_from_removable_storage(self):
         result = run_renderer(renderer_harness(), "map_storage")
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_an_activation_that_keeps_the_shown_map_loaded_is_detected(self):
+        # Reading the new map beside a dense city's blocks ran out of memory.
+        for release in ("  dropCachedBlocks();\n  labelFontAsset",
+                        "  labelFontAsset.releaseBitmaps();\n  try"):
+            kept = release.replace("dropCachedBlocks();", "").replace(
+                "labelFontAsset.releaseBitmaps();", "")
+            with self.subTest(release):
+                result = run_renderer(
+                    renderer_harness(lambda text, o=release, n=kept: mutated(text, o, n)),
+                    "map_storage_retained")
+                self.assertEqual(result.returncode, 42, result.stderr)
 
     def test_terrain_capability_is_scoped_to_successful_storage_selection(self):
         with tempfile.TemporaryDirectory() as root:

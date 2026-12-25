@@ -12,7 +12,8 @@ from shapely import (
 )
 import shapely
 from shapely.errors import GEOSException
-from shapely.ops import triangulate, unary_union
+from shapely.ops import unary_union
+from shapely.strtree import STRtree
 import PIL.ImageDraw as ImageDraw
 import PIL.Image as Image
 import math
@@ -22,17 +23,31 @@ from label_pipeline import extract_join_metadata, extract_label_tags
 
 IMG_WIDTH, IMG_HEIGHT = pow( 2, 12), pow( 2, 12) # 4096 x 4096
 BACKGROUND_COLOR = 0xDDDDDD
-# Dense OSM multipolygons with holes can require more than 2,048 pieces even
-# after clipping to one 4 km block. Keep this source bound below the separate
-# per-block guard; the Chengdu woodland case requires 2,620 pieces and encodes
-# to about 81 KiB of polygon data with this limit.
+# A source area keeps one piece per part that clipping leaves in a 4 km block.
+# Keep this source bound below the separate per-block guard.
 MAX_GENERIC_POLYGON_PIECES_PER_SOURCE = 4096
 MAX_GENERIC_POLYGON_PIECES_PER_BLOCK = 32768
+# The reader projects one whole area at a time, so its workspace follows the
+# largest ring. Areas above this are halved.
+MAX_AREA_POINTS = 8192
+# An outline that crosses itself more often than this is not worth repairing.
+MAX_REPAIRED_CROSSINGS = 256
 MAX_GEOMETRY_DROP_SAMPLES = 8
-_GEOMETRY_EQUIVALENCE_RELATIVE_TOLERANCE = 1e-9
-_GEOMETRY_EQUIVALENCE_ABSOLUTE_TOLERANCE = 1e-7
 _FMB_COORDINATE_GRID_SIZE = 1.0
-_FMB_MAX_VERTEX_DISPLACEMENT = math.sqrt(0.5 ** 2 + 0.5 ** 2)
+
+
+WATER_AREA_TYPE = "natural.water"
+WATER_USE_AREA_TYPES = frozenset(
+    {
+        "amenity.public_bath",
+        "leisure.bathing_place",
+        "leisure.fishing",
+        "leisure.marina",
+        "leisure.swimming_area",
+    }
+)
+# How land is protected, not what is there.
+DESIGNATION_AREA_TYPES = frozenset({"leisure.nature_reserve"})
 
 
 class GenericGeometryError(ValueError):
@@ -84,10 +99,13 @@ def _record_geometry_drop(diagnostics, code, *, sample=None):
 
 
 def _ring_area(coordinates):
+    # Relative to the first point: products of whole map coordinates round the
+    # area of a small ring to nothing.
+    origin_x, origin_y = coordinates[0]
+    local = [(x - origin_x, y - origin_y) for x, y in coordinates]
     return sum(
-        (coordinates[index][0] * coordinates[index + 1][1])
-        - (coordinates[index + 1][0] * coordinates[index][1])
-        for index in range(len(coordinates) - 1)
+        first[0] * second[1] - second[0] * first[1]
+        for first, second in zip(local, local[1:])
     ) / 2.0
 
 
@@ -166,9 +184,51 @@ def _canonicalize_shapely_polygon(polygon):
     )
 
 
-def get_geoms(osm_geom, geometry_diagnostics=None):
+def _repaired_polygons(raw_component):
+    """Return the valid areas of a polygon whose rings cross or touch themselves.
+
+    One bad point in the outline of a lake is no reason to leave out the lake.
+    Each ring is repaired on its own and the holes are cut out afterwards, so
+    a hole that sticks out of the area never adds to it.
+    """
+    def ring_area(raw_ring):
+        ring = np.asarray(_canonical_ring(raw_ring, clockwise=False))
+        edges = shapely.linestrings(np.stack([ring[:-1], ring[1:]], axis=1))
+        crossings = STRtree(edges).query(edges, predicate="crosses").shape[1] // 2
+        if crossings > MAX_REPAIRED_CROSSINGS:
+            raise GenericGeometryError("polygon ring crosses itself too often")
+        return unary_union(_polygonal_parts(shapely.make_valid(Polygon(ring))))
+
+    area = ring_area(raw_component[0])
+    holes = []
+    for raw_ring in raw_component[1:]:
+        try:
+            holes.append(ring_area(raw_ring))
+        except GenericGeometryError:
+            continue  # a hole without any area
+    area = area.difference(unary_union(holes))
+    parts = []
+    for part in _polygonal_parts(area):
+        try:
+            parts.append(_canonicalize_shapely_polygon(part))
+        except GenericGeometryError:
+            continue  # a leftover too thin to be an area
+    if not 0 < len(parts) <= MAX_REPAIRED_CROSSINGS:
+        raise GenericGeometryError("polygon rings do not form a valid area")
+    return parts
+
+
+def get_geoms(osm_geom, geometry_diagnostics=None, repair_areas=False):
     """ Converts the geometry or multigeometry to a list of simple geometries (LineString, Polygon)
     """
+    def polygons(component):
+        try:
+            return [_canonical_polygon(component)]
+        except GenericGeometryError:
+            if not repair_areas or not component:
+                raise
+            return _repaired_polygons(component)
+
     geoms = []
     if not isinstance(osm_geom, dict):
         _record_geometry_drop(geometry_diagnostics, "geometry_not_object")
@@ -180,8 +240,8 @@ def get_geoms(osm_geom, geometry_diagnostics=None):
         components = [osm_geom.get('coordinates')]
         for component in components:
             try:
-                geoms.append(_canonical_polygon(component))
-            except (GenericGeometryError, TypeError, ValueError):
+                geoms.extend(polygons(component))
+            except (GEOSException, TypeError, ValueError):
                 _record_geometry_drop(geometry_diagnostics, "invalid_polygon_component")
     elif geom_type == 'MultiLineString':
         for g in osm_geom['coordinates']:
@@ -193,8 +253,8 @@ def get_geoms(osm_geom, geometry_diagnostics=None):
             return geoms
         for component in components:
             try:
-                geoms.append(_canonical_polygon(component))
-            except (GenericGeometryError, TypeError, ValueError):
+                geoms.extend(polygons(component))
+            except (GEOSException, TypeError, ValueError):
                 _record_geometry_drop(geometry_diagnostics, "invalid_polygon_component")
         geoms.sort(key=_polygon_sort_key)
     else:
@@ -203,6 +263,27 @@ def get_geoms(osm_geom, geometry_diagnostics=None):
     #     return []    
     # else: print("ERROR: unknow geometry type:", geom_type)
     return geoms
+
+def _ground_type(feature_type, properties, feature_types):
+    """Prefer the tag that says what is there over how it is used or protected.
+
+    A fishing pond is still a water surface, and a wood that is a nature
+    reserve is still a wood.
+    """
+    def mapped(key):
+        value = properties.get(key)
+        return value and value in (feature_types.get(key) or ())
+
+    if feature_type is None or feature_type.startswith('building.'):
+        return feature_type
+    if properties.get('natural') == 'water' and mapped('natural'):
+        return WATER_AREA_TYPE
+    if feature_type in DESIGNATION_AREA_TYPES:
+        for key in ('natural', 'landuse'):
+            if mapped(key):
+                return f"{key}.{properties[key]}"
+    return feature_type
+
 
 def process_features(
     features,
@@ -256,12 +337,16 @@ def process_features(
                         feature_type_tags.append( feat_subtype_tag + '.' + tags[feat_subtype_tag])
                 break
 
+        feature_type = _ground_type(feature_type, properties, conf['feature_types'])
+
         if not feature_type: 
             done += 1
             continue
         # geom can be one or several lines or polygons
+        # Buildings have their own strict geometry rules.
         geoms = get_geoms(
-            feature['geometry'], geometry_diagnostics=geometry_diagnostics
+            feature['geometry'], geometry_diagnostics=geometry_diagnostics,
+            repair_areas=not building_tags and not feature_type.startswith('building.'),
         )
         id = properties['osm_way_id'] if 'osm_way_id' in properties else \
             properties['osm_id'] if 'osm_id' in properties else ''
@@ -338,6 +423,42 @@ def style_features( features, styles):
         })
         styled_features.append(styled)
     return styled_features
+
+
+def order_areas_for_drawing(polygons):
+    """Put larger areas first, so nothing inside an area is painted over by it.
+
+    The firmware fills areas in block order. Source order is arbitrary, which
+    hid lakes, woods and pitches under the park around them. Sizes are those of
+    the whole source component, before any block clips or splits it, so every
+    piece keeps its place; equal sizes keep source order.
+
+    Marinas and swimming areas describe how a water surface is used. They go
+    right before the water they lie on, whatever their size, so the water stays
+    visible and only their dry part shows. Nature reserves go before everything:
+    they only show where nothing else is mapped.
+    """
+    sizes = [feat['geom'].area for feat in polygons]
+    water = [
+        index for index, feat in enumerate(polygons) if feat['type'] == WATER_AREA_TYPE
+    ]
+    tree = STRtree([polygons[index]['geom'] for index in water])
+
+    def key(index):
+        size = sizes[index]
+        if polygons[index]['type'] in DESIGNATION_AREA_TYPES:
+            return 0, -size, 0
+        if polygons[index]['type'] not in WATER_USE_AREA_TYPES:
+            return 1, -size, 1
+        geom = polygons[index]['geom']
+        covering = [
+            sizes[water[found]]
+            for found in tree.query(geom, predicate='intersects').tolist()
+            if intersection(geom, polygons[water[found]]['geom']).area > 0
+        ]
+        return 1, -max([size, *covering]), 0
+
+    return [polygons[index] for index in sorted(range(len(polygons)), key=key)]
 
 
 def _linear_parts(value):
@@ -442,31 +563,6 @@ def _polygonal_parts(value):
     return []
 
 
-def _equivalence_tolerance(polygon):
-    return max(
-        _GEOMETRY_EQUIVALENCE_ABSOLUTE_TOLERANCE,
-        polygon.area * _GEOMETRY_EQUIVALENCE_RELATIVE_TOLERANCE,
-    )
-
-
-def _quantized_equivalence_tolerance(source, encoded):
-    """Bound area changes caused by rounding polygon vertices to the FMB grid.
-
-    FMB stores metre-relative integer coordinates.  Moving a vertex to its
-    nearest grid point can displace the boundary by at most half a grid-cell
-    on each axis.  The perimeter term is the corresponding boundary strip;
-    the disk term covers corners.  This is deliberately separate from the
-    near-exact floating-point decomposition check above.
-    """
-
-    radius = _FMB_MAX_VERTEX_DISPLACEMENT
-    return max(
-        _GEOMETRY_EQUIVALENCE_ABSOLUTE_TOLERANCE,
-        ((source.length + encoded.length) * radius / 2.0)
-        + (math.pi * radius * radius),
-    )
-
-
 def _snap_to_fmb_precision(polygon):
     """Return the valid polygonal area representable by FMB coordinates.
 
@@ -496,72 +592,159 @@ def _snap_to_fmb_precision(polygon):
     return parts
 
 
-def _decompose_hole_free(polygon, remaining_piece_budget):
+def _hole_links(polygon, rings):
+    """Pick the vertex pairs that tie every ring of a polygon together.
+
+    Returns ``{(ring, vertex): [(ring, vertex), ...]}`` for a spanning tree of
+    the rings. Links are the shortest Delaunay edges, and only leave the
+    polygon if no inner edge reaches a ring.
+    """
+    owners = {}
+    parents = list(range(len(rings)))
+    links = {}
+
+    def root(ring):
+        while parents[ring] != ring:
+            parents[ring] = parents[parents[ring]]
+            ring = parents[ring]
+        return ring
+
+    def link(first, second):
+        first_root, second_root = root(first[0]), root(second[0])
+        if first_root == second_root:
+            return
+        parents[second_root] = first_root
+        links.setdefault(first, []).append(second)
+        links.setdefault(second, []).append(first)
+
+    for ring, points in enumerate(rings):
+        for vertex, point in enumerate(points):
+            # Rings may touch in a vertex: joined without any bridge.
+            link(owners.setdefault(point, (ring, vertex)), (ring, vertex))
+
+    edges = shapely.get_parts(
+        shapely.delaunay_triangles(shapely.MultiPoint(sorted(owners)), only_edges=True)
+    )
+    ends = [
+        tuple(sorted(tuple(point) for point in edge))
+        for edge in shapely.get_coordinates(edges).reshape(-1, 2, 2).tolist()
+    ]
+    between = [
+        index for index, (first, second) in enumerate(ends)
+        if owners[first][0] != owners[second][0]
+    ]
+    shapely.prepare(polygon)
+    inside = shapely.covers(polygon, edges[between])
+    for _, _, first, second in sorted(
+        (not covered, math.dist(*ends[index]), *ends[index])
+        for index, covered in zip(between, inside.tolist())
+    ):
+        link(owners[first], owners[second])
+    if len({root(ring) for ring in range(len(rings))}) != 1:
+        raise GenericGeometryError("generic polygon holes could not be joined")
+    return links
+
+
+def _join_holes(polygon):
+    """Return the polygon as one ring, with zero-width bridges to its holes.
+
+    FMB areas have a single ring, which the firmware fills by the even-odd
+    rule. A bridge is walked once in each direction, so it cancels out and the
+    holes stay open. The area stays one record: the reader can judge its size
+    and draw it as a whole, which it cannot do for a lake cut into triangles.
+    """
+    polygon = shapely.geometry.polygon.orient(polygon)
     if not polygon.interiors:
-        return [_canonicalize_shapely_polygon(polygon)]
+        return polygon
+    rings = [
+        [tuple(point) for point in ring.coords[:-1]]
+        for ring in (polygon.exterior, *polygon.interiors)
+    ]
+    links = _hole_links(polygon, rings)
 
-    pieces = []
-    for candidate in triangulate(polygon):
-        for part in _polygonal_parts(intersection(candidate, polygon)):
-            if part.is_empty or part.area <= 0:
-                continue
-            if part.interiors:
-                raise GenericGeometryError(
-                    "bounded polygon decomposition retained an interior ring"
-                )
-            pieces.append(_canonicalize_shapely_polygon(part))
-            if len(pieces) > remaining_piece_budget:
-                raise GenericGeometryLimitError(
-                    "generic polygon decomposition exceeded its piece budget"
-                )
+    walk = [rings[0][0]]
+    joined = {0}
+    # Each entry is a ring being walked: [ring, first vertex, steps, links left].
+    stack = [[0, 0, 0, list(links.get((0, 0), ()))]]
+    while stack:
+        entry = stack[-1]
+        ring, first, steps, pending = entry
+        points = rings[ring]
+        if pending:
+            other_ring, other_vertex = pending.pop()
+            if other_ring not in joined:
+                joined.add(other_ring)
+                walk.append(rings[other_ring][other_vertex])
+                stack.append([
+                    other_ring, other_vertex, 0,
+                    list(links.get((other_ring, other_vertex), ())),
+                ])
+            continue
+        steps += 1
+        vertex = (first + steps) % len(points)
+        walk.append(points[vertex])
+        if steps < len(points):
+            entry[2:] = [steps, list(links.get((ring, vertex), ()))]
+            continue
+        stack.pop()
+        if stack:
+            ring, first, steps, _ = stack[-1]
+            walk.append(rings[ring][(first + steps) % len(rings[ring])])
 
-    if not pieces:
-        raise GenericGeometryError("generic polygon decomposition produced no area")
-    pieces.sort(key=_polygon_sort_key)
-    merged = unary_union(pieces)
-    tolerance = _equivalence_tolerance(polygon)
-    if polygon.symmetric_difference(merged).area > tolerance:
-        raise GenericGeometryError("generic polygon decomposition changed covered area")
-    if sum(piece.area for piece in pieces) - merged.area > tolerance:
-        raise GenericGeometryError("generic polygon decomposition produced overlapping pieces")
-    for interior in polygon.interiors:
-        hole = Polygon(interior)
-        if merged.intersection(hole).area > tolerance:
-            raise GenericGeometryError("generic polygon decomposition covered an interior ring")
-    return pieces
+    walk = [
+        point for index, point in enumerate(walk)
+        if index == 0 or point != walk[index - 1]
+    ]
+    _validate_joined_ring(polygon, walk)
+    return Polygon(walk)
 
 
-def _quantized_polygon(polygon, min_x, min_y):
-    def quantize_ring(ring):
+def _validate_joined_ring(polygon, walk):
+    """Prove that an even-odd fill of ``walk`` covers exactly ``polygon``.
+
+    Edges walked an even number of times cancel. What is left must be the
+    polygon's own boundary, edge for edge.
+    """
+    def edges(points):
         return [
-            (int(round(x - min_x)), int(round(y - min_y)))
-            for x, y in ring.coords
+            (min(pair), max(pair)) for pair in zip(points, points[1:])
         ]
 
-    value = Polygon(
-        quantize_ring(polygon.exterior),
-        [quantize_ring(interior) for interior in polygon.interiors],
-    )
-    if value.is_empty or not value.is_valid or value.area <= 0:
-        raise GenericGeometryError(
-            "generic polygon becomes invalid at FMB coordinate precision"
-        )
-    return value
+    odd = set()
+    for edge in edges(walk):
+        odd ^= {edge}
+    boundary = set()
+    for ring in (polygon.exterior, *polygon.interiors):
+        boundary ^= set(edges([tuple(point) for point in ring.coords]))
+    if walk[0] != walk[-1] or odd != boundary:
+        raise GenericGeometryError("joining generic polygon holes changed its area")
 
 
-def _validate_quantized_decomposition(source, pieces, min_x, min_y):
-    quantized_source = _quantized_polygon(source, min_x, min_y)
-    quantized_pieces = [_quantized_polygon(piece, min_x, min_y) for piece in pieces]
-    merged = unary_union(quantized_pieces)
-    tolerance = _quantized_equivalence_tolerance(quantized_source, merged)
-    if quantized_source.symmetric_difference(merged).area > tolerance:
-        raise GenericGeometryError(
-            "generic polygon decomposition changes area at FMB coordinate precision"
-        )
-    if sum(piece.area for piece in quantized_pieces) - merged.area > tolerance:
-        raise GenericGeometryError(
-            "generic polygon decomposition overlaps at FMB coordinate precision"
-        )
+def _area_point_count(polygon):
+    return shapely.get_num_coordinates(polygon) + 2 * len(polygon.interiors)
+
+
+def _bounded_area_parts(polygon):
+    """Halve an area until each part fits the reader's per-area workspace."""
+    min_x, min_y, max_x, max_y = polygon.bounds
+    width, height = max_x - min_x, max_y - min_y
+    if _area_point_count(polygon) <= MAX_AREA_POINTS or max(width, height) < 2:
+        return [polygon]
+    if width >= height:
+        middle = math.floor(min_x + width / 2)
+        halves = (geometry.box(min_x, min_y, middle, max_y),
+                  geometry.box(middle, min_y, max_x, max_y))
+    else:
+        middle = math.floor(min_y + height / 2)
+        halves = (geometry.box(min_x, min_y, max_x, middle),
+                  geometry.box(min_x, middle, max_x, max_y))
+    return [
+        bounded
+        for half in halves
+        for part in _polygonal_parts(intersection(polygon, half))
+        for snapped in _snap_to_fmb_precision(part)
+        for bounded in _bounded_area_parts(snapped)
+    ]
 
 
 def _clipped_polygon_parts(feat, bbox):
@@ -578,7 +761,8 @@ def _clipped_polygon_parts(feat, bbox):
         _canonicalize_shapely_polygon(part) for part in _polygonal_parts(parts)
     ]
     for part in sorted(canonical_parts, key=_polygon_sort_key):
-        yield from _snap_to_fmb_precision(part)
+        for snapped in _snap_to_fmb_precision(part):
+            yield from _bounded_area_parts(snapped)
 
 
 def _source_geometry_key(feat):
@@ -610,7 +794,7 @@ def clip_polygons(
     max_pieces_per_block=MAX_GENERIC_POLYGON_PIECES_PER_BLOCK,
     geometry_diagnostics=None,
 ):
-    """Return the clipped, hole-free polygon pieces in rendering order."""
+    """Return each polygon clipped to the block, one ring per part, in drawing order."""
     clipped = []
     source_piece_counts = {}
     min_x, min_y = bbox.bounds[:2]
@@ -620,34 +804,19 @@ def clip_polygons(
         feature_clipped = []
         try:
             for part in _clipped_polygon_parts(feat, bbox):
-                remaining_source = max_pieces_per_source - source_count
-                remaining_block = (
-                    max_pieces_per_block
-                    - len(clipped)
-                    - len(feature_clipped)
-                )
-                try:
-                    remaining = min(remaining_source, remaining_block)
-                    if remaining <= 0:
-                        raise GenericGeometryLimitError(
-                            "generic polygon decomposition exceeded its piece budget"
-                        )
-                    pieces = _decompose_hole_free(part, remaining)
-                except GenericGeometryLimitError as exc:
-                    if remaining_block < remaining_source:
-                        raise _PolygonBlockLimitError(str(exc)) from exc
-                    raise
-                _validate_quantized_decomposition(part, pieces, min_x, min_y)
-                source_count += len(pieces)
-                for p in pieces:
-                    if p.interiors:
-                        raise GenericGeometryError(
-                            "generic polygon output retained an interior ring"
-                        )
-                    new_feat = dict(feat)
-                    new_feat['geom'] = p
-                    new_feat['bbox'] = p.bounds
-                    feature_clipped.append(new_feat)
+                if source_count >= max_pieces_per_source:
+                    raise GenericGeometryLimitError(
+                        "generic polygon clipping exceeded its piece budget"
+                    )
+                if len(clipped) + len(feature_clipped) >= max_pieces_per_block:
+                    raise _PolygonBlockLimitError(
+                        "generic polygon clipping exceeded its piece budget"
+                    )
+                source_count += 1
+                new_feat = dict(feat)
+                new_feat['geom'] = _join_holes(part)
+                new_feat['bbox'] = part.bounds
+                feature_clipped.append(new_feat)
         except GenericGeometryLimitError:
             # Preserve the limits for direct callers. Tile generation can
             # recover from an aggregate overflow using its final slot budget.
@@ -673,7 +842,7 @@ def _polygon_priority(feature_type, area, index):
 
 def _clip_overfull_polygon_block(features, bbox, budget, max_pieces_per_source, diagnostics):
     # Rank the original OSM components by clipped area without storing their
-    # decompositions. Only contenders for the remaining firmware slots are split.
+    # clipped parts. Only contenders for the remaining firmware slots are clipped.
     candidates = []
     min_x, min_y = bbox.bounds[:2]
     for index, feat in enumerate(features):
