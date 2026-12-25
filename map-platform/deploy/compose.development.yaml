@@ -193,6 +193,8 @@ services:
 
   map-platform-worker:
     image: *map-platform-worker-image
+    # Reap orphaned extractor processes after cancellation or timeout.
+    init: true
     # Chunk admission requires a real cgroup memory ceiling. Keep the
     # default aligned with the reviewed 12 GiB validation cap;
     # operators may lower it only with a corresponding resource review.
