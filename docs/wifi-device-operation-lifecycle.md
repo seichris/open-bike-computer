@@ -54,6 +54,12 @@ Even a matching terminal `installed` or `failed` status after that boundary
 cannot bind the old record or skip the verifying re-send. A terminal result
 remains confirmable in the original observing connection and app process.
 
+The complete device map list is the one other proof for a legacy record: when it
+lists exactly that signed map as completed and names it as `selectedSessionID`,
+the app marks the result installed, also after it had become unknown. The device
+reports a selected session only once the current boot has loaded that map, so
+this is not the pointer. See `docs/device-map-library.md`.
+
 While a foreground stream upload is awaiting the OS transport, loss of its
 original authenticated BLE binding cancels only that in-memory upload attempt.
 Its delegate persists transport completion and releases its network claim before
