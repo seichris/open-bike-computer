@@ -858,6 +858,32 @@
           "publicKeySha256": "8042e4bbac215fcebb44a157849b252a844f195e634f89a9b8fdd989cf681c12"
         }
       ]
+    },
+    {
+      "promotionId": "msr-20261225-worker-f3c633b3",
+      "candidateGitSha": "f3c633b39f36b088884f2f618743611950470d4d",
+      "producerBuildSha256": "cbb4a311422804f18ac778e0f9c508f986c2ecde9ed0198bdc8d24217534816e",
+      "workerImageDigest": "sha256:41e4efcf7b60d055c34b34effbeceef05f6dd49171272afb5ab951500ecb5388",
+      "firmwareVersion": "0.3.4",
+      "firmwareBuild": 107,
+      "firmwareGitSha": "5f76f445d4943c0984ed08eb299bba14a8b12cfd",
+      "iosBuild": "30",
+      "iosGitSha": "25107bf69edab1a62b092ee16bd5500ebe9bbdeb",
+      "iosBuildSha256": "95f7eb0f2df99197c4683e883231d00c216d018dbdeb5c92845b31be1f5bcb05",
+      "reportSha256": "17e0dd75b104a8770b39669f41bd711d7c19b9a5e2815bfd2df912f9ad44cf95",
+      "requirementsSha256": "05e65f81f161d27bfd3f32f28fda42a5ca8519632d95846c6791b57a30dd08ae",
+      "approvedAt": "2026-12-25T14:47:58Z",
+      "approvedBy": "Codex acting on Chris’s instruction to approve this production map worker. Optional hardware matrix omitted. No hardware runs on this digest.",
+      "targets": [
+        "WAVESHARE_AMOLED_175",
+        "WAVESHARE_AMOLED_206"
+      ],
+      "signingKeys": [
+        {
+          "keyId": "map-prod-2026-08",
+          "publicKeySha256": "8042e4bbac215fcebb44a157849b252a844f195e634f89a9b8fdd989cf681c12"
+        }
+      ]
     }
   ]
 }

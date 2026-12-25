@@ -1,0 +1,1 @@
+set -eu; request=/data/.bicino-handoff-request; ack=/tmp/bicino-handoff-ready; rm -f "$ack"; trap 'rm -f "$request" "$ack"' EXIT; touch "$request"; i=0; while [ "$i" -lt 120 ]; do test -f "$request"; if [ -f "$ack" ]; then exit 0; fi; i=$((i+1)); sleep 1; done; echo "API handoff unavailable" >&2; exit 1

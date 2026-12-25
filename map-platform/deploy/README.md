@@ -25,6 +25,13 @@ catalog's `TOPOGRAPHY_PROMOTION_ENABLED` remains `0` in staging and production
 until the paired-artifact and hardware qualification is recorded. This is one
 global release switch, not an installation allowlist.
 
+## Availability during Coolify replacements
+
+Both map API channels use a [host-side deployment handoff](handoff/README.md).
+Follow the runbook when provisioning a new host, changing proxy or storage
+settings, or shipping an incompatible migration. Changing these helper files
+in Git does not install them or trigger a deployment.
+
 ## One-time GitHub configuration
 
 In repository **Settings > Actions > General > Workflow permissions**, enable
@@ -50,6 +57,32 @@ request. It selects changed components and calls `Map Platform CI` only when
 backend, deployment, image, or OSM inputs changed. Backend image validation also
 runs for OSM changes because the production image copies the extractor. A
 manual `Map Platform CI` dispatch still runs both map jobs for targeted use.
+
+## Map deployment webhook
+
+The [Map deployment webhook](../../.github/workflows/map-platform-deploy.yml)
+compares the two trees at the ends of each push to protected `main`. Only the
+two deployment locks below can appear in the signed request. Keep the direct
+repository push hook to Coolify **disabled**. Its per-commit file lists can
+include production when a Dev branch incorporates a production merge, even
+though the production lock on main is unchanged.
+
+Configure the GitHub Actions environment `map-deployment` for exactly the
+branch `main` (no tags). Store the shared map applications' manual GitHub
+webhook signing secret as the environment secret `MAP_WEBHOOK_SECRET` and
+the two Coolify application UUIDs as environment variables `PRODUCTION_APP`
+and `DEVELOPMENT_APP`. Keep both applications' automatic deployments enabled,
+with their respective single-file watch paths. No Coolify API token is needed.
+
+Run the workflow manually on main to test both routes. Each signed probe
+contains `[skip cd]` and must match exactly one application and exclude
+the other. Manual runs never request deployment. On pushes, a queued result
+confirms acceptance only. Check the Coolify queue, live digests and health.
+If delivery fails, inspect the queue before retrying the original push run.
+A later change to a lock suppresses stale delivery for that channel.
+For rollback, pause the workflow before re-enabling the direct hook. Reconcile
+any merges in the transition window. The direct hook can restart both services
+on a branch update, so use squash merges for promotions while it is active.
 
 ## One-time production Coolify configuration
 

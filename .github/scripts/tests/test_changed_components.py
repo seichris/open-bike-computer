@@ -722,6 +722,9 @@ class ChangedComponentsTests(unittest.TestCase):
         )
         self.assertTrue(map_workflow["map_backend"])
         self.assertTrue(map_workflow["osm"])
+        self.assertEqual(map_workflow, changed_components.classify_paths(
+            [".github/workflows/map-platform-deploy.yml"]
+        ))
         self.assertTrue(docker["map_backend"])
         self.assertEqual(1, sum(docker.values()))
 
