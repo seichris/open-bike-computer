@@ -221,7 +221,7 @@ services:
       MAP_PLATFORM_MAP_STREAM_ROLLOUT_BASIS_POINTS: ${MAP_PLATFORM_MAP_STREAM_ROLLOUT_BASIS_POINTS:-0}
       MAP_PLATFORM_MAP_STREAM_ROLLOUT_SECRET: ${MAP_PLATFORM_MAP_STREAM_ROLLOUT_SECRET:-}
       # Keep the approval identity atomic with the image pins in this lock.
-      MAP_PLATFORM_MAP_STREAM_PROMOTION_ID: msr-20261221-worker-cb6903e3
+      MAP_PLATFORM_MAP_STREAM_PROMOTION_ID: msr-20261225-worker-f3c633b3
       MAP_PLATFORM_MAP_STREAM_ROLLOUT_APPROVALS: /app/config/map-stream-rollout-approvals.json
       MAP_PLATFORM_WORKER_IMAGE_REFERENCE: *map-platform-worker-image
       MAP_PLATFORM_INLINE_WORKER_ENABLED: "0"
@@ -238,6 +238,8 @@ services:
 
   map-platform-worker:
     image: *map-platform-worker-image
+    # Reap orphaned extractor processes after cancellation or timeout.
+    init: true
     # Chunk admission requires a real cgroup memory ceiling. Keep the
     # production default aligned with the reviewed 12 GiB validation cap;
     # operators may lower it only with a corresponding resource review.
