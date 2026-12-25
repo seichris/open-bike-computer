@@ -216,11 +216,28 @@ struct StravaRideUploadClientTests {
             expectEqual(reports.count, 2, "Only the report is retried")
             expectEqual(state.ledger[workout]?.state, .confirming, "Server confirms the receipt")
         }
+        #if DEBUG
+        expect(StravaOAuthPurposeV1.uploadsEnabled, "Dev tests exercise ride delivery")
         await testAShortWakeDeliversReportsAndStates()
         await testADismissedEndingStaysAway()
         await testScreensFollowWhatTheSenderReads()
         await testALeftConnectionIsReadAgainAtOnce()
         await testAnAnswerForAnotherAccountQueuesNothing()
+        #else
+        expect(!StravaOAuthPurposeV1.uploadsEnabled, "Release is route-only")
+        let idleServer = ScriptedServer()
+        idleServer.connection = connectionJSON(authA)
+        await withService(idleServer, seed: { queue(waitingRide, in: &$0) }) { service, _ in
+            let ride = candidate(sentRide)
+            expect(!service.setAutomatic(true), "No automatic enrollment")
+            expectEqual(service.requestSend(ride, confirmed: question(ride)), .uploadPaused, "No manual send")
+            let blocker = await service.runPass(look: true)
+            expectEqual(blocker, .uploadPaused, "No background work")
+            expect(idleServer.paths.isEmpty, "A waiting ride cannot contact the server")
+            expect(service.state.ledger[sentRide] == nil, "No new ride queued")
+            expectEqual(service.state.ledger[waitingRide]?.state, .pending, "Existing work is preserved")
+        }
+        #endif
         if failures > 0 { exit(1) }
         print("Strava ride upload client tests passed")
     }

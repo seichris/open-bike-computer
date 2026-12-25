@@ -46,6 +46,7 @@ final class StravaRideUploadCoordinator {
     }
 
     func launch() {
+        guard StravaOAuthPurposeV1.uploadsEnabled else { return }
         registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.identifier, using: .main) {
             [weak self] task in
             MainActor.assumeIsolated {
@@ -64,6 +65,7 @@ final class StravaRideUploadCoordinator {
     }
 
     func activate(look: Bool = false) {
+        guard StravaOAuthPurposeV1.uploadsEnabled else { return }
         service.reloadIfLocked()
         let needed = service.hasWork && !strava.disconnectPending
         observe(needed)

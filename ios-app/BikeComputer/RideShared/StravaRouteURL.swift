@@ -188,12 +188,19 @@ nonisolated struct StravaRouteImportReceiptV1: Equatable, Sendable {
     }
 }
 
-/// Why the app sends the rider to Strava. There is one sign-in for route
-/// import and ride upload: every sign-in the app starts names `connect`, and
-/// the server asks Strava for every permission either needs. Upload itself is
-/// a switch in the app, off until the rider turns it on.
+/// Keep the App Store build on the existing route permissions until
+/// Strava approves the activity scopes and production athlete capacity.
 nonisolated enum StravaOAuthPurposeV1: String, Equatable, Sendable {
+    case routeImport
     case connect
+
+    #if DEBUG
+    static let appSignIn: Self = .connect
+    #else
+    static let appSignIn: Self = .routeImport
+    #endif
+
+    static var uploadsEnabled: Bool { appSignIn == .connect }
 
     /// What the one sign-in asks Strava for: routes, private routes, reading
     /// the rider's activities (to confirm an upload arrived once) and upload.
@@ -202,15 +209,15 @@ nonisolated enum StravaOAuthPurposeV1: String, Equatable, Sendable {
     /// The permission list the app accepts in a sign-in address.
     func accepts(scope: String) -> Bool {
         switch self {
+        case .routeImport: scope == "read,read_all"
         case .connect: scope == Self.connectScope
         }
     }
 
-    /// Whether the connection status alone shows that a sign-in has done its
-    /// job, without the app having seen it return: this phone is connected
-    /// through a sign-in it confirmed itself.
+    /// Legacy route import can finish without a confirmation receipt.
+    /// Full permissions require confirmation on the phone that started sign-in.
     func isFinished(connected: Bool, signInConfirmed: Bool) -> Bool {
-        connected && signInConfirmed
+        connected && (self == .routeImport || signInConfirmed)
     }
 
     /// Whether the status may end a sign-in whose return the app has not

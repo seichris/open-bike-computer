@@ -304,8 +304,9 @@ final class StravaIntegrationClient {
     }
 
     func startOAuth(
-        purpose: StravaOAuthPurposeV1 = .connect
+        purpose: StravaOAuthPurposeV1 = .appSignIn
     ) async throws -> StravaOAuthStartV1 {
+        guard purpose == .appSignIn else { throw StravaIntegrationClientError.unavailable }
         let response = try await perform(
             path: "/v1/integrations/strava/oauth/start",
             method: "POST",

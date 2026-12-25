@@ -401,6 +401,46 @@
         }
       }
     },
+    "Bicino asks to read your Strava routes, including private routes you choose to share." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino bittet um Lesezugriff auf deine Strava-Routen, einschließlich privater Routen, die du freigibst."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino solicita acceso de lectura a tus rutas de Strava, incluidas las privadas que decidas compartir."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino demande à lire vos itinéraires Strava, y compris les itinéraires privés que vous choisissez de partager."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino chiede di leggere i tuoi percorsi Strava, inclusi quelli privati che scegli di condividere."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 会请求读取你的 Strava 路线，包括你选择分享的私密路线。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 會要求讀取你的 Strava 路線，包括你選擇分享的私人路線。"
+          }
+        }
+      }
+    },
     "Bicino asks to read your routes, upload rides you choose and read activities to confirm uploads. You can uncheck permissions on Strava. Bicino never edits or deletes Strava activities. Connecting alone does not turn on automatic uploads." : {
       "localizations" : {
         "de" : {

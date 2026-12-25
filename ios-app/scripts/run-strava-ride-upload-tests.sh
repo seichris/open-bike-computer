@@ -15,3 +15,9 @@ python3 "${DEV_SWIFT_COMPILER}" strava-ride-upload-client-1 -- \
   -D HOST_TESTING -parse-as-library \
   -o "${OUT_DIR}/client-tests"
 "${OUT_DIR}/client-tests"
+
+# Run the same service with Bicino Dev's upload permissions as well.
+python3 "${DEV_SWIFT_COMPILER}" strava-ride-upload-client-1 -- \
+  -D HOST_TESTING -D DEBUG -parse-as-library \
+  -o "${OUT_DIR}/client-tests-dev"
+"${OUT_DIR}/client-tests-dev"

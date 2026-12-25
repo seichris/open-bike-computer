@@ -29,7 +29,11 @@ struct StravaRidesSection: View {
 
     var body: some View {
         Section {
-            status
+            if StravaOAuthPurposeV1.uploadsEnabled {
+                status
+            } else if uploads.healthError {
+                Text("Unlock your iPhone and check Health access.")
+            }
             ForEach(uploads.candidates.prefix(count), id: \.workoutID) { ride in
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     HStack(alignment: .top, spacing: 12) {
@@ -48,21 +52,25 @@ struct StravaRidesSection: View {
             HStack {
                 Text("Rides")
                 Spacer()
-                Button { showOptions() } label: {
-                    Image(systemName: "gearshape").font(.body).frame(minWidth: 44, minHeight: 44)
+                if StravaOAuthPurposeV1.uploadsEnabled {
+                    Button { showOptions() } label: {
+                        Image(systemName: "gearshape").font(.body).frame(minWidth: 44, minHeight: 44)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Strava upload settings")
+                    .accessibilityIdentifier("stravaUploadSettings")
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Strava upload settings")
-                .accessibilityIdentifier("stravaUploadSettings")
             }
         } footer: {
-            VStack(alignment: .leading, spacing: 5) {
-                if uploads.settings.automatic {
-                    Text("Automatic Strava upload is on · \(uploads.settings.minimumsText)")
-                } else {
-                    Text("Automatic Strava upload is off.")
+            if StravaOAuthPurposeV1.uploadsEnabled {
+                VStack(alignment: .leading, spacing: 5) {
+                    if uploads.settings.automatic {
+                        Text("Automatic Strava upload is on · \(uploads.settings.minimumsText)")
+                    } else {
+                        Text("Automatic Strava upload is off.")
+                    }
+                    StravaUploadDisclosure()
                 }
-                StravaUploadDisclosure()
             }
         }
         .task(id: phase) {
@@ -92,7 +100,11 @@ struct StravaRidesSection: View {
         .alert("Health access", isPresented: $healthNotice) {
             Button("OK") {}
         } message: {
-            Text("In Health, open your profile → Apps → Bicino and allow workouts, workout routes, heart rate, cycling distance and active energy. Only rides recorded by this app or its Watch app appear here.")
+            if StravaOAuthPurposeV1.uploadsEnabled {
+                Text("In Health, open your profile → Apps → Bicino and allow workouts, workout routes, heart rate, cycling distance and active energy. Only rides recorded by this app or its Watch app appear here.")
+            } else {
+                Text("Allow Bicino to read workouts and workout routes in Health to see this map.")
+            }
         }
     }
 
@@ -159,25 +171,27 @@ struct StravaRidesSection: View {
                 }
                 Text(Duration.seconds(ride.activeDuration), format: .time(pattern: .hourMinuteSecond))
             }.font(.subheadline.monospacedDigit())
-            Text(row?.note ?? "Not uploaded").font(.footnote).foregroundStyle(.secondary)
-            if record?.sentWithoutHeartRate == true {
-                Text("Sent without heart rate").font(.caption)
-            }
-            if let activity = row?.activityID, record?.authorizationID == uploads.connection.authorizationID,
-               let url = URL(string: "https://www.strava.com/activities/" + activity) {
-                Link("View on Strava", destination: url)
-            } else if row?.state == .couldNotConfirm {
-                Link("Open Strava", destination: URL(string: "https://www.strava.com/athlete/training")!)
-            }
-            ForEach(actions, id: \.self) { action in
-                if action != .chooseAccount {
-                    Button { handle(action, ride: ride) } label: {
-                        HStack(spacing: 5) {
-                            if action == .upload { StravaMark() }
-                            Text(action.label)
+            if StravaOAuthPurposeV1.uploadsEnabled {
+                Text(row?.note ?? "Not uploaded").font(.footnote).foregroundStyle(.secondary)
+                if record?.sentWithoutHeartRate == true {
+                    Text("Sent without heart rate").font(.caption)
+                }
+                if let activity = row?.activityID, record?.authorizationID == uploads.connection.authorizationID,
+                   let url = URL(string: "https://www.strava.com/activities/" + activity) {
+                    Link("View on Strava", destination: url)
+                } else if row?.state == .couldNotConfirm {
+                    Link("Open Strava", destination: URL(string: "https://www.strava.com/athlete/training")!)
+                }
+                ForEach(actions, id: \.self) { action in
+                    if action != .chooseAccount {
+                        Button { handle(action, ride: ride) } label: {
+                            HStack(spacing: 5) {
+                                if action == .upload { StravaMark() }
+                                Text(action.label)
+                            }
                         }
+                        .disabled(paused || strava.disconnectPending || requestingAccess || uploads.isLocked)
                     }
-                    .disabled(paused || strava.disconnectPending || requestingAccess || uploads.isLocked)
                 }
             }
         }.buttonStyle(.borderless).padding(.vertical, 3)
@@ -242,8 +256,14 @@ private struct StravaUploadDisclosure: View {
 
 struct StravaPermissionDisclosure: View {
     var body: some View {
-        Text("Bicino asks to read your routes, upload rides you choose and read activities to confirm uploads. You can uncheck permissions on Strava. Bicino never edits or deletes Strava activities. Connecting alone does not turn on automatic uploads.")
-            .font(.footnote).foregroundStyle(.secondary)
+        Group {
+            if StravaOAuthPurposeV1.uploadsEnabled {
+                Text("Bicino asks to read your routes, upload rides you choose and read activities to confirm uploads. You can uncheck permissions on Strava. Bicino never edits or deletes Strava activities. Connecting alone does not turn on automatic uploads.")
+            } else {
+                Text("Bicino asks to read your Strava routes, including private routes you choose to share.")
+            }
+        }
+        .font(.footnote).foregroundStyle(.secondary)
     }
 }
 
@@ -259,7 +279,9 @@ struct StravaAccountSheet: View {
                 Section {
                     if strava.isConnected {
                         LabeledContent("Private routes", value: strava.connectionStatus.canReadPrivateRoutes ? String(localized: "Allowed") : String(localized: "Not allowed"))
-                        LabeledContent("Ride upload", value: strava.canUploadRides ? String(localized: "Allowed") : String(localized: "Not allowed"))
+                        if StravaOAuthPurposeV1.uploadsEnabled {
+                            LabeledContent("Ride upload", value: strava.canUploadRides ? String(localized: "Allowed") : String(localized: "Not allowed"))
+                        }
                         Link("Open Strava", destination: URL(string: "https://www.strava.com/athlete")!)
                     }
                     StravaPermissionDisclosure()
@@ -303,7 +325,11 @@ struct StravaAccountSheet: View {
                     strava.disconnectAndDeleteData(confirmedTarget: target)
                 }
             } message: {
-                Text("This stops uploads and removes this phone’s upload history, cached Strava routes and reload references. Synced route copies are queued for deletion. Activities on Strava stay unchanged.")
+                if StravaOAuthPurposeV1.uploadsEnabled {
+                    Text("This stops uploads and removes this phone’s upload history, cached Strava routes and reload references. Synced route copies are queued for deletion. Activities on Strava stay unchanged.")
+                } else {
+                    Text("Bicino will remove its Strava connection, cached routes, and reload references. This does not delete routes on Strava.")
+                }
             }
         }
     }
@@ -317,6 +343,16 @@ struct StravaProfileIdentity: View {
         if let id = strava.profileAuthorizationID {
             StravaAthleteLabel(authorizationID: id)
                 .id(id)
+        } else if !StravaOAuthPurposeV1.uploadsEnabled && strava.isConnected && !strava.disconnectPending {
+            // Route-only grants may lack the confirmation required to read a name.
+            HStack(spacing: 6) {
+                StravaMark()
+                Text("Strava")
+                Text(verbatim: "·").accessibilityHidden(true)
+                Text("Connected")
+            }
+            .foregroundStyle(.secondary)
+            .accessibilityElement(children: .combine)
         }
     }
 }
@@ -355,9 +391,9 @@ struct StravaProfileSection: View {
                         StravaMark()
                         Text(strava.isConnected ? "Strava" : "Connect Strava")
                         Spacer()
-                        if strava.isConnected && !strava.canUploadRides {
+                        if StravaOAuthPurposeV1.uploadsEnabled && strava.isConnected && !strava.canUploadRides {
                             Text("Reconnect to upload").font(.caption).foregroundStyle(.secondary)
-                        } else if strava.profileAuthorizationID != nil {
+                        } else if strava.profileAuthorizationID != nil || (!StravaOAuthPurposeV1.uploadsEnabled && strava.isConnected) {
                             Label("Connected", systemImage: "checkmark.circle.fill")
                                 .font(.caption).foregroundStyle(.secondary)
                         }

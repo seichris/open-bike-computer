@@ -607,6 +607,19 @@ enum RideSharedTests {
                 "a malformed or misplaced sign-in confirmation fails closed"
             )
         }
+        #if DEBUG
+        expect(StravaOAuthPurposeV1.uploadsEnabled, "Bicino Dev can test uploads")
+        #else
+        expect(!StravaOAuthPurposeV1.uploadsEnabled &&
+               StravaOAuthPurposeV1.appSignIn.rawValue == "routeImport",
+               "App Store builds only ask for routes")
+        #endif
+        expect(StravaOAuthPurposeV1.routeImport.accepts(scope: "read,read_all") &&
+               !StravaOAuthPurposeV1.routeImport.accepts(scope: "read,read_all,activity:write") &&
+               !StravaOAuthPurposeV1.routeImport.accepts(scope: StravaOAuthPurposeV1.connectScope) &&
+               StravaOAuthPurposeV1.routeImport.isFinished(connected: true, signInConfirmed: false) &&
+               !StravaOAuthPurposeV1.routeImport.isFinished(connected: false, signInConfirmed: true),
+               "Route sign-in accepts only read scopes and recognizes a route-only connection")
         expect(
             StravaOAuthPurposeV1.connect.rawValue == "connect" &&
                 StravaOAuthPurposeV1.connect.accepts(

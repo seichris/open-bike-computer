@@ -98,7 +98,11 @@ struct StravaRouteImportView: View {
             }
         } message: {
             if confirmedTarget != nil {
-                Text("Disconnect this phone, remove its upload history, cached Strava routes and reload references, and queue Watch and linked library deletions. Check your Bicino library for other copies. Other phones can stay connected. Routes on Strava are unchanged.")
+                if StravaOAuthPurposeV1.uploadsEnabled {
+                    Text("Disconnect this phone, remove its upload history, cached Strava routes and reload references, and queue Watch and linked library deletions. Check your Bicino library for other copies. Other phones can stay connected. Routes on Strava are unchanged.")
+                } else {
+                    Text("Bicino will remove its Strava connection, cached routes, and reload references. This does not delete routes on Strava.")
+                }
             } else {
                 Text("Remove cached routes and reload references, and queue Watch and linked library deletions. This leaves any Strava connection intact.")
             }

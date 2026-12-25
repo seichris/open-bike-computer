@@ -107,13 +107,15 @@ class WorkoutReleaseAssetsTests(unittest.TestCase):
         )
         self.assertEqual(
             set(production["UIBackgroundModes"]),
-            {"audio", "location", "bluetooth-central", "fetch"},
+            {"audio", "location", "bluetooth-central"},
         )
         self.assertEqual(
-            production["BGTaskSchedulerPermittedIdentifiers"],
+            development.pop("BGTaskSchedulerPermittedIdentifiers"),
             ["$(PRODUCT_BUNDLE_IDENTIFIER).strava-refresh"],
         )
-        self.assertEqual(development, production, "Shared app metadata must stay aligned")
+        self.assertNotIn("BGTaskSchedulerPermittedIdentifiers", production)
+        development["UIBackgroundModes"].remove("fetch")
+        self.assertEqual(development, production, "Other shared app metadata must stay aligned")
         settings = (
             IOS_PROJECT / "BikeComputer" / "Views" / "SpokenDirectionsSettingsSection.swift"
         ).read_text()

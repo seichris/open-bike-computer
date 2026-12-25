@@ -149,7 +149,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
     private var oauthSessionID: String?
     private var authorizationGeneration: UInt = 0
     /// What the sign-in in progress was started for.
-    private var authorizationPurpose = StravaOAuthPurposeV1.connect
+    private var authorizationPurpose = StravaOAuthPurposeV1.appSignIn
     private var didAuthorizePendingOperation = false
     /// Whether the status already looked finished for the sign-in's purpose
     /// when it began; such a status cannot end it (see
@@ -488,7 +488,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
 
     private func beginAuthorization(
         for operation: PendingOperation?,
-        purpose: StravaOAuthPurposeV1 = .connect
+        purpose: StravaOAuthPurposeV1 = .appSignIn
     ) {
         guard !cleanup.pending else { return }
         guard task == nil, isConfigured else {

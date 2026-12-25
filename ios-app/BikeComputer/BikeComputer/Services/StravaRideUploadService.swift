@@ -165,6 +165,7 @@ final class StravaRideUploadService: ObservableObject {
             return !settings.automatic
         }
         let connection = connection
+        guard StravaOAuthPurposeV1.uploadsEnabled else { return false }
         guard !connection.switchNeedsSignIn, connection.uploadAvailable else { return false }
         let now = now()
         defer { onRequest(false) }
@@ -191,6 +192,7 @@ final class StravaRideUploadService: ObservableObject {
     func requestSend(
         _ candidate: StravaRideUploadCandidate, confirmed question: StravaRideSendQuestion
     ) -> StravaRideRiderRequestResult {
+        guard StravaOAuthPurposeV1.uploadsEnabled else { return .uploadPaused }
         if let problem = connection.requestProblem { return problem }
         guard let authorizationID = connection.authorizationID else { return .needsSignIn }
         guard question.authorizationID == authorizationID else { return .needsAccountChoice }
@@ -214,6 +216,11 @@ final class StravaRideUploadService: ObservableObject {
 
     /// Asks iOS for the read permissions upload needs, the route among them.
     func requestHealthAccess() async throws {
+        guard StravaOAuthPurposeV1.uploadsEnabled else {
+            try await healthReader.requestMapAccess()
+            onHealthAccess()
+            return
+        }
         try await healthReader.requestReadAccess()
         onHealthAccess()
     }
@@ -225,6 +232,7 @@ final class StravaRideUploadService: ObservableObject {
     /// every ride that may go one step on.
     @discardableResult
     func runPass(look: Bool = false) async -> StravaRideUploadBlocker? {
+        guard StravaOAuthPurposeV1.uploadsEnabled else { return .uploadPaused }
         guard !passRunning else { return .waiting }
         guard !isLocked, let keeper else { return .storage }
         passRunning = true
