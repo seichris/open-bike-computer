@@ -475,7 +475,7 @@ struct SettingsView: View {
                 presentation: presentation
             )
             .environment(\.savedRouteMapAction, savedRouteMapAction)
-            .presentationDetents([.large])
+            .presentationDetents([.medium, .large])
         }
     }
 
@@ -2283,7 +2283,7 @@ private struct SavedMapRow: View {
             SavedMapPreviewSheet(manager: manager, preview: preview) {
                 shareAfterPreviewDismissal = true
             }
-                .presentationDetents([.large])
+            .presentationDetents([.medium, .large])
         }
     }
 

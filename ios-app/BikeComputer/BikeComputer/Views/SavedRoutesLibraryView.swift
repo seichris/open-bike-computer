@@ -80,7 +80,7 @@ struct SavedRoutesLibraryView: View {
                         presentation: presentation
                     )
                     .environment(\.savedRouteMapAction, mapAction)
-                    .presentationDetents([.large])
+                    .presentationDetents([.medium, .large])
                 }
             }
         }

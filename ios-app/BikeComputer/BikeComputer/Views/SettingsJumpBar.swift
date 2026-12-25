@@ -29,7 +29,7 @@ enum SettingsDestination: String, CaseIterable, Identifiable {
         case .screens: "rectangle.grid.2x2"
         case .maps: "map"
         case .routes: "point.topleft.down.curvedto.point.bottomright.up"
-        case .rides: "bicycle"
+        case .rides: "figure.outdoor.cycle"
         case .settings: "gearshape"
         }
     }
