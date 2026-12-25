@@ -44,6 +44,9 @@ struct BikeComputerApp: App {
             )
             .environment(\.komootService, appDelegate.bicinoServiceSession)
             .environmentObject(appDelegate.social)
+            .environmentObject(appDelegate.stravaRideUpload.service)
+            .environmentObject(appDelegate.rideMaps)
+            .environmentObject(appDelegate.stravaIntegrationCoordinator)
         }
     }
 }
@@ -76,6 +79,8 @@ class AppDelegate: NSObject, UIApplicationDelegate {
     }()
     let bicinoServiceSession: BicinoServiceSession
     let stravaIntegrationCoordinator: StravaIntegrationCoordinator
+    let stravaRideUpload: StravaRideUploadCoordinator
+    let rideMaps: RideMapStore
     let routeElevationService: RouteElevationService
     let destinationStore: SavedDestinationStore
     let locationManager: CurrentLocationManager
@@ -170,14 +175,26 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         self.routeLibrary = routeLibrary
         self.bicinoServiceSession = bicinoServiceSession
         let callbackScheme = BicinoURLSchemeConfig.current
-        stravaIntegrationCoordinator = StravaIntegrationCoordinator(
-            client: StravaIntegrationClient(
-                serviceSession: bicinoServiceSession,
-                expectedCallbackScheme: callbackScheme
-            ),
+        let stravaClient = StravaIntegrationClient(
+            serviceSession: bicinoServiceSession,
+            expectedCallbackScheme: callbackScheme
+        )
+        let stravaIntegrationCoordinator = StravaIntegrationCoordinator(
+            client: stravaClient,
             routeLibrary: routeLibrary,
             callbackScheme: callbackScheme
         )
+        self.stravaIntegrationCoordinator = stravaIntegrationCoordinator
+        let workoutStore = workoutSessionCoordinator.store
+        let stravaHealthStore = HKHealthStore()
+        stravaRideUpload = StravaRideUploadCoordinator(
+            strava: stravaIntegrationCoordinator,
+            client: stravaClient,
+            healthStore: stravaHealthStore,
+            // A ride still being recorded is not finished in Health yet.
+            isRecordingRide: { workoutStore.presentation.isWorkoutActive }
+        )
+        rideMaps = RideMapStore(reader: stravaRideUpload.service.healthReader)
         routeElevationService = RouteElevationService(
             fetcher: RouteElevationClient(serviceSession: bicinoServiceSession),
             sidecars: routeLibrary
@@ -307,6 +324,10 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         watchConnectivityCoordinator.bicycleDetourTransport = bicycleDetourClient
         let bleManager = coordinator.bleManager
         social.bindBLE(bleManager)
+        bindStravaRideUpload()
+        // Health wakes the app for a finished ride only if its observers
+        // are running again by the end of launch.
+        stravaRideUpload.launch()
 
         bleManager.diagnosticsRecorder = rideDiagnosticsRecorder
         DiagnosticsBrokerClient.shared.configure(recorder: rideDiagnosticsRecorder, bleManager: bleManager)
@@ -568,9 +589,29 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         print("App entered background - navigation continues")
     }
 
+    private func bindStravaRideUpload() {
+        let upload = stravaRideUpload
+        upload.service.onHealthAccess = { [weak rideMaps] in rideMaps?.accessChanged() }
+        // Health and the upload record open again when the phone is unlocked.
+        NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)
+            .sink { [weak upload] _ in upload?.activate() }
+            .store(in: &cancellables)
+        // Ride maps show private places. They are read from Health again.
+        NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
+            .sink { [rideMaps] _ in MainActor.assumeIsolated { rideMaps.clear() } }
+            .store(in: &cancellables)
+        // A ride that just ended is in Health a moment later.
+        workoutSessionCoordinator.store.$presentation.map(\.isWorkoutActive).removeDuplicates()
+            .filter { !$0 }.dropFirst()
+            .delay(for: .seconds(20), scheduler: DispatchQueue.main)
+            .sink { [weak upload] _ in upload?.activate() }
+            .store(in: &cancellables)
+    }
+
     func setApplicationActive(_ isActive: Bool) {
         DiagnosticsBrokerClient.shared.setActive(isActive)
         coordinator.setApplicationActive(isActive)
+        if isActive { stravaRideUpload.activate() }
         if isActive {
             if social.deletion.pending != nil {
                 Task { [social] in await social.recoverDeletion() }

@@ -19,12 +19,64 @@ nonisolated struct StravaRideHealthReader: Sendable {
     /// Everything upload reads. Workout routes are the one type the app did
     /// not read before; ask for them from the foreground, never at ride start.
     static var readTypes: Set<HKObjectType> {
-        [HKObjectType.workoutType(), HKSeriesType.workoutRoute(), heartRateType, distanceType, energyType]
+        routeReadTypes.union([heartRateType, distanceType, energyType])
+    }
+
+    // HealthKit raises an Objective-C exception even for a status check
+    // if the workout route is requested without its parent workout type.
+    private static var routeReadTypes: Set<HKObjectType> {
+        [HKObjectType.workoutType(), HKSeriesType.workoutRoute()]
     }
 
     func requestReadAccess() async throws {
         guard HKHealthStore.isHealthDataAvailable() else { throw StravaRideUploadSourceError.healthUnavailable }
         try await healthStore.requestAuthorization(toShare: [], read: Self.readTypes)
+    }
+
+    /// Whether iOS still has to ask for workouts and their routes.
+    func mapAccessNotAsked() async -> Bool {
+        (try? await healthStore.statusForAuthorizationRequest(
+            toShare: [], read: Self.routeReadTypes
+        )) == .shouldRequest
+    }
+
+    /// Only for the rider's own tap on a ride map, never for a thumbnail.
+    func requestMapAccess() async throws {
+        guard HKHealthStore.isHealthDataAvailable() else { throw StravaRideUploadSourceError.healthUnavailable }
+        try await healthStore.requestAuthorization(toShare: [], read: Self.routeReadTypes)
+    }
+
+    /// Keep Health as the sole store. A preview needs neither a Strava
+    /// connection nor heart-rate, energy or distance samples. Never asks for
+    /// access; throws `RideMapProblem` when there is no whole route.
+    func mapSegments(_ workoutID: UUID, now: Date = Date()) async throws -> [[StravaRideFileWriter.Point]] {
+        do {
+            guard let workout = try await workouts(
+                matching: HKQuery.predicateForObject(with: workoutID)
+            ).first else {
+                throw await mapAccessNotAsked() ? RideMapProblem.accessNotAsked : .notFound
+            }
+            let result = try await route(of: workout)
+            try Task.checkCancellation()
+            let hasPoints = !result.locations.isEmpty
+            let isWhole = hasPoints && result.complete
+            let accessNotAsked = isWhole ? false : await mapAccessNotAsked()
+            if let problem = RideMapProblem.missingRoute(
+                mark: StravaRideRouteMark(metadataValue: workout.metadata?[WorkoutRouteRecordedMark.metadataKey]),
+                hasPoints: hasPoints,
+                isComplete: result.complete,
+                recordedOnPhone: workout.sourceRevision.source.bundleIdentifier == appBundleID,
+                accessNotAsked: accessNotAsked,
+                secondsSinceEnd: now.timeIntervalSince(workout.endDate)
+            ) { throw problem }
+            return StravaRideFileWriter.segments(for: StravaRideUploadRide(
+                workoutID: workoutID, startDate: workout.startDate, endDate: workout.endDate,
+                activeDuration: workout.duration, pauses: Self.pauses(in: workout),
+                locations: result.locations
+            ))
+        } catch let error as HKError where error.code == .errorAuthorizationNotDetermined {
+            throw RideMapProblem.accessNotAsked
+        }
     }
 
     /// Bicino's cycling workouts that ended at or after the given moment.
@@ -42,13 +94,30 @@ nonisolated struct StravaRideHealthReader: Sendable {
         }
     }
 
-    /// One ride with everything a file needs. `locations` is empty while
-    /// Health has not received the route yet, and `routeIsComplete` is false
-    /// while only part of it is here.
-    func ride(_ workoutID: UUID) async throws -> StravaRideUploadRide {
+    /// One ride with everything a file needs, and what is known about its
+    /// pieces: the recorder's route mark, whether its statistics show heart
+    /// rate, where it was recorded, and whether iOS still has to ask for the
+    /// route permission.
+    func snapshot(_ workoutID: UUID) async throws -> StravaRideHealthSnapshot {
         guard let workout = try await workouts(
             matching: HKQuery.predicateForObject(with: workoutID)
         ).first else { throw StravaRideUploadSourceError.workoutMissing }
+        let routeRequest = try? await healthStore.statusForAuthorizationRequest(
+            toShare: [], read: Self.routeReadTypes
+        )
+        return StravaRideHealthSnapshot(
+            ride: try await ride(of: workout),
+            routeMark: StravaRideRouteMark(metadataValue: workout.metadata?[WorkoutRouteRecordedMark.metadataKey]),
+            heartRateExpected: workout.statistics(for: Self.heartRateType)?.averageQuantity() != nil,
+            recordedOnPhone: workout.sourceRevision.source.bundleIdentifier == appBundleID,
+            routePermissionNotAsked: routeRequest == .shouldRequest
+        )
+    }
+
+    /// One ride with everything a file needs. `locations` is empty while
+    /// Health has not received the route yet, and `routeIsComplete` is false
+    /// while only part of it is here.
+    private func ride(of workout: HKWorkout) async throws -> StravaRideUploadRide {
         var ride = StravaRideUploadRide(
             workoutID: workout.uuid,
             startDate: workout.startDate,
@@ -105,6 +174,7 @@ nonisolated struct StravaRideHealthReader: Sendable {
         for route in routes {
             var delivered = 0
             for try await location in HKWorkoutRouteQueryDescriptor(route).results(for: healthStore) {
+                try Task.checkCancellation()
                 delivered += 1
                 guard CLLocationCoordinate2DIsValid(location.coordinate),
                       location.horizontalAccuracy >= 0 else { continue }
@@ -167,14 +237,8 @@ nonisolated struct StravaRideHealthReader: Sendable {
 
     /// Pauses from the workout's own pause and resume events.
     static func pauses(in workout: HKWorkout) -> [DateInterval] {
-        StravaRideUploadRide.pauses(
-            from: (workout.workoutEvents ?? []).compactMap { event in
-                switch event.type {
-                case .pause, .motionPaused: (event.dateInterval.start, true)
-                case .resume, .motionResumed: (event.dateInterval.start, false)
-                default: nil
-                }
-            },
+        StravaRideUploadRide.workoutPauses(
+            from: (workout.workoutEvents ?? []).map { ($0.dateInterval.start, $0.type) },
             end: workout.endDate
         )
     }

@@ -51,8 +51,17 @@ plain form, in upper case, HTML-escaped, with JSON escapes left in the text,
 with both, and with the JSON encoder's own escapes. Each case gives the
 outcome, the activity number and the upload ID. An answer that is not UTF-8 JSON, is over 64 KiB or
 nests arrays and objects more than 32 deep is no answer; the depth is counted
-before parsing, outside strings, so every parser gives the same result. Activity and upload IDs
-exceed 53 bits, so a reader that goes through a double fails.
+before parsing, outside strings, so every parser gives the same result. Two
+cases pin how: an escaped backslash right before a closing quote ends the
+string (a reader that looks only at the character before a quote misses the
+nesting after it), and a combining mark right after a quote does not hide the
+quote. Count over UTF-8 bytes or Unicode scalars, never over grapheme clusters
+such as Swift's `Character`, which joins a quote and the mark after it.
+Numeric character references are read as Python's `html.unescape` reads them,
+with any number of leading zeros: three cases spell the deleted wording and a
+duplicate's separator with references padded to more than 12 digits.
+Activity and upload IDs exceed 53 bits, so a reader that goes through a double
+fails.
 
 `test_strava_outcomes.py` checks the server against every case; the app's
 tests must check the same file. `knownFileProblems` is empty: neither

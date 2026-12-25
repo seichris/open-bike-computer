@@ -68,13 +68,18 @@
 	<string>Bicino connects to your bike computer over local Wi-Fi for device transfers and diagnostics.</string>
 	
 	<key>NSHealthShareUsageDescription</key>
-	<string>Bicino reads cycling workout metrics and summaries from iPhone or Apple Watch.</string>
+	<string>Bicino reads live and completed cycling workout metrics from your selected recorder: iPhone or Apple Watch. Heart rate on iPhone requires a compatible external monitor. If you turn on Strava upload, Bicino also reads your finished rides and their routes to send them to Strava. Bicino reads workout routes to show your rides on the map.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Bicino saves cycling workouts, cycling distance and speed, elevation gain, and permitted routes to HealthKit from your selected recorder.</string>
 
 	<!-- Background Modes -->
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).strava-refresh</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
+		<string>fetch</string>
 		<string>audio</string>
 		<string>bluetooth-central</string>
 		<string>location</string>

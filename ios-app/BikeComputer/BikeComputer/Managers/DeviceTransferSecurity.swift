@@ -180,6 +180,82 @@ nonisolated final class DeviceTransferPinnedSessionDiagnostics:
     }
 }
 
+/// The compact `DRDY` message a device sends as soon as its map-transfer
+/// listener is up, ahead of the much larger `DSTS`. It carries only what the
+/// phone needs to join and authenticate the session. Never log its contents.
+nonisolated struct DeviceTransferSessionReadyMessage: Equatable {
+    static let version: UInt8 = 1
+    static let mapMode: UInt8 = 1
+    private static let fixedByteCount = 70
+
+    let networkTransport: String
+    let baseURL: URL
+    let accessPointSSID: String?
+    let accessPointPassphrase: String?
+    let sessionToken: String
+    let tlsCertificateSHA256: String
+    let tlsIdentityVersion: UInt32
+    let transferGeneration: UInt32
+    let secureTransferV1: Bool
+    let signedMapStreamV1: Bool
+    let legacyArchiveDisabled: Bool
+
+    /// Parses the bytes after the prefix. Nil for any other version, mode or
+    /// length, so an unreadable message leaves the full status in charge.
+    init?(body: Data) {
+        // Offsets below are the documented frame offsets less the prefix.
+        let bytes = [UInt8](body)
+        let prefixByteCount = 4
+        guard bytes.count >= Self.fixedByteCount - prefixByteCount + 2,
+              bytes[0] == Self.version, bytes[1] == Self.mapMode else { return nil }
+        func unsigned(_ offset: Int, _ count: Int) -> UInt32 {
+            (0..<count).reduce(0) { $0 | UInt32(bytes[offset + $1]) << (8 * $1) }
+        }
+        func hex(_ range: Range<Int>) -> String {
+            bytes[range].map { String(format: "%02x", $0) }.joined()
+        }
+        let flags = bytes[3]
+        let generation = unsigned(4, 4)
+        let identityVersion = unsigned(8, 4)
+        let port = unsigned(16, 2)
+        let ssidStart = Self.fixedByteCount - prefixByteCount + 1
+        let ssidEnd = ssidStart + Int(bytes[ssidStart - 1])
+        guard generation != 0, identityVersion != 0, port != 0,
+              ssidEnd < bytes.count,
+              ssidEnd + 1 + Int(bytes[ssidEnd]) == bytes.count,
+              let ssid = String(bytes: bytes[ssidStart..<ssidEnd], encoding: .utf8),
+              let passphrase = String(
+                bytes: bytes[(ssidEnd + 1)...], encoding: .utf8
+              ) else { return nil }
+        switch bytes[2] {
+        case 1:
+            guard (1...32).contains(ssid.utf8.count),
+                  (8...63).contains(passphrase.utf8.count) else { return nil }
+            networkTransport = "hotspot"
+            accessPointSSID = ssid
+            accessPointPassphrase = passphrase
+        case 2:
+            guard ssid.isEmpty, passphrase.isEmpty else { return nil }
+            networkTransport = "lan"
+            accessPointSSID = nil
+            accessPointPassphrase = nil
+        default:
+            return nil
+        }
+        let address = bytes[12..<16].map(String.init).joined(separator: ".")
+        guard address != "0.0.0.0",
+              let url = URL(string: "https://\(address):\(port)") else { return nil }
+        baseURL = url
+        tlsCertificateSHA256 = hex(18..<50)
+        sessionToken = hex(50..<66)
+        tlsIdentityVersion = identityVersion
+        transferGeneration = generation
+        secureTransferV1 = flags & 1 != 0
+        signedMapStreamV1 = flags & 2 != 0
+        legacyArchiveDisabled = flags & 4 != 0
+    }
+}
+
 nonisolated enum DeviceTransferSecurityPolicy {
     static func normalizedTransferToken(_ value: String) -> String? {
         guard value.utf8.count == 32,

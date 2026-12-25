@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -338,6 +339,16 @@ inline bool readRegisterBlock8Once(uint8_t address, uint8_t reg, uint8_t* out, u
         harness = r'''
 #include <cassert>
 #include "lib/power/sleep_audit.cpp"
+#if PWR_KEY_DEEP_SLEEP_WAKE
+bool pwr_key_wake::formatPollAudit(char *out, std::size_t size) {
+  BootSnapshot saved;
+  saved.armed = policy::ArmResult::Armed;
+  saved.lastBusFault = "none";
+  saved.wakeCause = ESP_SLEEP_WAKEUP_EXT1;
+  saved.coprocessorTimerWasEnabled = saved.pollStateRead = true;
+  return saved.formatPollAudit(out, size);
+}
+#endif
 int main() {
   using namespace sleep_audit;
   begin(); begin();
@@ -384,20 +395,45 @@ int main() {
             policy = "waveshare_board/axp2101_register_policy.hpp"
             shutil.copyfile(POWER.parent / policy, root / "lib" / policy)
             (root / "lib/power").mkdir()
-            for name in ("sleep_audit.cpp", "sleep_audit.hpp", "sleep_audit_policy.hpp"):
+            (root / "lib/board").mkdir()
+            shutil.copyfile(POWER.parent / "board/board_power_key.hpp",
+                            root / "lib/board/board_power_key.hpp")
+            for name in ("sleep_audit.cpp", "sleep_audit.hpp", "sleep_audit_policy.hpp",
+                         "pwr_key_wake.hpp", "pwr_key_wake_policy.hpp"):
                 shutil.copyfile(POWER / name, root / "lib/power" / name)
             harness_path = root / "test.cpp"
             harness_path.write_text(harness)
-            for board in ("WAVESHARE_AMOLED_175", "WAVESHARE_AMOLED_206"):
-                with self.subTest(board=board):
-                    output = self.compile_run(harness_path, root,
-                        (board, "CONFIG_NEWLIB_TIME_SYSCALL_USE_RTC_HRT=1"))
+            for board, poll in (("WAVESHARE_AMOLED_175", False),
+                                ("WAVESHARE_AMOLED_206", False),
+                                ("WAVESHARE_AMOLED_175", True)):
+                with self.subTest(board=board, poll=poll):
+                    defines = (board, "CONFIG_NEWLIB_TIME_SYSCALL_USE_RTC_HRT=1")
+                    if poll:
+                        defines += ("PWR_KEY_DEEP_SLEEP_WAKE=1",)
+                    output = self.compile_run(harness_path, root, defines)
                     records = [json.loads(line) for line in output.splitlines()]
                     self.assertTrue(any("imu_standby=2" in x["state"] for x in records))
                     self.assertTrue(any("confirmed_deep_sleep" in x["state"] for x in records))
                     self.assertTrue(any("interval_ms=172800000" in x["state"] for x in records))
                     self.assertTrue(any("interval_ms=unknown" in x["state"] for x in records))
                     self.assertTrue(any("voltage_mV=4000" in x["state"] for x in records))
+                    self.assertEqual(sum(r["domain"] == "pwr_key" for r in records), int(poll))
+                    # Feed the actual exported fields through the unplugged pilot validator.
+                    attempt = next(r["attemptId"] for r in records
+                                   if "confirmed_deep_sleep" in r["state"])
+                    if board == "WAVESHARE_AMOLED_175":
+                        log = root / "wake.jsonl"
+                        log.write_text("".join(json.dumps({
+                            "source": "firmware", "category": "power", "event": "sleep_audit",
+                            "sequence": i, "fields": dict(r, bootSequence=5),
+                        }) + "\n" for i, r in enumerate(records)
+                            if r["attemptId"] == attempt and r["phase"] != "request"))
+                        check = subprocess.run([
+                            sys.executable, str(ROOT / "tools/battery_overnight.py"), str(log),
+                            "--pilot", "B" if poll else "A", "--attempt", attempt,
+                        ], capture_output=True, text=True)
+                        self.assertEqual(check.returncode, 0, check.stderr)
+                        self.assertTrue(json.loads(check.stdout)["pilot_only"])
                     for record in records:
                         self.assertLessEqual(len(record["state"]), 256)
                         self.assertEqual(set(record), {"schemaVersion", "phase", "domain",

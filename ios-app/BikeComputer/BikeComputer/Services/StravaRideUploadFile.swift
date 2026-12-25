@@ -1,5 +1,8 @@
 import Foundation
 import zlib
+#if canImport(HealthKit)
+import HealthKit
+#endif
 
 /// One finished ride as read from Apple Health, ready to be written as a file
 /// for Strava. Health stays the only copy of the ride; this value lives just
@@ -41,6 +44,21 @@ nonisolated struct StravaRideUploadRide: Equatable, Sendable {
     var heartRates: [HeartRate] = []
     var distances: [Distance] = []
 
+    #if canImport(HealthKit)
+    /// The Watch can report motionPaused while the workout clock keeps
+    /// running. Only actual session transitions delimit the recorded tracks.
+    @available(macOS 13, *)
+    static func workoutPauses(from events: [(Date, HKWorkoutEventType)], end: Date) -> [DateInterval] {
+        pauses(from: events.compactMap { time, type in
+            switch type {
+            case .pause: (time, true)
+            case .resume: (time, false)
+            default: nil
+            }
+        }, end: end)
+    }
+    #endif
+
     /// Pairs each pause with the next resume. A pause never resumed lasts to
     /// the end of the ride.
     static func pauses(from events: [(time: Date, isPause: Bool)], end: Date) -> [DateInterval] {
@@ -71,13 +89,16 @@ nonisolated enum StravaRideFileFormat: String, Codable, Sendable {
 
 /// Who recorded the ride, as Strava shows it under the activity.
 nonisolated enum StravaRideCreator: String, Codable, Sendable {
-    /// A Bicino One was connected during the ride. Strava shows this name.
     case bicinoOne = "Bicino One"
-    /// No Bicino took part. Strava shows no device for this name.
+    /// Decode the label recorded by older versions for app-only rides.
     case appOnly = "Bicino"
 }
 
 nonisolated enum StravaRideFileWriter {
+    /// All Bicino workouts share one Strava device name, including rides
+    /// recorded by the Watch or iPhone alone and retries of older uploads.
+    static let creator = StravaRideCreator.bicinoOne
+
     struct Point: Equatable, Sendable {
         var time: Date
         var latitude: Double?
@@ -94,18 +115,17 @@ nonisolated enum StravaRideFileWriter {
     /// carry it: GPX needs a position on every point.
     static func document(
         for ride: StravaRideUploadRide,
-        format: StravaRideFileFormat,
-        creator: StravaRideCreator
+        format: StravaRideFileFormat
     ) -> Data? {
         let segments = segments(for: ride)
         switch format {
         case .tcx:
             guard segments.contains(where: { !$0.isEmpty }) else { return nil }
-            return Data(tcx(ride: ride, segments: segments, creator: creator).utf8)
+            return Data(tcx(ride: ride, segments: segments).utf8)
         case .gpx:
             let located = segments.map { $0.filter { $0.latitude != nil } }.filter { !$0.isEmpty }
             guard !located.isEmpty else { return nil }
-            return Data(gpx(ride: ride, segments: located, creator: creator).utf8)
+            return Data(gpx(ride: ride, segments: located).utf8)
         }
     }
 
@@ -190,7 +210,7 @@ nonisolated enum StravaRideFileWriter {
     // MARK: TCX
 
     private static func tcx(
-        ride: StravaRideUploadRide, segments: [[Point]], creator: StravaRideCreator
+        ride: StravaRideUploadRide, segments: [[Point]]
     ) -> String {
         let start = timestamp(ride.startDate)
         var xml = """
@@ -247,7 +267,7 @@ nonisolated enum StravaRideFileWriter {
     // MARK: GPX
 
     private static func gpx(
-        ride: StravaRideUploadRide, segments: [[Point]], creator: StravaRideCreator
+        ride: StravaRideUploadRide, segments: [[Point]]
     ) -> String {
         var xml = """
         <?xml version="1.0" encoding="UTF-8"?>

@@ -31,6 +31,18 @@ and follows the normal validated installation path. A missing library capability
 preserves compatibility with older firmware. Unresolved uploads still require
 their own durable reconciliation; inventory is not a new upload receipt.
 
+One case has no other answer: the Bicino restarted (or the app did) while a
+legacy, non-operation install ran, so its terminal activation status can no
+longer be bound to the attempt. The app then treats the map as installed when a
+complete inventory lists exactly that signed receipt and map ID as available and
+names it as `selectedSessionID`. The inventory holds completed installations
+only, and the firmware reports a selected session only after this boot loaded it
+in the renderer, so this is more than the map pointer, which moves before that.
+While the inventory is still being read the app waits; if it does not prove the
+installation, the result stays unknown and the row offers **Retry**. The
+attempt's journal record stays unresolved either way, and durable operations
+always need their own receipt.
+
 The upload action waits for that inventory after every connection. Before it is
 complete, the app cannot tell a new map from one the card already holds, and a
 wrong guess sends a whole map again over Wi-Fi. While it waits, Saved Maps says
@@ -79,8 +91,8 @@ loaded can be removed. If the pointer cannot follow the renderer back, health
 reports `rollback_failed` and both maps stay protected. Choosing another map in Saved Maps selects that version explicitly. Invalid automatic candidates are excluded
 from repeated selection until an explicit library command/refresh or a reboot.
 Temporary upload/storage-busy conditions remain eligible for a later retry.
-Label/font contract failures are candidate verdicts and do not trigger repeated
-full-map hashing. Renderer acknowledgements and rollback invalidate the position
+Label/font contract failures are candidate verdicts and are not probed again
+until then. Renderer acknowledgements and rollback invalidate the position
 cache so another covering version can be tried after a failed switch.
 
 ## Listing after a restart
@@ -108,13 +120,86 @@ separate:
    again. Only a difference publishes a new revision.
 
 The index only spares reads; it is never evidence. Selection and removal read the
-map on the card, not the index: selection still rehashes all payloads and
-validates the reader contract, removal still refuses the selected map and the
+map on the card, not the index: selection reads its metadata, receipts, markers
+and file sizes again, removal still refuses the selected map and the
 recovery maps, and a reinstall still inspects the existing copy. A missing,
 damaged or outdated index costs time, not correctness: the refresh reads the
 metadata from the card and writes a new index. The index is replaced atomically
 and only when the set of installations changed. It does not store the file
 verdict, so every restart checks the files again.
+
+## Switching and the full read
+
+A switch used to read three maps in full before the pointer moved: the chosen
+one (twice, once for its checksums and once for its label contract), the one
+being left and the one before it. On a 1.75 with about 16 maps that took
+1 min 35 s to 2 min 42 s (2026-12-24). Installation has already read the same
+bytes in full, so what a switch can find is damage since then. That does not
+have to be known before the map is shown.
+
+**Before the pointer moves** the firmware checks that no activation is
+interrupted, that the manifest matches its receipts, that the install finished,
+and that every payload file has its full size. It then writes the marker
+`.contents-check` with `pending` into the map's folder. The renderer still
+opens the map with its own probe (one block, the label font, the reader
+profile) before it accepts the switch, and rolls back if that fails.
+
+**Afterwards** the storage worker reads the shown map in full and compares each
+file with the SHA-256 in the manifest. This starts once the renderer shows the
+map and the file sizes of the listed maps are checked. It runs in the same
+slices of about 250 ms at most as the file check, so map frames, commands,
+transfers and shutdown go first. It continues at the same byte, and after a
+command or a transfer at the start of the current file. The list stays usable
+and `busy` stays false.
+
+- **Everything matches:** the marker is removed. The map is not read again
+  after further switches until the next restart.
+- **A file differs twice in a row,** and the card can still read the map's
+  manifest: the marker becomes `damaged`. The map is listed as **Files need
+  repair**, `error` is `library_integrity`, and it cannot be selected any more.
+  The board then switches back to the previous map, like any other library
+  switch, with renderer acknowledgement and rollback. The damaged map can then
+  be removed and installed again.
+- **The card cannot be read:** no verdict. The check tries again later with
+  growing pauses.
+
+The marker records what is *owed*, never that a map is good: a stored "good"
+could not notice later damage or a card changed in a computer. Therefore:
+
+| Event | Effect |
+| --- | --- |
+| Power loss after a switch | `pending` is still there, so the full read starts over after the restart. |
+| Power loss after damage was found | `damaged` is still there; the switch back follows after the restart. |
+| Installing the same version again | Installation reads all files and removes the marker. |
+| Removing the map | The marker goes with the folder. |
+| Card changed in a computer | File sizes are checked after every restart, contents with the next switch to that map. |
+| Upload into the folder of a listed map | Drops this boot's knowledge that the map was read. |
+
+**Going back needs a map to go back to.** If there is no complete previous map
+that is free of known damage, for example because nothing is selected, the
+switch reads the chosen map in full first and refuses it with
+`library_integrity` when it is damaged. This takes as long as it did before.
+If the previous map is removed or damaged only after the switch, a damaged
+map stays selected. The renderer leaves out blocks whose own checksum fails.
+The rider has to select or install another map before the damaged one can be
+removed.
+
+What the renderer notices by itself while drawing:
+
+| Data | Check while drawing |
+| --- | --- |
+| Blocks (`.fmb`) version 3 and later | CRC-32 per section; a bad block is not drawn |
+| Blocks version 1 and 2, text blocks (`.fmp`) | Structure only, so changed coordinates or colours are drawn |
+| Building pages, terrain, nearby places | CRC-32 |
+| Street label font (`street-labels.fma`) | Structure only; repeated glyph failures roll the map back |
+
+The full read therefore remains the only complete check, in particular for old
+blocks and the label font.
+
+There is no progress percentage. The steps of a switch are too few and too short
+to measure one honestly, and progress of the background read would suggest that
+the rider has to wait for it. An indicator in the row of the chosen map while
+`busy` is true is enough.
 
 ## Storage and recovery
 
@@ -135,15 +220,15 @@ truncated payloads remain visible as **Files need repair**; they can be removed
 but cannot authorize reuse or automatic selection. Cancelled
 retransmissions preserve a previously completed version even after it has aged
 out of the active/rollback selections, and a mismatched stream cannot overwrite
-a completed slot in place. Selection
-additionally rehashes payloads and validates the renderer/label contract. Reuse
+a completed slot in place. Versions whose contents were found damaged are
+listed the same way. [A selection](#switching-and-the-full-read) checks
+receipts and sizes and leaves the full read to the background. Reuse
 switches the recoverable canonical pointer and clears/reloads the renderer's
 existing cache through its established activation mailbox. It copies no map
 payloads and creates no new upload or terminal operation receipt. Reuse waits
 for the exact client request ID and renderer acknowledgement; unrelated automatic
-errors cannot complete or fail that waiter. Full integrity/anchor checks can pause
-map rendering during a switch; physical acceptance must measure this with real
-city packs before production merge.
+errors cannot complete or fail that waiter. Physical acceptance must measure the
+switch and the background read with real city packs before a release.
 
 An identical signed re-upload of a completed version keeps that version's
 completion evidence (`.library-retained`) while the new operation owns the root.
@@ -195,8 +280,16 @@ map is removed, a selected map that is damaged later has no replacement until
 another map is installed or selected.
 
 The checks compare receipts and file sizes. They do not read the maps in full,
-which would take minutes for a large city: selecting a map proved its contents,
-and recovery proves them again before it restores one.
+which would take minutes for a large city. The background read may still be
+going on for the selected map; removing its previous map then gives up the way
+back in case damage is found. A selected map that is already known to be damaged
+is no replacement, and removal returns `library_in_use`.
+
+Recovery reads a map in full before it restores one. A new recovery record is
+written after checking receipts and sizes. It does not name a map that is known
+to be damaged. A map that still owes its full read does not replace the older
+record of this board either, so that several quick switches leave both records
+on maps that were read.
 
 If every map that the anchors name is damaged, the card has no selection
 (`selection_anchor_unusable`). That does not block installing or selecting
@@ -251,7 +344,7 @@ renames or deletes those files.
 ## Qualification
 
 Host coverage includes retained-map cleanup, exact version matching, selection
-without file moves, checksum rejection, failed pointer writes, restart recovery,
+without file moves, damaged contents, failed pointer writes, restart recovery,
 protected removal, pending-stream exclusion, deterministic overlap selection,
 and malformed/duplicate/future-schema inventory, paginated snapshot fencing,
 cancellation of retransmissions to retained versions, production controller
@@ -270,7 +363,10 @@ allocation recovery and maximal BLE inventory page size. Review follow-ups add:
 - renderer health after failed manual and automatic switches, including rollback failure;
 - the manual-Use journal at every pointer/policy crash boundary, policy-write failure and renderer rollback;
 - listing from the saved index, a damaged index, a power cut at every index write step, and the background
-  file check giving way to commands and transfers, starting over after them and correcting the list.
+  file check giving way to commands and transfers, starting over after them and correcting the list;
+- a switch that reads no payload, the full read afterwards giving way to the renderer, commands, transfers and
+  shutdown, a file damaged without a size change, a power cut at every write of the switch, the verdict and the
+  switch back, no map to go back to, a failing card, and a renderer that refuses the switch back.
 
 Physical acceptance remains required separately for the 1.75 and 2.06 boards:
 
@@ -288,6 +384,18 @@ Physical acceptance remains required separately for the 1.75 and 2.06 boards:
 6. Restart with many dense maps, once standing still and once with a moving map.
    Measure the time from the connection until the upload arrows are active, and
    confirm that the first map and the moving map draw as fast as before.
+7. Switch between a small map and a dense city, both directions. Measure the time
+   from **Use** until the row says **In use** and the map is drawn. Then ride
+   with the dense map moving during the background read: compare frame times and
+   free memory with an idle board, and note how long the read takes.
+8. During the background read, switch again, refresh, remove another map, start a
+   transfer and cut the power. Confirm that each starts without a noticeable wait
+   and that the read continues afterwards.
+9. On a test card, change bytes in one file of a map without changing its size.
+   Select the map and confirm that the board returns to the previous map by
+   itself, that the row says **Files need repair**, and that removing and
+   installing the map again works. Repeat without another map on the card, and with
+   a power cut between the finding and the switch back.
 
 Build and host checks are not SD durability, radio, or physical display proof.
 This change must not be merged into production or released before both target

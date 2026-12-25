@@ -1,6 +1,6 @@
 # App Store privacy disclosures
 
-Updated for the optional Friends and Group Riding release on October 20, 2026.
+Updated for the optional Strava ride upload on December 24, 2026.
 
 This file is the source-of-truth answer sheet for App Store Connect. It does not
 publish or change App Store Connect. Reconfirm the production configuration and
@@ -46,13 +46,18 @@ bicino.com, independently of public sharing and group rides.
 | Email Address | Yes | App Functionality | Yes | No | Firebase Authentication stores the email or private relay address supplied by the selected sign-in provider. |
 | Photos or Videos | Yes | App Functionality | Yes | No | The optional profile photo is sanitized and stored privately; group invitations can expose route-map preview images through an unguessable public preview URL. |
 | Contacts | Yes | App Functionality | Yes | No | The optional friends feature stores the rider’s accepted friendships, which form the account’s social graph. The app does not read the phone address book. |
-| Health | No | — | — | — | HealthKit values and workout routes remain within HealthKit and the rider's paired Watch/iPhone workflow. They are not uploaded to a developer or third-party server. |
-| Fitness | Yes | App Functionality | Yes | No | Creating or joining a group ride, or enabling a friend’s live sharing toggle, shares GPS-derived speed, distance, moving time, and elapsed time with that audience. HealthKit measurements remain excluded. |
+| Health | Review before release | App Functionality | Yes | No | The iPhone sends the selected workout file directly to the rider’s Strava account. Bicino receives the workout ID, start and end times and upload status. |
+| Fitness | Yes | App Functionality | Yes | No | Creating or joining a group ride, or enabling a friend’s live sharing toggle, shares GPS-derived speed, distance, moving time, and elapsed time with that audience. Optional Strava uploads also use workout identifiers and timestamps for duplicate detection. |
 | Crash Data / Performance Data | No | — | — | — | The app contains no developer or third-party crash-reporting or performance SDK. Apple-operated diagnostics are not developer collection unless exported to the developer. |
 
 For all ten selected types, choose **App Functionality**, **Data Linked to the
 User**, and **Not Used for Tracking**. Apple treats linkage through a device or
 other identifier as linked even when the app has no account or real-world name.
+
+**Confirm before submission** whether the workout identifiers and times
+retained by Bicino and the optional direct export to Strava require updates
+to the Health and Fitness disclosures. Reconcile the privacy manifest,
+release asset tests, public policy and App Store answers before release.
 
 ## Production checks before publishing answers
 
@@ -88,6 +93,15 @@ other identifier as linked even when the app has no account or real-world name.
   private library keeps Strava archives indefinitely until deletion, including
   coordinates, directions, provider, title, preview and source URL. Check the
   retention decision in docs/social-riding-operations.md before release.
+- Check that viewing a recorded ride reads only the workout and its route.
+  MapKit supplies the basemap for the displayed area. Bicino draws the track
+  in memory. Confirm no workout geometry or image enters the saved route
+  cache, the synced library or a Strava upload as a result of previewing.
+- Verify that Strava upload starts only with explicit rider action. Confirm
+  that the ride file goes directly to Strava and the service receives the
+  workout UUID, start and end times, grant requests, outcome codes and
+  provider identifiers. Test disconnect during a pending send and verify
+  the local history is removed. Check 180-day retention for settled rides.
 - Confirm the authenticated athlete route catalog returns only allow-listed
   summary fields, remains in iPhone memory only while the import page is open,
   and never exposes athlete IDs or OAuth tokens to the app.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "map_stream_parser.hpp"
+#include "map_stream_write_buffer.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -32,6 +33,17 @@ struct MapStreamCheckpointPolicy {
   uint64_t maximumReworkMilliseconds = 15000;
 };
 
+// The transport owner's share of an upload's time split.
+struct MapStreamTransportTimings {
+  uint64_t streamMilliseconds = 0;
+  uint64_t networkWaitMilliseconds = 0;
+  uint64_t longestNetworkWaitMilliseconds = 0;
+  uint64_t networkReads = 0;
+  uint64_t decryptMilliseconds = 0;
+  // Everything after decryption, including the installer's own timings.
+  uint64_t feedMilliseconds = 0;
+};
+
 struct MapStreamInstallSnapshot {
   MapStreamInstallState state = MapStreamInstallState::Idle;
   uint32_t sequence = 0;
@@ -44,8 +56,13 @@ struct MapStreamInstallSnapshot {
   uint64_t completedPayloadBytes = 0;
   uint64_t bytesWritten = 0;
   uint64_t bytesSkipped = 0;
+  MapStreamTransportTimings transport;
+  uint64_t validationMilliseconds = 0;
   uint64_t sdWriteMilliseconds = 0;
+  uint32_t sdWrites = 0;
+  uint32_t writeBufferBytes = 0;
   uint64_t fileCommitMilliseconds = 0;
+  uint32_t committedFiles = 0; // By this upload, without resumed ones.
   uint64_t checkpointMilliseconds = 0;
   uint64_t finalizationMilliseconds = 0;
   uint32_t completedFiles = 0;
@@ -57,6 +74,9 @@ struct MapStreamInstallSnapshot {
   std::string errorCode;
   std::string errorMessage;
 
+  // SHA-256, manifest parsing, copies and, on a resume, reading back installed
+  // files: what feeding the parser took beyond the separately timed steps.
+  uint64_t hashMilliseconds() const;
   uint8_t step() const;
   uint8_t totalSteps() const;
   uint8_t progress() const;
@@ -122,6 +142,8 @@ public:
                           std::string operationID = {});
   ~MapStreamInstallSession() override;
   void setFreeSpaceProbe(MapStreamFreeSpaceProbe probe) { freeSpaceProbe_ = std::move(probe); }
+  // Set before the manifest. 0 writes every received slice directly.
+  void setMaximumWriteBufferBytes(size_t bytes) { maximumWriteBufferBytes_ = bytes; }
 
   bool onManifest(const VerifiedMapStreamManifest &manifest,
                   std::string_view canonicalManifest) override;
@@ -134,6 +156,8 @@ public:
   void onAbort(MapStreamParserError error) override;
 
   const MapStreamInstallSnapshot &snapshot() const;
+  // Lets the transport owner add its share of the time split.
+  void setTransportTimings(const MapStreamTransportTimings &timings) { status_.transport = timings; }
   std::string inactiveRoot() const;
   std::string inactiveRootRelative() const;
 
@@ -153,6 +177,10 @@ private:
   size_t nextFileIndex_ = 0;
   std::string currentPartPath_;
   bool currentSkipped_ = false;
+  // Last directory created for this upload; files arrive grouped by folder.
+  std::string preparedDirectory_;
+  size_t maximumWriteBufferBytes_ = kMapStreamWriteBufferBytes;
+  MapStreamWriteBuffer writeBuffer_;
   std::unique_ptr<map_renderer_format::StreamValidator> currentMapValidator_;
   uint64_t bytesAtCheckpoint_ = 0;
   uint64_t checkpointAtMilliseconds_ = 0;
@@ -172,6 +200,8 @@ private:
   bool writeFinalMetadata(const VerifiedMapStreamManifest &manifest);
   bool removeStalePartFiles(const std::string &path);
   void closeCurrentFile(bool removePart);
+  bool writePayload(const uint8_t *data, size_t size);
+  bool flushPayload();
 };
 
 } // namespace map_transfer

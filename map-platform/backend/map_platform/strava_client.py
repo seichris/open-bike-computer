@@ -359,6 +359,28 @@ class StravaClient:
             is_private=document.get("private") if isinstance(document.get("private"), bool) else None,
         )
 
+    def athlete_display_name(self, athlete_id: str, access_token: str) -> str | None:
+        self._validate_token_text(access_token)
+        response = self._request(
+            method="GET",
+            url=f"{STRAVA_API_BASE}/athlete",
+            headers={"Authorization": f"Bearer {access_token}"},
+            body=None,
+            maximum_body_bytes=MAXIMUM_STRAVA_JSON_BYTES,
+        )
+        self._raise_for_status(response, unavailable_is_not_found=False)
+        self._require_content_type(response, {"application/json"})
+        value = self._json_document(response.body, "Strava athlete response")
+        if not isinstance(value, dict) or _strict_id(value.get("id")) != athlete_id:
+            raise StravaClientError("strava_invalid_response", status_code=502)
+
+        def field(key: str) -> str:
+            part = value.get(key)
+            return " ".join(part.split()) if isinstance(part, str) else ""
+
+        name = field("username") or f"{field('firstname')} {field('lastname')}".strip()
+        return name if name.isprintable() and 0 < len(name) <= 100 else None
+
     def athlete_routes(
         self,
         athlete_id: str,

@@ -15,9 +15,12 @@ import WebKit
 private enum SettingsSheetDestination: Identifiable, Equatable {
     case addDeviceScreen
     case stravaRouteImport
+    case stravaUploadOptions
+    case stravaAccount
     case komootRouteImport
     case gpxRouteImport(OfflineRouteSaveDraft)
     case savedMapShare(URL)
+    case rideMap(StravaRideUploadCandidate)
     case savedRoutePhoto(SavedRoutePhotoPresentation)
 
     var id: String {
@@ -25,12 +28,15 @@ private enum SettingsSheetDestination: Identifiable, Equatable {
         case .addDeviceScreen:
             return "add-device-screen"
         case .komootRouteImport: return "komoot-route-import"
+        case .stravaUploadOptions: return "strava-upload-options"
+        case .stravaAccount: return "strava-account"
         case .stravaRouteImport:
             return "strava-route-import"
         case .gpxRouteImport(let draft):
             return "gpx-route-import:\(draft.id.uuidString)"
         case .savedMapShare(let url):
             return "saved-map-share:\(url.absoluteString)"
+        case .rideMap(let ride): return "ride-" + ride.workoutID.uuidString
         case .savedRoutePhoto(let presentation):
             return presentation.id
         }
@@ -82,10 +88,14 @@ struct SettingsView: View {
         RideDiagnosticsRecorder
     @ObservedObject private var destinationStore: SavedDestinationStore
     @FocusState private var focusedSavedMapFilename: String?
+    @FocusState private var focusedSavedRouteID: UUID?
     @Environment(\.komootService) private var komootService
     @Environment(\.savedRouteMapAction) private var savedRouteMapAction
     @State private var presentedSheet: SettingsSheetDestination?
     @State private var routeImportFeedback: String?
+    // Form scrolls to the first row. Leave room for its section header
+    // and controls, including the upload settings button in Rides.
+    private let sectionAnchor = UnitPoint(x: 0.5, y: 0.12)
     @State private var showsAccount = false
     @State private var bikeRouteElevationCredits: [String] = []
     let locationAuthorizationStatus: CLAuthorizationStatus
@@ -96,6 +106,7 @@ struct SettingsView: View {
     let onSaveOnlineRoute: (SavedDestination?) -> Void
     /// Create a Route happens on the main map; this closes Settings first.
     let onCreateRoute: () -> Void
+    let rideMapAction: RideMapAction?
     let opensSavedMaps: Bool
     let onStartTestNavigation: (String) -> Void
 
@@ -118,6 +129,7 @@ struct SettingsView: View {
         onRequestLocationAuthorization: @escaping () -> Void = {},
         onSaveOnlineRoute: @escaping (SavedDestination?) -> Void = { _ in },
         onCreateRoute: @escaping () -> Void = {},
+        rideMapAction: RideMapAction? = nil,
         opensSavedMaps: Bool = false,
         onStartTestNavigation: @escaping (String) -> Void
     ) {
@@ -127,6 +139,7 @@ struct SettingsView: View {
         self.locationAccuracyAuthorization = locationAccuracyAuthorization
         self.currentLocation = currentLocation
         self.isNavigationActive = isNavigationActive
+        self.rideMapAction = rideMapAction
         self.opensSavedMaps = opensSavedMaps
         self.onRequestLocationAuthorization = onRequestLocationAuthorization
         self.offlineMapManager = offlineMapManager
@@ -194,6 +207,7 @@ struct SettingsView: View {
                     }
                     Section {
                         bikeComputerSettingsLink
+                            .id(SettingsDestination.screens.id)
                     }
                 }
 
@@ -225,11 +239,13 @@ struct SettingsView: View {
                                 presentedSheet = .addDeviceScreen
                             }
                         )
+                        .id(SettingsDestination.screens.id)
                     } else {
                         DeviceScreensSettingsSection(
                             offlineMapManager: offlineMapManager,
                             layout: $collectionLayout
                         )
+                        .id(SettingsDestination.screens.id)
                     }
                 }
                 SavedMapsSettingsSection(
@@ -238,13 +254,14 @@ struct SettingsView: View {
                     layout: $collectionLayout,
                     showsLayoutPicker: !showsDeviceScreens
                 )
-                .id("saved-maps")
+                .id(SettingsDestination.maps.id)
 
                 SavedRoutesSettingsSection(
                     routeLibrary: routeLibrary,
                     stravaCoordinator: stravaIntegrationCoordinator,
                     destinationStore: destinationStore,
                     layout: collectionLayout,
+                    focusedRouteID: $focusedSavedRouteID,
                     onSaveOnlineRoute: onSaveOnlineRoute,
                     onCreateRoute: onCreateRoute,
                     onImportFromKomoot: { presentedSheet = .komootRouteImport },
@@ -260,6 +277,14 @@ struct SettingsView: View {
                     },
                     importFeedback: routeImportFeedback
                 )
+                .id(SettingsDestination.routes.id)
+
+                StravaRidesSection(
+                    showMap: { presentedSheet = .rideMap($0) },
+                    showOptions: { presentedSheet = .stravaUploadOptions },
+                    showConnection: { presentedSheet = .stravaAccount }
+                )
+                .id(SettingsDestination.rides.id)
 
                 Section {
                     if !shouldPromoteBikeComputerSettings {
@@ -300,6 +325,7 @@ struct SettingsView: View {
                         Label("Developer Settings", systemImage: "wrench.and.screwdriver")
                     }
                 }
+                .id(SettingsDestination.settings.id)
 
                 Section {
                     Link(destination: URL(string: "https://x.com/Bicino_cycling")!) {
@@ -337,11 +363,19 @@ struct SettingsView: View {
                     bikeRouteElevationCredits = BicycleRoutingElevationCreditsV1.stored()
                 }
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                // The keyboard needs the room while a map or route is renamed.
+                if focusedSavedMapFilename == nil && focusedSavedRouteID == nil {
+                    SettingsJumpBar { destination in
+                        withAnimation { proxy.scrollTo(destination.id, anchor: sectionAnchor) }
+                    }
+                }
+            }
             .navigationTitle(social.session.state == .unavailable ? "Settings" : "")
             .task {
                 guard opensSavedMaps else { return }
                 await Task.yield()
-                proxy.scrollTo("saved-maps", anchor: .top)
+                proxy.scrollTo(SettingsDestination.maps.id, anchor: sectionAnchor)
             }
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(isPresented: $showsAccount) {
@@ -418,6 +452,10 @@ struct SettingsView: View {
                     presentedSheet = .gpxRouteImport(draft)
                 }
             }
+        case .stravaUploadOptions:
+            StravaOptionsSheet()
+        case .stravaAccount:
+            StravaAccountSheet()
         case .stravaRouteImport:
             StravaRouteImportView(
                 coordinator: stravaIntegrationCoordinator
@@ -430,6 +468,8 @@ struct SettingsView: View {
         case .savedMapShare(let url):
             SavedMapShareSheet(url: url)
                 .presentationDetents([.medium])
+        case .rideMap(let ride):
+            RideMapSheet(ride: ride, mapAction: rideMapAction)
         case .savedRoutePhoto(let presentation):
             SavedRoutePhotoSheet(
                 library: routeLibrary,
@@ -437,7 +477,7 @@ struct SettingsView: View {
                 presentation: presentation
             )
             .environment(\.savedRouteMapAction, savedRouteMapAction)
-            .presentationDetents([.large])
+            .presentationDetents([.medium, .large])
         }
     }
 
@@ -1510,6 +1550,7 @@ private struct SavedMapsSettingsSection: View {
         }
         .onChange(of: bleManager.deviceMapLibrary) { library in
             manager.updateDeviceMapLibrary(library)
+            manager.reconcileLastTransfer(bleManager: bleManager)
         }
         .onChange(of: bleManager.mapTransferActiveMapId) { _ in
             manager.reconcileLastTransfer(bleManager: bleManager)
@@ -2245,7 +2286,7 @@ private struct SavedMapRow: View {
             SavedMapPreviewSheet(manager: manager, preview: preview) {
                 shareAfterPreviewDismissal = true
             }
-                .presentationDetents([.large])
+            .presentationDetents([.medium, .large])
         }
     }
 

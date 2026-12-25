@@ -29,7 +29,7 @@ distance, speed, heart rate, energy and pause events. The upload reads that
 workout back from Health when it is time to send it.
 
 **What do we have to store?** On the phone, a small upload record per Health
-workout and a short log of when a Bicino was connected. On Bicino's server,
+workout. On Bicino's server,
 one row per uploaded ride: its workout ID, start and end time, and for
 seven days Strava's upload and activity IDs. Never the ride file, and none
 of Strava's wording.
@@ -120,9 +120,8 @@ Lessons WorkoutPort paid for, which this plan adopts:
 1. **The file goes straight from the phone to Strava.** The server hands the
    app a short-lived access token. Ride files never touch Bicino's server.
 2. **File format: TCX**, GPX as the fallback.
-3. **Both boards count as Bicino One**, the 1.75 and the 2.06. The e-paper
-   board does not.
-4. **Rides without a Bicino connected** are uploaded with no device label.
+3. **All Bicino rides use Bicino One** as the Strava device name (updated 2026-12-24).
+4. **Watch-only and iPhone-only recordings** use the same name without a paired computer.
 5. **Strava's side is tested, not assumed.**
 
 2026-12-11:
@@ -378,12 +377,14 @@ ended in a long pause.
   its row says "Waiting for heart rate from Apple Watch", and after two
   hours "Can't read this ride's heart rate", with **Check Health access**.
   It is never sent empty. A ride with no route and no heart rate in its
-  statistics is not sent, and its row says so.
+  statistics is not sent, and its row says so. If that was decided in the
+  ride's first minute, one more pass is scheduled within the 30 minutes.
+  After that its row offers **Upload**, for samples that came late.
 
 ### 4. The file
 
-- TCX with `<Creator><Name>Bicino One</Name></Creator>` (or `Bicino`, see
-  section 9), one lap for the ride, one track per stretch between pauses,
+- TCX with `<Creator><Name>Bicino One</Name></Creator>` (section 9),
+  one lap for the ride, one track per stretch between pauses,
   position, elevation, time, distance and heart rate per point. The lap
   carries Health's distance and calories and the time spent moving.
 - Compressed with gzip (`tcx.gz`).
@@ -441,7 +442,14 @@ current on that phone.
     that is connected now: "Rides were waiting before you connected this
     Strava account. Send them to <name>? A ride that another iPhone already
     sent can appear on Strava twice." **Send** binds them to the new
-    authorization. **Don't send** leaves them "Not sent".
+    authorization. **Don't send** leaves them "Not sent". A ride that may
+    already be on Strava is not part of this question: its own row offers
+    **Send again**, with the duplicate warning. A ride the rider declined
+    here can still go with its own **Upload**, which warns the same way.
+    **Send** chooses the account and is no request for a single ride, also
+    where the rider had asked for that ride under the earlier
+    authorization. A ride the server already settled under the new one needs
+    its own **Send again**.
   - **Upload** and **Send again** on a single ride that is bound to another
     authorization ask the same way, for that ride.
   - The request carries the ID of the authorization the rider chose.
@@ -484,7 +492,9 @@ current on that phone.
      The phone stores a fresh `requestId` UUID before asking and uses it
      again if the answer is lost. An identical request can recover the same
      open send ID and attempt under the same authorization and token revision,
-     until the phone marks the send started. A closed key cannot create a
+     until the phone marks the send started. That includes **Send again**: the
+     server keeps what the request said of earlier sends, and a request that
+     says something else is not identical. A closed key cannot create a
      second send. Older clients without request IDs wait for a report or
      settlement if an open grant exists. Deploy the server first.
    - If the record shows an earlier send and the server has no row for the
@@ -642,9 +652,14 @@ is certain that Strava took nothing from the last try:
   (the token). It says itself that it took nothing.
 
 Everything else waits for the rider. "Couldn't confirm this ride on Strava"
-offers **Open Strava** and **Send again**. **Send again** asks first: "If
-this ride is already on Strava, sending it again can create a second
-activity." Strava's own duplicate check is a last guard, not the proof: it
+offers **Open Strava** and **Send again**. **Send again** asks first:
+"Check Strava first. If this ride is already there, sending it could create
+a duplicate activity." **Upload** and **Send without map** ask with the same
+warning, also for a ride that was skipped, declined or never seen here: the
+server takes any tap on one ride for the rider's consent to a possible
+duplicate, and this phone cannot know what another one sent. The warning is
+part of the question that each of them asks anyway, not a second one.
+Strava's own duplicate check is a last guard, not the proof: it
 refused a repeat of an existing activity (tests T2 and T5), and it missed
 two sends at the same moment (T3). This should be rare: a send is unclear
 only when the answer to the post is lost, and the create event or the first
@@ -752,8 +767,7 @@ leaves the ride's state as it is, unless the connection turns out revoked.
 workout UUID: state (pending, waiting for a piece, waiting for the
 permission, held for the rider's answer, sending, confirming, done, deleted
 on Strava, another activity on Strava, couldn't confirm, failed, skipped),
-the creator label used, the
-authorization ID the ride is bound to, the `external_id` the server named,
+the creator label used, the authorization ID the ride is bound to, the `external_id` the server named,
 the next allowed attempt (never more than a day ahead), the reason as one
 of Bicino's own outcomes, and for seven days Strava's activity ID with the
 moment this phone received Strava's last confirmation of it. The upload
@@ -900,7 +914,8 @@ it; an `authorized = "false"` event acts only after Strava confirms it.
   can go out later than that. Opening the app always tries.
 - Every pass holds background time from the system until it ends. In the
   background a file is not started with less than 20 seconds of that time
-  left. When the time runs out, nothing more is started and Health gets its
+  left, and no grant is asked for it. Reports and ride states still go out.
+  When the time runs out, nothing more is started and Health gets its
   answer at once.
 
 ### 8. Where Strava sits in the app
@@ -1083,15 +1098,10 @@ set it.
 
 ### 9. The device label
 
-The creator is `Bicino One` only when a Bicino was connected during the ride.
-Both AMOLED boards count. Otherwise the creator is `Bicino`, and Strava shows
-no device. Rides without a Bicino are still uploaded.
-
-- The iPhone keeps a log of when a Bicino was connected and authenticated,
-  for 35 days. A ride gets the label when its time overlaps the log. A ride
-  sent again keeps the label of its first send.
-- Known gap: a Watch connected directly to the Bicino with no iPhone nearby
-  gets no label.
+Every workout recorded by Bicino uses `Bicino One` in the TCX or GPX file,
+including iPhone-only and Watch-only rides. Manual, automatic and repeat
+uploads use the same label. The phone no longer logs hardware connections
+for Strava. Earlier uploads keep their original label until sent again.
 
 ### 10. Privacy
 
@@ -1573,8 +1583,6 @@ What is not done, and why:
   the ID of an activity it uploaded.
 - One Strava activity for a ride continued from Watch to iPhone.
 - More filters, a ride title template.
-- The device label written into the Health workout itself, so the Watch-only
-  case is covered.
 - FIT, once Bicino has a Garmin-assigned manufacturer number mapped on Strava.
 
 ## Reuse and licence

@@ -86,8 +86,8 @@ union of the page's record bounds. The whole file is at most 16 MiB. A paged
 | --- | --- |
 | Producer cache (`building_block_cache.py`) | Stores the encoded pages; validates framing, CRC-32 and totals on write and on load. Cache identity algorithm version 6 keeps paged entries apart from standard, coalesced and dense entries. |
 | Backend (`map_artifact_validation.validate_fmd1`) | Full validation of every page and record. Requires the sibling `.fmb` with 0 inline buildings. Counts page records into the signed `buildings` summary and the topography receipt. |
-| Firmware install (`map_building_pages::StreamValidator`) | Streams header, directory, per-page CRC-32 and section headers. Accepts `.fmd` only directly after its `.fmb` and only when `MAP_BUILDING_PAGES_RUNTIME_ENABLED`. |
-| Firmware activation (`map_transfer.cpp`) | Validates every page completely and adds page records and provenance to the totals checked against the signed manifest. |
+| Firmware install (`map_building_pages::StreamValidator`) | Validates every page completely while it streams past, without holding one. Accepts `.fmd` only directly after its `.fmb` and only when `MAP_BUILDING_PAGES_RUNTIME_ENABLED`. |
+| Firmware activation (`map_transfer.cpp`) | Runs the same streamed validation again and adds page records and provenance to the totals checked against the signed manifest. |
 | Firmware renderer (`Maps::refreshBuildingPages`) | Reads the directory with the block, then keeps the pages that reach the view (plus a quarter-view margin), nearest first, within 1 MiB and the free memory. Each page is CRC-checked and fully validated before indexing. A page that fails is skipped and logged. |
 | iOS (`BikeMapStreamFormat`) | Admits `.fmd` up to 16 MiB beside its `.fmb`, checks the `FMD1` header, and derives the `building-pages` reader feature. |
 

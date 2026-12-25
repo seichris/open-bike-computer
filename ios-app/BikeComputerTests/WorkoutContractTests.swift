@@ -4859,6 +4859,47 @@ private struct WorkoutContractTestSuite {
             ),
             "a failed new route must preserve earlier successful batches without claiming final presence"
         )
+        // The "route recorded" mark both recorders write for Strava upload.
+        // Its words are read by the iPhone's upload; they must not change.
+        func routeMark(
+            builder: Bool, points: Int, failed: Bool = false, recovered: Bool = false
+        ) -> String {
+            WorkoutRouteRecordedMark.value(for: WorkoutAssociatedRoutePolicy.routeStatus(
+                hasRouteBuilder: builder,
+                insertedPointCount: points,
+                routeSavingFailed: failed,
+                mayContainExistingRouteData: recovered
+            ))
+        }
+        expect(
+            WorkoutRouteRecordedMark.metadataKey == "org.bicino.routeRecorded.v1",
+            "the route mark has a fixed metadata key"
+        )
+        expect(routeMark(builder: true, points: 120) == "saved", "a ride with a route says points were saved")
+        expect(
+            routeMark(builder: false, points: 0) == "none",
+            "a ride with route access off says none were saved"
+        )
+        expect(
+            routeMark(builder: false, points: 0, recovered: true) == "none",
+            "without route access a recovered ride saved none either"
+        )
+        expect(
+            routeMark(builder: true, points: 0) == "none",
+            "a ride without a GPS fix says none were saved"
+        )
+        expect(
+            routeMark(builder: true, points: 0, recovered: true) == "unknown",
+            "a recovered recording cannot tell"
+        )
+        expect(
+            routeMark(builder: true, points: 30, recovered: true) == "saved",
+            "a recovered recording that saved points after recovery says so"
+        )
+        expect(
+            routeMark(builder: true, points: 30, failed: true) == "unknown",
+            "a route write that failed after some points cannot tell"
+        )
 
         var distance = WorkoutRouteDistanceAccumulator(
             mayContainExistingRouteData: false
@@ -8941,7 +8982,7 @@ private struct WorkoutContractTestSuite {
                     ".onChange(of:workoutStore.presentation.isWorkoutActive){_insynchronizeRideMetricsSheet()}"
                 )
                 && compactContent.contains(
-                "ifworkoutStore.presentation.isWorkoutActive{guardpresentedSheet==nil,savedRouteMapPreview==nil,!routeCreation.isActiveelse{return}rideMetricsDetent=.rideMetricsCompactpresentedSheet=.rideMetrics}"
+                "ifworkoutStore.presentation.isWorkoutActive{guardpresentedSheet==nil,mapPreview==nil,!routeCreation.isActiveelse{return}rideMetricsDetent=.rideMetricsCompactpresentedSheet=.rideMetrics}"
                 )
                 && compactContent.contains(
                     ".sheet(item:$presentedSheet,onDismiss:handleSheetDismissal){destinationinpresentedSheetContent(for:destination)}"

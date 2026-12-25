@@ -797,6 +797,42 @@ class StravaAPITests(unittest.TestCase):
         )
         self.assertFalse(status.json()["connected"])
 
+    def test_profile_only_names_the_confirmed_current_athlete(self):
+        prefix = "/v1/integrations/strava"
+        self.connect(purpose="connect")
+        status = self.client.get(f"{prefix}/connection", params=self.params, headers=self.headers)
+        auth = status.json()["authorization"]["id"]
+
+        def profile(target=auth):
+            return self.client.get(
+                f"{prefix}/profile", params=self.params | {"authorizationId": target},
+                headers=self.headers,
+            )
+
+        self.assertEqual(profile("auth_" + "0" * 32).status_code, 409)
+        self.transport.queue_json({"id": 45, "firstname": "Wrong"})
+        self.assertEqual(profile().status_code, 503)
+        self.transport.queue_json({}, status=401)
+        self.assertEqual(profile().status_code, 503)
+        for username, expected in (("rider", "rider"), (None, "Lee Lane")):
+            self.transport.queue_json({
+                "id": 44, "username": username, "firstname": " Lee ", "lastname": "Lane",
+                "email": "private@example.org",
+            })
+            result = profile()
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.headers["Cache-Control"], "private, no-store")
+            self.assertEqual(result.json(), {"authorizationId": auth, "displayName": expected})
+            self.assertTrue(self.transport.requests[-1]["url"].endswith("/api/v3/athlete"))
+
+    def test_profile_rejects_legacy_route_sign_in(self):
+        self.connect()
+        reply = self.client.get(
+            "/v1/integrations/strava/profile",
+            params=self.params | {"authorizationId": "auth_" + "0" * 32}, headers=self.headers,
+        )
+        self.assertEqual(reply.status_code, 403)
+
     def test_one_sign_in_reports_its_authorization_and_disconnects_everywhere(self):
         prefix = "/v1/integrations/strava"
         start = self.connect(
@@ -1109,6 +1145,7 @@ class StravaAPITests(unittest.TestCase):
             ("post", "/v1/integrations/strava/rides/send-requests"),
             ("post", "/v1/integrations/strava/rides/reports"),
             ("post", "/v1/integrations/strava/rides/states"),
+            ("get", "/v1/integrations/strava/profile"),
             ("get", "/v1/integrations/strava/routes"),
             ("post", f"/v1/integrations/strava/routes/{ROUTE_ID}/gpx"),
             ("post", f"/v1/integrations/strava/routes/{ROUTE_ID}/validate"),
