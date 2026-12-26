@@ -1448,6 +1448,64 @@ void testPayloadReachesTheCardInAlignedBlocks() {
     std::filesystem::remove_all(root);
   }
 
+  // Borrowed memory is used instead of the heap, holds all of the payload's
+  // way to the card, and goes back once: after the last file, after a failed
+  // upload, and when an unfinished session is destroyed.
+  static int borrowed, returned;
+  static bool available;
+  static std::vector<uint8_t> spare(map_transfer::kMapStreamWriteBufferBytes);
+  borrowed = returned = 0;
+  available = true;
+  const map_transfer::MapStreamWriteMemoryLoan loan{
+      []() -> uint8_t * {
+        borrowed += available;
+        return available ? spare.data() : nullptr;
+      },
+      [] { ++returned; }};
+  enum class Ending { Complete, Abort, Destroy };
+  for (const Ending ending : {Ending::Complete, Ending::Abort, Ending::Destroy}) {
+    const std::string root = tempRoot();
+    const int before = returned;
+    {
+      auto storage = std::make_shared<FaultInjectingStorage>(FaultOperation::Write, "never");
+      MapStreamInstallSession session(root, "borrowed", {UINT64_MAX, UINT64_MAX}, {}, storage);
+      session.setWriteMemoryLoan(loan);
+      assert(session.onManifest(manifest, kManifest));
+      assert(session.snapshot().writeBufferBytes == spare.size());
+      consumeFile(session, manifest, 0, kPayload0, MapStreamFileAction::VerifyAndConsume);
+      consumeFile(session, manifest, 1, kPayload1, MapStreamFileAction::VerifyAndConsume);
+      assert(std::equal(kPayload1.begin(), kPayload1.end(), spare.begin()));
+      const auto file = fileView(manifest, 2);
+      assert(session.onFileBegin(file, 2) == MapStreamFileAction::VerifyAndConsume);
+      assert(feedInSlices(session, file, large, {4096}));
+      assert(returned == before);
+      if (ending == Ending::Complete) {
+        assert(session.onFileEnd(file, 2));
+        assert(readFile(root + "/VECTMAP/.maps/borrowed/+0000+0000/2.fmp") == large);
+        assert(session.onComplete(manifest));
+        assert(returned == before + 1);
+      } else if (ending == Ending::Abort) {
+        session.onAbort(map_transfer::MapStreamParserError::Truncated);
+        assert(returned == before + 1);
+      }
+    }
+    assert(returned == before + 1);
+    std::filesystem::remove_all(root);
+  }
+  assert(borrowed == 3);
+  // Nothing to spare: the heap serves as before, and nothing goes back.
+  available = false;
+  {
+    const std::string root = tempRoot();
+    MapStreamInstallSession session(root, "own", {UINT64_MAX, UINT64_MAX});
+    session.setWriteMemoryLoan(loan);
+    assert(session.onManifest(manifest, kManifest));
+    assert(session.snapshot().writeBufferBytes == map_transfer::kMapStreamWriteBufferBytes);
+    session.onAbort(map_transfer::MapStreamParserError::Truncated);
+    std::filesystem::remove_all(root);
+  }
+  assert(borrowed == 3 && returned == 3);
+
   // A failing card ends the upload during the file, publishes nothing, and
   // leaves no payload of the failed attempt to the next one.
   const std::string root = tempRoot();

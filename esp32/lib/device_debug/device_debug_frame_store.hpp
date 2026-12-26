@@ -64,6 +64,10 @@ public:
   void end();
   bool active() const { return active_.load(std::memory_order_acquire); }
   void requestNextFrame();
+  // Whether offerPanelFrame() would take a frame now.
+  bool captureWanted() const {
+    return active() && captureRequested_.load(std::memory_order_acquire);
+  }
   bool uiRefreshDue(uint32_t nowMs) const;
   void offerPanelFrame(const uint16_t *pixels, uint16_t width, uint16_t height,
                        uint16_t strideBytes, uint32_t capturedAtMs);

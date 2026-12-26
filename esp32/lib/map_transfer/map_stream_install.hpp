@@ -144,6 +144,7 @@ public:
   void setFreeSpaceProbe(MapStreamFreeSpaceProbe probe) { freeSpaceProbe_ = std::move(probe); }
   // Set before the manifest. 0 writes every received slice directly.
   void setMaximumWriteBufferBytes(size_t bytes) { maximumWriteBufferBytes_ = bytes; }
+  void setWriteMemoryLoan(const MapStreamWriteMemoryLoan &loan) { writeMemoryLoan_ = loan; }
 
   bool onManifest(const VerifiedMapStreamManifest &manifest,
                   std::string_view canonicalManifest) override;
@@ -180,6 +181,7 @@ private:
   // Last directory created for this upload; files arrive grouped by folder.
   std::string preparedDirectory_;
   size_t maximumWriteBufferBytes_ = kMapStreamWriteBufferBytes;
+  MapStreamWriteMemoryLoan writeMemoryLoan_;
   MapStreamWriteBuffer writeBuffer_;
   std::unique_ptr<map_renderer_format::StreamValidator> currentMapValidator_;
   uint64_t bytesAtCheckpoint_ = 0;

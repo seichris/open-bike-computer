@@ -17,6 +17,7 @@
 #include "../device_debug/device_debug_input.hpp"
 #include "../device_debug/panel_video.hpp"
 #include "panel_arrow_window.hpp"
+#include "panel_strip_sender.hpp"
 #if AUTOMATIC_LIGHT_SLEEP_EXPERIMENT && defined(WAVESHARE_AMOLED_206)
 #include "../power_management/active_low_wake_interrupt_gate.hpp"
 #endif
@@ -56,13 +57,20 @@ extern bool appMapGuidanceMarkerArea(lv_area_t &area);
 // DISPLAY CONFIGURATION (Arduino_GFX)
 // ============================================================================
 
+// The 1.75-inch panel is mounted a quarter turn from the UI. Its frames are
+// turned on the way out, in strips that have their own device on the bus.
+static constexpr bool kSentInStrips =
+    waveshare_board::display::DEFAULT_ROTATION ==
+    waveshare_board::display::ROTATION_90;
+
 // QSPI Bus for CO5300.
 Arduino_ESP32QSPI *bus = new Arduino_ESP32QSPI(TFT_QSPI_CS,  // CS
                                                TFT_QSPI_CLK, // SCK
                                                TFT_QSPI_D0,  // D0
                                                TFT_QSPI_D1,  // D1
                                                TFT_QSPI_D2,  // D2
-                                               TFT_QSPI_D3   // D3
+                                               TFT_QSPI_D3,  // D3
+                                               kSentInStrips // shared bus
 );
 
 // CO5300 Display Driver. Match the vendor dimensions and panel gap for the
@@ -281,58 +289,12 @@ void my_disp_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
   uint32_t startUs = micros();
 #if POWER_METRICS
   power_metrics::pulseBegin(power_metrics::Pulse::DisplayFlush);
-  const uint32_t rotationStartUs = startUs;
   uint32_t rotationUs = 0;
-  uint32_t qspiStartUs = 0;
 #endif
-  uint32_t w = (area->x2 - area->x1 + 1);
-  uint32_t h = (area->y2 - area->y1 + 1);
+  // LV_DISPLAY_RENDER_MODE_FULL: the area is always the whole screen.
+  const uint32_t w = (area->x2 - area->x1 + 1);
+  const uint32_t h = (area->y2 - area->y1 + 1);
   uint16_t *pixels = reinterpret_cast<uint16_t *>(px_map);
-  int32_t targetX = area->x1;
-  int32_t targetY = area->y1;
-  uint32_t targetW = w;
-  uint32_t targetH = h;
-  const bool rotated = displayRotation == waveshare_board::display::ROTATION_90;
-
-#if DEVICE_REMOTE_DEBUG
-  const ArrowTransfer arrowTransfer = prepareArrowTransfer(
-      pixels, w, h,
-      rotated && disp_rotation_buf != nullptr && area->x1 == 0 && area->y1 == 0 &&
-          w == SCREEN_WIDTH && h == SCREEN_HEIGHT,
-      displayPowerManager.state() == display_power::State::Active);
-#endif
-
-  if (rotated) {
-    if (disp_rotation_buf == NULL) {
-      Serial.println("ERROR: missing LVGL software-rotation buffer");
-#if POWER_METRICS
-      power_metrics::pulseEnd(power_metrics::Pulse::DisplayFlush);
-#endif
-      lv_display_flush_ready(disp);
-      return;
-    }
-
-    // Rotate the packed RGB565 update 90 degrees clockwise, matching the prior
-    // MADCTL orientation. This also handles partial areas if the render mode
-    // changes in the future.
-    targetX = SCREEN_HEIGHT - area->y2 - 1;
-    targetY = area->x1;
-    targetW = h;
-    targetH = w;
-#if DEVICE_REMOTE_DEBUG
-    if (arrowTransfer.result == panel_arrow_window::Result::Full)
-#endif
-      lv_draw_sw_rotate(px_map, disp_rotation_buf, w, h,
-                        w * sizeof(uint16_t), targetW * sizeof(uint16_t),
-                        LV_DISPLAY_ROTATION_270, LV_COLOR_FORMAT_RGB565);
-    pixels = reinterpret_cast<uint16_t *>(disp_rotation_buf);
-  }
-
-#if POWER_METRICS
-  rotationUs = micros() - rotationStartUs;
-  qspiStartUs = micros();
-#endif
-
   const auto writeWindow = [](int x, int y, int width, int height,
                               uint16_t *data) {
     gfx->startWrite();
@@ -340,20 +302,39 @@ void my_disp_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
     gfx->writePixels(data, width * height);
     gfx->endWrite();
   };
+
 #if DEVICE_REMOTE_DEBUG
+  const ArrowTransfer arrowTransfer = prepareArrowTransfer(
+      pixels, w, h, kSentInStrips,
+      displayPowerManager.state() == display_power::State::Active);
+  const bool wholeFrame =
+      arrowTransfer.result == panel_arrow_window::Result::Full;
+#else
+  constexpr bool wholeFrame = true;
+#endif
+
+#if DEVICE_REMOTE_DEBUG || POWER_METRICS
   const uint32_t transferStartUs = micros();
-  uint32_t writtenPixels = targetW * targetH;
+#endif
+  if (wholeFrame) {
+    if constexpr (kSentInStrips) {
+      [[maybe_unused]] const panel_strip_sender::FrameTimes times =
+          panel_strip_sender::sendFrame(pixels);
+#if POWER_METRICS
+      rotationUs = times.turnUs; // overlaps the transfer
+#endif
+    } else {
+      writeWindow(area->x1, area->y1, w, h, pixels);
+    }
+  }
+#if DEVICE_REMOTE_DEBUG
+  uint32_t writtenPixels = wholeFrame ? w * h : 0;
   if (arrowTransfer.result == panel_arrow_window::Result::Window) {
     const auto &changed = arrowTransfer.area;
     writtenPixels = changed.width() * changed.height();
     writeWindow(changed.left, changed.top, changed.width(), changed.height(),
                 arrowTransfer.pixels);
-  } else if (arrowTransfer.result == panel_arrow_window::Result::Unchanged) {
-    writtenPixels = 0;
-  } else
-#endif
-    writeWindow(targetX, targetY, targetW, targetH, pixels);
-#if DEVICE_REMOTE_DEBUG
+  }
   const uint32_t transferUs = micros() - transferStartUs;
 #endif
 
@@ -372,7 +353,7 @@ void my_disp_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
                 reinterpret_cast<uint16_t *>(px_map)[0]);
 #endif
 #if POWER_METRICS
-  const uint32_t qspiUs = micros() - qspiStartUs;
+  const uint32_t qspiUs = micros() - transferStartUs;
 #endif
 
   // Notify application policy only after the physical panel write (including
@@ -382,10 +363,24 @@ void my_disp_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
   // Remote debugging captures the exact panel-oriented bytes only while its
   // opt-in session is active. The producer never waits for a network reader.
 #if DEVICE_REMOTE_DEBUG
-  device_debug::frameStore().offerPanelFrame(
-      pixels, static_cast<uint16_t>(targetW), static_cast<uint16_t>(targetH),
-      static_cast<uint16_t>(targetW * sizeof(uint16_t)), millis());
-  panel_video::offer(pixels, targetW, targetH, millis(), writtenPixels, transferUs);
+  // The strips never hold the turned frame as a whole, so it is turned once
+  // more, only while somebody reads. An arrow window is in the buffer already.
+  if (device_debug::frameStore().captureWanted() || panel_video::capturing()) {
+    if constexpr (kSentInStrips) {
+      if (wholeFrame)
+        lv_draw_sw_rotate(px_map, disp_rotation_buf, w, h, w * sizeof(uint16_t),
+                          h * sizeof(uint16_t), LV_DISPLAY_ROTATION_270,
+                          LV_COLOR_FORMAT_RGB565);
+      pixels = reinterpret_cast<uint16_t *>(disp_rotation_buf);
+    }
+    const uint32_t panelW = kSentInStrips ? h : w;
+    const uint32_t panelH = kSentInStrips ? w : h;
+    device_debug::frameStore().offerPanelFrame(
+        pixels, static_cast<uint16_t>(panelW), static_cast<uint16_t>(panelH),
+        static_cast<uint16_t>(panelW * sizeof(uint16_t)), millis());
+    panel_video::offer(pixels, panelW, panelH, millis(), writtenPixels,
+                       transferUs);
+  }
 #endif
 
   // Inform LVGL 9 that flushing is complete
@@ -1337,8 +1332,7 @@ void my_touchpad_read(lv_indev_t *indev_driver, lv_indev_data_t *data) {
 
 bool hasFullScreenRgb565Buffer() {
   return display != nullptr && disp_draw_buf != nullptr &&
-         (displayRotation != waveshare_board::display::ROTATION_90 ||
-          disp_rotation_buf != nullptr) &&
+         (!kSentInStrips || disp_rotation_buf != nullptr) &&
          lv_display_get_color_format(display) == LV_COLOR_FORMAT_RGB565 &&
          full_screen_rgb565_buffer_ready;
 }
@@ -1346,6 +1340,13 @@ bool hasFullScreenRgb565Buffer() {
 // ============================================================================
 // DISPLAY SETUP FUNCTIONS
 // ============================================================================
+
+[[noreturn]] static void failDisplayInitialization(const char *reason) {
+  Serial.printf("DISPLAY_INIT_FAILED reason=%s recovery=restart\n", reason);
+  // Panic/reset preserves the unfinished boot stage. The existing retained
+  // early-failure policy enters safe mode after repeated failed boots.
+  std::abort();
+}
 
 void setupDisplay() {
   Serial.println("Initializing Arduino_GFX display...");
@@ -1378,6 +1379,10 @@ void setupDisplay() {
     Serial.println("DisplayPower: panel state tracking unavailable");
   }
   delay(50);
+  if constexpr (kSentInStrips) {
+    if (!panel_strip_sender::begin())
+      failDisplayInitialization("strip_sender");
+  }
 
 #ifdef WAVESHARE_DISPLAY_TEST
   drawDisplayTestPatterns(rotation);
@@ -1413,13 +1418,6 @@ void setupDisplay() {
   Serial.println("Arduino_GFX display ready");
 }
 
-[[noreturn]] static void failDisplayInitialization(const char *reason) {
-  Serial.printf("DISPLAY_INIT_FAILED reason=%s recovery=restart\n", reason);
-  // Panic/reset preserves the unfinished boot stage. The existing retained
-  // early-failure policy enters safe mode after repeated failed boots.
-  std::abort();
-}
-
 void setupLVGLforArduinoGFX() {
   Serial.println("Initializing LVGL 9 with Arduino_GFX...");
 
@@ -1439,7 +1437,7 @@ void setupLVGLforArduinoGFX() {
 
   const size_t bufSize = static_cast<size_t>(SCREEN_WIDTH) * SCREEN_HEIGHT;
   const auto buffers = full_frame_allocation::reserve(
-      bufSize, displayRotation == waveshare_board::display::ROTATION_90,
+      bufSize, kSentInStrips && DEVICE_REMOTE_DEBUG,
       [](size_t bytes) { return heap_caps_aligned_alloc(
           16, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); },
       [](void *buffer) { heap_caps_free(buffer); });

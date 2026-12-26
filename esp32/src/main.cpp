@@ -81,6 +81,7 @@
 #include "waitingScr.hpp"
 #include "workout_telemetry_runtime.hpp"
 #include "panelSelect.hpp"
+#include "panel_strip_sender.hpp"
 #include "axp2101.hpp"
 #include "i2c_bus.hpp"
 #include "pcf85063.hpp"
@@ -1049,6 +1050,7 @@ static display_inactivity::Update updateDisplayInactivityPolicy(
     return update;
   }
 
+
   const bool displayOff =
       update.current == display_inactivity::Mode::DisplayOff;
   const bool dimmed = update.current == display_inactivity::Mode::Dimmed;
@@ -1968,6 +1970,12 @@ void setup() {
     if (!storage.tryRemovableSdFreeBytes(bytes)) return std::nullopt;
     return bytes;
   });
+  if constexpr (board::display::lendsUploadMemory) {
+    static_assert(panel_strip_sender::kLendableBytes ==
+                  map_transfer::kMapStreamWriteBufferBytes);
+    mapTransferHttp.setStreamWriteMemoryLoan(
+        {panel_strip_sender::lendMemory, panel_strip_sender::takeMemoryBack});
+  }
   mapTransferHttp.setStreamStorageAvailable(storage.mapStorageAvailable() &&
                                             storage.getSdLoaded());
   mapTransferHttp.setStorageControlSubmit(

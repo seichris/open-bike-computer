@@ -49,6 +49,8 @@ constexpr bool rotation90Enabled = false;
 // RGB565 colour panel that animates at the LVGL frame rate.
 constexpr bool monochrome = false;
 constexpr bool animations = true;
+// No block of internal memory that a map upload can borrow from.
+constexpr bool lendsUploadMemory = false;
 }  // namespace display
 
 namespace i2c {
