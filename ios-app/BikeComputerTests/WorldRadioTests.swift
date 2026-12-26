@@ -178,12 +178,8 @@ func runWorldRadioRetirementControllerTests() {
     let decoded = try! DeviceScreenConfigurationCodec.decode(uploaded)
     precondition(decoded == draft, "the uploaded document is the retired draft")
 
-    do {
-        try controller.add(type: .worldRadio, after: nil)
-        preconditionFailure("World Radio cannot be added")
-    } catch {
-        precondition(error as? DeviceScreenConfigurationValidationError == .unsupportedType)
-    }
+    let catalog = DeviceScreenCatalog(draft, capabilities: .v1, terrain: true, navigationTerrain: true)
+    precondition(!catalog.rows.contains { $0.type == .worldRadio }, "World Radio cannot be added")
 }
 
 /// The phone-side player, directory client and BLE status path stay deleted.

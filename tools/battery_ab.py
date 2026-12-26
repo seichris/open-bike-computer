@@ -15,8 +15,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'esp32' / 'tools'))
 from power_trace_summary import TraceConfiguration, analyze_trace
 
-BASE = 'WAVESHARE_AMOLED_175'
-TEST = BASE + '_PWR_WAKE_TEST'
+BASE = 'WAVESHARE_AMOLED_175_BOOT_ONLY'
+TEST = 'WAVESHARE_AMOLED_175_PWR_WAKE_TEST'
 
 
 def instant(value):

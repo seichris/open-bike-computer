@@ -291,6 +291,11 @@ enum RideMapStoreTests {
         _ = await store.thumbnail(for: first)
         check(health.reads.count == 1 && health.drawings == [.thumbnail], "A map in memory is used again")
         check(store.cachedThumbnail(first.workoutID) != nil, "It is there for the first frame")
+        _ = await store.thumbnail(for: first, kind: .grid)
+        _ = await store.thumbnail(for: first, kind: .grid)
+        check(health.drawings == [.thumbnail, .grid] && store.cachedThumbnail(first.workoutID, kind: .grid) != nil,
+              "Grid and list reuse their own resolutions")
+        check(store.cachedThumbnail(first.workoutID) != nil, "The grid keeps the list version available")
         let others = [ride(), ride()]
         _ = await store.thumbnail(for: others[0])
         _ = await store.thumbnail(for: first)
@@ -799,7 +804,7 @@ enum RideMapStoreTests {
         let views = try source("Views/RideMapViews.swift")
         let thumbnail = views.components(separatedBy: "structRideMapThumbnail:View{").last?
             .components(separatedBy: "structRideMapSheet:View{").first ?? ""
-        check(thumbnail.contains("maps.thumbnail(for:ride)") && !thumbnail.contains("mayAsk"),
+        check(thumbnail.contains("maps.thumbnail(for:ride,kind:kind)") && !thumbnail.contains("mayAsk"),
               "The thumbnail has no way to open the Health question")
         check(views.contains(".task(id:detail.request){awaitdetail.load(ride,from:maps)}")
               && views.contains(".onChange(of:phase){detail.phaseChanged(isInBackground:$0==.background)}")

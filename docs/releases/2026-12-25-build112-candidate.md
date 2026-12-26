@@ -25,17 +25,42 @@ targets are `WAVESHARE_AMOLED_175_PRODUCTION` and
   disabled per [the rollout gates](../fmd-building-pages.md#rollout-gates).
 - Improve recovery from memory pressure and guard sleep, wake and ownership
   reset (#1128, #1134).
+- Enable Clock and Music when creating a screen layout on supported boards.
+  Reopening a saved layout preserves the rider's screen choices (#1192).
+- Wake a standard 1.75-inch board with a short PWR press or with BOOT
+  (#1164, #1192). The GNSS and 2.06-inch production defaults are unchanged.
 
-The experimental 1.75-inch PWR wake fix in #1164 is included in source.
-Production keeps BOOT-only wake. The short battery wake checks passed on a
-test image. The paired battery comparison and longer hardware checks remain
-open under [the test protocol](../pwr-wake-battery-test.md). Their completion
-was explicitly deferred for the merge. No battery savings are claimed.
+## Integration and companion
 
-The companion work in #1176 and #1180 does not change board firmware.
-Bicino 1.21 (47) is the intended companion for this candidate. Confirm the
-shipping phone and Watch pair against build 111 and build 112. Verify
-availability of the compatible app before publishing the firmware.
+This revision incorporates main at `743e6229203ed6f4a42371f59f94ce00d60d7742`
+after #1192. The maintainer accepted the outstanding standby drain risk for
+integration on the standard 1.75-inch board. The
+[paired comparison](../pwr-wake-battery-test.md) and extended sleep
+checks remain open for release. No battery savings are claimed.
+
+Apple released Bicino 1.21 (47) on December 26. It supports the Music
+screen and uses BLE client version 43. Use the latest app for qualification.
+The screen editor changes in #1192 came after 1.21. Confirm the shipping
+phone and Watch pair against the previous release and this candidate.
+
+## Earlier hardware evidence
+
+These observations were made on a standard 1.75-inch board on December 26.
+Use the commit and binary digest to distinguish them from the new candidate.
+
+- At `df9767594`, build 112 passed flash readback and authenticated boot.
+  The operator verified screen fit, Music controls and the Watch timer with
+  the phone locked mid-ride, recovery after Bluetooth interruptions and Music
+  after the ride. Automatic diagnostics failed during handback and a manual
+  retry succeeded. Retest automatic collection after handback.
+  Firmware SHA-256 `5e89e83ba681f86b6966de9d120f4b7041f4ae7e6d2d0a0178d665e1551606dd`.
+- At `88082c8dd`, a separate 0.3.8 build 111 passed PWR wake on USB and
+  both PWR and BOOT wake on battery. This was a local production-profile
+  build, distinct from public v0.3.7 build 111.
+  Firmware SHA-256 `315beb8602c1e06937f5d5307046a54738e031e3744c85658e0130a0b42b998f`.
+- The production map request from the development app failed App Attest
+  environment validation before transfer. Use the released app for the
+  signed local map test and verify activation on the board.
 
 ## Qualification
 
@@ -59,8 +84,9 @@ and any failures separately for each board.
 
 Follow the [production budget and handoff protocol](../plans/two-link-ble-plan.md#stage-6-production-per-board)
 and [factory release procedure](../firmware-factory-release.md).
-The 1.75-inch combined map checks on December 24–25 used a different build.
-The 2.06-inch target requires its own live run, including #1165 and #1174.
+The maintainer waived the 2.06-inch physical session for this round. Leave
+that target unqualified. The release workflow packages both boards, so the
+waiver is not a hardware pass or permission to publish an untested image.
 Use a test card for interruption and corruption tests. Keep the rider's
 saved data and recovery files intact.
 

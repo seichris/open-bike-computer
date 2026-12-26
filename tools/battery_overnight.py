@@ -10,8 +10,8 @@ import statistics
 import sys
 from sleep_audit_summary import summarize
 
-BASE = 'WAVESHARE_AMOLED_175'
-TEST = BASE + '_PWR_WAKE_TEST'
+BASE = 'WAVESHARE_AMOLED_175_BOOT_ONLY'
+TEST = 'WAVESHARE_AMOLED_175_PWR_WAKE_TEST'
 
 
 def parse_time(s):

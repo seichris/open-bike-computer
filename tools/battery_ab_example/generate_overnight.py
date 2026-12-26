@@ -5,7 +5,8 @@ from pathlib import Path
 import sys
 
 out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
-base = 'WAVESHARE_AMOLED_175'; test = base + '_PWR_WAKE_TEST'
+base = 'WAVESHARE_AMOLED_175_BOOT_ONLY'
+test = 'WAVESHARE_AMOLED_175_PWR_WAKE_TEST'
 pairs = []
 for pair in range(3):
     runs = []

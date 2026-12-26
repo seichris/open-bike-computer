@@ -950,23 +950,20 @@ firmware enters deep sleep only through the shutdown pipeline (disconnected
 timeout, then the storage, recording, renderer and radio barrier); this
 feature adds a wake source to that one entry and nothing else.
 
-**Status: implemented, physical validation pending on every target.** The
-feature is compiled only with `-DPWR_KEY_DEEP_SLEEP_WAKE=1`, and only these
-developer profiles set it:
+**Status** — The standard 1.75-inch board enables PWR wake in development
+and production. Battery cost and full physical acceptance remain unverified.
+The other boards retain their existing defaults.
 
-| Target | Profile that carries the feature | Route |
+| Target | Profiles with `PWR_KEY_DEEP_SLEEP_WAKE=1` | Route |
 |---|---|---|
-| 1.75 | `WAVESHARE_AMOLED_175_PWR_WAKE_TEST` | Coprocessor polls the PMU |
+| 1.75 | `WAVESHARE_AMOLED_175`, `WAVESHARE_AMOLED_175_PRODUCTION` and their derivatives except `_BOOT_ONLY` | Coprocessor polls the PMU |
 | 1.75 with GNSS | `WAVESHARE_AMOLED_175_GNSS_PWR_WAKE_TEST` | Coprocessor polls the PMU |
 | 2.06 | `WAVESHARE_AMOLED_206_PWR_WAKE_TEST` | `SYS_OUT` level on GPIO10 |
 
-Ordinary, remote-debug, production, qualification and release images retain
-BOOT-only deep-sleep wake. Pull-request CI builds the opt-in profiles when
-the wake code or its board integration changes. `tools/tests/test_firmware_profile_config.py`
-fails if the flag appears anywhere else. Each target is its own gate: after
-its bench acceptance below passes and is recorded here, a separate change moves
-the flag into that target's ordinary and production profiles. The 3.97-inch
-e-paper board has no examined route and is not part of this.
+For the [battery comparison](../docs/pwr-wake-battery-test.md), use
+`WAVESHARE_AMOLED_175_BOOT_ONLY` as the control. The original
+`WAVESHARE_AMOLED_175_PWR_WAKE_TEST` name still identifies the wake test.
+The 3.97-inch e-paper board has no examined PWR wake route.
 
 #### What is common to both routes
 
@@ -1082,13 +1079,13 @@ open-drain RTC pads at about 50 kHz, and wakes the main processor when bit `1`
   more device on the bus that the program never addresses. It is still its own
   gate, because the receiver stays powered in sleep and shares the two lines.
 
-#### Bench acceptance (per target; none has been run)
+#### Bench acceptance per target
 
 Use a board enrolled for the target, on battery and on USB, with the matching
 `*_PWR_WAKE_TEST` image built and uploaded by `tools/build_firmware.py`, and
 `tools/capture_boot.py` armed across each sleep and wake so that opening the
 port does not reset the board. Record the exact commit, the captures and the
-results in this section before changing any profile.
+results in this section before declaring a target qualified.
 
 1. Cold start after full power removal: the normal ready gates pass and the
    line reads `wake_cause=0 woken_by_key=0 armed=not_attempted`. Awake PWR
@@ -1122,7 +1119,7 @@ results in this section before changing any profile.
 9. 2.06 only: hold PWR at the moment the disconnected timeout expires. The
    board sleeps without waking at once, and the next boot (BOOT wake) reads
    `armed=key_active_at_sleep`.
-10. Measure deep-sleep current with the feature image and with the ordinary
+10. Measure deep-sleep current with the feature image and with a BOOT-only
     image of the same commit on the same board and battery, and record both.
     The 2.06 keeps the RTC peripheral domain powered; the 1.75 also runs the
     coprocessor for about a millisecond ten times a second.
@@ -1143,11 +1140,25 @@ kept on; and the added sleep current.
   power-off, so a board that misbehaves in sleep is recovered by a BOOT press,
   by holding PWR for four seconds and pressing it again, or by removing USB
   and battery.
-- To take the feature off a board, upload the ordinary profile of the same
-  target (`WAVESHARE_AMOLED_175`, `WAVESHARE_AMOLED_175_GNSS` or
-  `WAVESHARE_AMOLED_206`) with `tools/build_firmware.py`, holding BOOT while
-  reconnecting USB if the port does not appear. That image does not contain
-  the wake path.
+- To take the feature off a board, install an image without the wake path.
+  Which image that is depends on the board:
+  - **1.75, development:** upload `WAVESHARE_AMOLED_175_BOOT_ONLY`. The ordinary
+    `WAVESHARE_AMOLED_175` image and its other derivatives contain the wake path.
+  - **1.75, production:** do not use `_BOOT_ONLY`. It is a developer image with
+    the single-slot development partition table, so the board can no longer
+    update over the air. Publish a `WAVESHARE_AMOLED_175_PRODUCTION` release
+    with `PWR_KEY_DEEP_SLEEP_WAKE` removed and a higher build number, then
+    install it as a normal update. `v0.3.7` is the last release without the wake
+    path. It has the same partition table, but the app and
+    [USB recovery](../docs/usb-firmware-recovery.md) refuse an older build by
+    default, and the board also refuses one that can't read its saved map
+    records.
+  - **1.75 with GNSS and 2.06:** upload the ordinary profile
+    (`WAVESHARE_AMOLED_175_GNSS` or `WAVESHARE_AMOLED_206`). It does not contain
+    the wake path.
+
+  Upload development images with `tools/build_firmware.py`. Hold BOOT while
+  reconnecting USB if the port does not appear.
 - A 1.75 taken into download mode straight out of deep sleep (BOOT held as it
   wakes) never runs the feature image's own pin handover. The coprocessor
   covers that case: about three seconds after the main processor is awake it
@@ -1186,7 +1197,7 @@ When scanning the I2C bus, you should find:
 | IMU | ✅ Diagnostic | QMI8658 @ 0x6B primary / 0x6A fallback; low-rate diagnostic accel/gyro sampling only |
 | I/O Expander | ✅ Working | TCA9554 @ 0x20 controls touch reset; can be missed early but recovered by shared I2C retry/recovery |
 | Audio | ⚠️ Working / calibration pending | ES8311 + NS4150B playback and BLE-triggered honk verified; the external `F3` speaker's rating and final volume calibration remain unknown |
-| PWR key wake from deep sleep | ⚠️ Implemented / validation pending | Coprocessor poll of the AXP2101 key event, compiled only into `WAVESHARE_AMOLED_175_PWR_WAKE_TEST` (and the GNSS variant's PWR wake test profile) until the [bench acceptance](#9-pwr-key-wake-from-deep-sleep) passes per target |
+| PWR key wake from deep sleep | Enabled on standard 1.75 | The coprocessor polls the AXP2101 key event. [Bench acceptance](#9-pwr-key-wake-from-deep-sleep) remains pending. |
 | GNSS | ❌ Not populated on the plain model | The LC76G footprint is unpopulated and the header UART pads are UART0; the assembled variant is target `WAVESHARE_AMOLED_175_GNSS` with its own gates ([waveshare-amoled-175-gnss.md](waveshare-amoled-175-gnss.md)) |
 
 ## Known Issue: I2C Bus Instability

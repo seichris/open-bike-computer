@@ -142,6 +142,33 @@ private struct DeviceScreenConfigurationDownloadReassembler {
     }
 }
 
+/// What an open editor can change now. The device's settings can be replaced
+/// while it is open, for example after a reconnect.
+enum DeviceScreenEditTarget: Equatable {
+    case stored(DeviceScreenInstance)
+    case preview(DeviceScreenInstance)
+    /// The device's settings are about to replace the draft. An edit made now
+    /// would be lost, or would write older settings over the device's own.
+    case waiting(DeviceScreenInstance?)
+    /// The screen was removed or replaced, or belongs to another device.
+    case gone
+
+    var screen: DeviceScreenInstance? {
+        switch self {
+        case let .stored(screen), let .preview(screen): return screen
+        case let .waiting(screen): return screen
+        case .gone: return nil
+        }
+    }
+
+    var isEditable: Bool {
+        switch self {
+        case .stored, .preview: return true
+        case .waiting, .gone: return false
+        }
+    }
+}
+
 @MainActor
 final class DeviceScreenConfigurationController: ObservableObject {
     typealias SendFrames = (
@@ -163,6 +190,13 @@ final class DeviceScreenConfigurationController: ObservableObject {
                 scheduleAutosaveIfNeeded()
             }
         }
+    }
+
+    /// Row order as last shown, per device. The app keeps it for this session
+    /// so that previews need no slot on the device to hold their place.
+    @Published private var displayOrders: [String: [UInt32]] = [:]
+    var displayOrder: [UInt32] {
+        draftDeviceID.flatMap { displayOrders[$0] } ?? []
     }
 
     private var connectedDeviceID: String?
@@ -427,47 +461,59 @@ final class DeviceScreenConfigurationController: ObservableObject {
 
     func retry() {
         cancelAutosave()
+        // The cached settings stay editable after a failed load.
+        if hasUnsavedChanges { preserveDraftOnSnapshot = true }
         state = .loading
         requestSnapshot()
     }
 
-    func add(type: ConfiguredDeviceScreenType, after instanceID: UInt32?) throws {
-        guard var draft, let capabilities else { return }
-        guard capabilities.supports(type), !type.isRetiredFromApp else {
-            throw DeviceScreenConfigurationValidationError.unsupportedType
-        }
-        guard draft.instances.count < Int(capabilities.maximumInstances) else {
-            throw DeviceScreenConfigurationValidationError.invalidInstanceCount
-        }
-        let id = try draft.add(type: type, after: instanceID)
-        if let index = draft.instances.firstIndex(where: { $0.id == id }) {
-            draft.instances[index].mapProfile =
-                draft.instances[index].mapProfile?.supported(by: capabilities)
-        }
-        draft.useFirstEnabledAsDefault()
-        self.draft = draft
+    func move(_ id: UInt32, to index: Int, in catalog: DeviceScreenCatalog, deviceID: String) {
+        guard draftDeviceID == deviceID, draft == catalog.source,
+              let result = catalog.moving(id, to: index),
+              let rows = catalog.reordered(id, to: index) else { return }
+        displayOrders[deviceID] = rows.map(\.id)
+        draft = result
     }
 
-    func add3DTerrainScreen(type: ConfiguredDeviceScreenType = .map) throws {
-        guard var draft, let capabilities else { return }
-        guard (type == .map || type == .mapPlusNavigation), capabilities.supports(type) else {
-            throw DeviceScreenConfigurationValidationError.unsupportedType
+    /// A preview becomes a saved instance only on its first edit, at the place
+    /// where it is shown. The draft can be newer than the catalog.
+    @discardableResult
+    func insert(_ instance: DeviceScreenInstance, in catalog: DeviceScreenCatalog, deviceID: String) -> Bool {
+        guard draftDeviceID == deviceID, let draft, let capabilities else { return false }
+        let current = catalog.updated(for: draft, capabilities: capabilities)
+        guard let result = current.inserting(instance) else { return false }
+        displayOrders[deviceID] = current.rows.map(\.id)
+        self.draft = result
+        return true
+    }
+
+    /// Finds an editor's screen in the current draft. Both the ID and the type
+    /// must match, so that an edit can't land on a different screen.
+    func editTarget(for screen: DeviceScreenInstance, in catalog: DeviceScreenCatalog,
+                    deviceID: String) -> DeviceScreenEditTarget {
+        guard let draft, let capabilities else { return .waiting(nil) }
+        guard draftDeviceID == deviceID else { return .gone }
+        let current = catalog.updated(for: draft, capabilities: capabilities)
+        let row = current.rows.first {
+            $0.id == screen.id && $0.type == screen.type && current.isAvailable($0.id)
         }
-        guard draft.instances.count < Int(capabilities.maximumInstances) else {
-            throw DeviceScreenConfigurationValidationError.invalidInstanceCount
+        if state == .loading, !preserveDraftOnSnapshot { return .waiting(row) }
+        guard let row else { return .gone }
+        return current.isStored(row.id) ? .stored(row) : .preview(row)
+    }
+
+    /// Returns false if the screen can't be changed now. Nothing is changed then.
+    @discardableResult
+    func edit(_ screen: DeviceScreenInstance, in catalog: DeviceScreenCatalog, deviceID: String) -> Bool {
+        switch editTarget(for: screen, in: catalog, deviceID: deviceID) {
+        case .stored:
+            update(instance: screen)
+            return true
+        case .preview:
+            return insert(screen, in: catalog, deviceID: deviceID)
+        case .waiting, .gone:
+            return false
         }
-        let id = try draft.add(type: type, after: draft.instances.last?.id)
-        guard let index = draft.instances.firstIndex(where: { $0.id == id }),
-              var profile = draft.instances[index].mapProfile else { return }
-        draft.instances[index].name = type == .map ? "3D Terrain" : "3D Terrain + Navigation"
-        profile.visibilityMask &= ~(DeviceScreenMapProfile.poiVisibilityMask |
-                                    DeviceScreenMapProfile.roadVisibilityMask |
-                                    DeviceScreenMapProfile.contoursVisibilityMask)
-        profile.shows3DTerrain = true
-        profile.labelDensity = 0
-        draft.instances[index].mapProfile = profile.supported(by: capabilities)
-        draft.useFirstEnabledAsDefault()
-        self.draft = draft
     }
 
     func duplicate(instanceID: UInt32) throws {

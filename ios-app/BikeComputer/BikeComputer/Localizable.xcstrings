@@ -8948,42 +8948,42 @@
         }
       }
     },
-    "Add Screen" : {
+    "Add Route" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bildschirm hinzufügen"
+            "value" : "Route hinzufügen"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Añadir pantalla"
+            "value" : "Añadir ruta"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ajouter un écran"
+            "value" : "Ajouter un itinéraire"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aggiungi schermata"
+            "value" : "Aggiungi percorso"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "添加屏幕"
+            "value" : "添加路线"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新增畫面"
+            "value" : "加入路線"
           }
         }
       }
@@ -20932,42 +20932,42 @@
         }
       }
     },
-    "Connect Bicino to add or reorder screens." : {
+    "Connect Bicino to edit screens." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verbinde Bicino, um Bildschirme hinzuzufügen oder neu anzuordnen."
+            "value" : "Verbinde Bicino, um Bildschirme zu bearbeiten."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Conecta Bicino para añadir o reordenar pantallas."
+            "value" : "Conecta Bicino para editar las pantallas."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Connectez Bicino pour ajouter ou réorganiser des écrans."
+            "value" : "Connectez Bicino pour modifier les écrans."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Connetti Bicino per aggiungere o riordinare le schermate."
+            "value" : "Connetti Bicino per modificare le schermate."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "连接 Bicino 以添加屏幕或调整屏幕顺序。"
+            "value" : "连接 Bicino 以编辑屏幕。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "連接 Bicino 以新增畫面或調整畫面順序。"
+            "value" : "連接 Bicino 以編輯畫面。"
           }
         }
       }
@@ -23492,42 +23492,42 @@
         }
       }
     },
-    "Could not update the device maps. Refresh and try again." : {
+    "Could not update the device maps. Reopen Saved Maps to try again." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Die Karten auf dem Gerät konnten nicht aktualisiert werden. Aktualisiere die Ansicht und versuche es erneut."
+            "value" : "Die Karten auf dem Gerät konnten nicht aktualisiert werden. Öffne „Gespeicherte Karten“ erneut."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No se pudieron actualizar los mapas del dispositivo. Actualiza e inténtalo de nuevo."
+            "value" : "No se pudieron actualizar los mapas del dispositivo. Vuelve a abrir Mapas guardados para reintentarlo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Impossible de mettre à jour les cartes de l’appareil. Actualisez et réessayez."
+            "value" : "Impossible de mettre à jour les cartes de l’appareil. Rouvrez Cartes enregistrées pour réessayer."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Impossibile aggiornare le mappe del dispositivo. Aggiorna e riprova."
+            "value" : "Impossibile aggiornare le mappe del dispositivo. Riapri Mappe salvate per riprovare."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无法更新设备地图。请刷新后重试。"
+            "value" : "无法更新设备地图。请重新打开“已保存的地图”以重试。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "無法更新裝置地圖。請重新整理後再試一次。"
+            "value" : "無法更新裝置地圖。請重新開啟「已儲存的地圖」再試一次。"
           }
         }
       }
@@ -25208,6 +25208,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "刪除已儲存的地圖？"
+          }
+        }
+      }
+    },
+    "Delete a screen to make room for another one." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lösche einen Bildschirm, um Platz für einen neuen zu schaffen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elimina una pantalla para hacer sitio a otra."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimez un écran pour faire de la place à un autre."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elimina una schermata per fare spazio a un’altra."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请删除一个屏幕以腾出空间。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請刪除一個畫面以騰出空間。"
           }
         }
       }
@@ -56313,46 +56353,6 @@
         }
       }
     },
-    "Refresh Saved Maps" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gespeicherte Karten aktualisieren"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Actualizar mapas guardados"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Actualiser les cartes enregistrées"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aggiorna mappe salvate"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "刷新已存地图"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重新整理已儲存地圖"
-          }
-        }
-      }
-    },
     "Refresh Sweep Readiness" : {
       "localizations" : {
         "de" : {
@@ -57435,46 +57435,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "渲染器格式 %lld 的產生在 %@ 地圖服務中無法使用。"
-          }
-        }
-      }
-    },
-    "Reorder %@" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ neu anordnen"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reordenar %@"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Réorganiser %@"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Riordina %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重新排序 %@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重新排序 %@"
           }
         }
       }
@@ -79362,42 +79322,42 @@
         }
       }
     },
-    "Touch and hold a drag handle to reorder. Bicino starts on the first enabled screen." : {
+    "Touch and hold to reorder." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Halte einen Ziehgriff gedrückt, um die Reihenfolge zu ändern. Bicino startet mit dem ersten aktivierten Bildschirm."
+            "value" : "Zum Neuanordnen gedrückt halten."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mantén pulsado un control de arrastre para reordenar. Bicino se inicia en la primera pantalla activada."
+            "value" : "Mantén pulsado para reordenar."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Touchez et maintenez une poignée pour réorganiser. Le Bicino démarre sur le premier écran activé."
+            "value" : "Maintenez le doigt appuyé pour réorganiser."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tocca e tieni premuta una maniglia per riordinare. Bicino si avvia sulla prima schermata attivata."
+            "value" : "Tocca e tieni premuto per riordinare."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "按住拖移控制柄以重新排序。Bicino 会从第一个已启用的屏幕启动。"
+            "value" : "长按可重新排序。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "按住拖移控點以重新排序。Bicino 會從第一個已啟用的畫面啟動。"
+            "value" : "按住即可重新排序。"
           }
         }
       }
@@ -80802,42 +80762,42 @@
         }
       }
     },
-    "Update Bicino firmware to add and reorder screens. %@" : {
+    "Update Bicino firmware to reorder screens. %@" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aktualisiere die Bicino-Firmware, um Bildschirme hinzuzufügen und neu anzuordnen. %@"
+            "value" : "Aktualisiere die Bicino-Firmware, um Bildschirme neu anzuordnen. %@"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Actualiza el firmware de Bicino para añadir y reordenar pantallas. %@"
+            "value" : "Actualiza el firmware de Bicino para reordenar las pantallas. %@"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mettez à jour le firmware du Bicino pour ajouter et réorganiser des écrans. %@"
+            "value" : "Mettez à jour le micrologiciel de Bicino pour réorganiser les écrans. %@"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aggiorna il firmware del Bicino per aggiungere e riordinare le schermate. %@"
+            "value" : "Aggiorna il firmware di Bicino per riordinare le schermate. %@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "更新 Bicino 固件以添加屏幕并重新排序。%@"
+            "value" : "更新 Bicino 固件以重新排列屏幕。%@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "更新 Bicino 韌體以加入畫面並重新排序。%@"
+            "value" : "更新 Bicino 韌體以重新排列畫面。%@"
           }
         }
       }
@@ -85374,42 +85334,42 @@
         }
       }
     },
-    "Your Bicino could not save the map choice yet. It keeps the choice and retries; refresh to check." : {
+    "Your Bicino could not save the map choice yet. It will try again automatically." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dein Bicino konnte die Kartenauswahl noch nicht speichern. Es behält die Auswahl und versucht es erneut; aktualisiere, um nachzusehen."
+            "value" : "Dein Bicino konnte die Kartenauswahl noch nicht speichern und versucht es automatisch erneut."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tu Bicino aún no pudo guardar el mapa elegido. Conserva la elección y lo reintenta; actualiza para comprobarlo."
+            "value" : "Tu Bicino aún no ha podido guardar el mapa elegido. Volverá a intentarlo automáticamente."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Votre Bicino n’a pas encore pu enregistrer le choix de carte. Il conserve ce choix et réessaie ; actualisez pour vérifier."
+            "value" : "Votre Bicino n’a pas encore pu enregistrer le choix de carte. Il réessaiera automatiquement."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Il tuo Bicino non è ancora riuscito a salvare la mappa scelta. Mantiene la scelta e riprova; aggiorna per controllare."
+            "value" : "Bicino non ha ancora salvato la scelta della mappa. Riproverà automaticamente."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你的 Bicino 暂时无法存储所选地图。它会保留该选择并重试；请刷新查看。"
+            "value" : "Bicino 暂时无法保存地图选择，将自动重试。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你的 Bicino 暫時無法儲存所選地圖。它會保留該選擇並重試；請重新整理查看。"
+            "value" : "Bicino 暫時無法儲存地圖選擇，將自動再試。"
           }
         }
       }

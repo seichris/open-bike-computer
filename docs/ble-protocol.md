@@ -1506,7 +1506,7 @@ with data, including zero). Gauge ranges are 50 km/h, 600 W, and 140 rpm.
 Above those ranges the ring stays full while the number continues to update.
 Missing live metrics show a dash and an empty ring.
 
-Clock (`10`) is an opt-in configurable instance with a version-only payload,
+Clock (`10`) is enabled in new configurations with a version-only payload,
 advertised by every profile like the gauges; legacy settings 13 and 14 cannot
 select it. The face shows the local time, the weekday and date, and today's
 sunrise and sunset. Local time is the UTC system clock plus the offset from map
@@ -1517,7 +1517,7 @@ the local date at the last position received from the phone or the receiver
 since boot. They show `--:--` before any position or UTC offset is known and
 during polar day and night. The position is not stored across a restart.
 
-Music (`11`) is an opt-in configurable instance with a version-only payload,
+Music (`11`) is enabled in new configurations with a version-only payload,
 offered to authenticated owners using client version 42 or later outside
 maintenance mode. The standard 1.75-inch and 2.06-inch AMOLED development
 and production profiles enable two links and Music. The 1.75-inch GNSS
@@ -1687,7 +1687,11 @@ idempotent.
 Persistence uses CRC-checked A/B document slots, an active-head record written
 after the inactive slot verifies, and a mirror-transaction marker for the
 legacy settings projection. On first boot it migrates the five legacy screen
-types in their existing order. Older apps continue to read and write setting
+types in their existing order and enables Clock and, on supported two-link
+profiles, Music. Pairing still requires tapping Pair. Existing documents keep
+their saved instances and toggles. The app lists missing supported screens as
+off without writing a new document just to display them.
+Older apps continue to read and write setting
 IDs `13` and `14`; those values project to the primary instance of each type
 and are imported back into the schema-1 document after a short debounce. New
 apps keep an acknowledged per-device cache, always request a fresh snapshot on
