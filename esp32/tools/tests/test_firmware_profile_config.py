@@ -878,33 +878,41 @@ for section in config.sections():
 assert isolated_poi.removeprefix("env:") not in release_candidate_workflow
 assert isolated_poi.removeprefix("env:") not in firmware_routing
 
-# PWR wake is opt-in until each target passes physical qualification.
-# The ordinary and remote-debug profiles must keep the existing sleep path.
-pwr_key_wake_flag = "-DPWR_KEY_DEEP_SLEEP_WAKE=1"
-pwr_key_wake_profiles = {
-    f"env:WAVESHARE_AMOLED_{board}_PWR_WAKE_TEST": f"env:WAVESHARE_AMOLED_{board}"
-    for board in ("175", "175_GNSS", "206")
-}
-for profile, base in pwr_key_wake_profiles.items():
-    assert config.get(profile, "extends") == base, profile
-    assert config.get(profile, "build_flags").split() == [
-        "${" + base + ".build_flags}", pwr_key_wake_flag,
-    ], profile
+# Standard 1.75 dev and production carry PWR wake, including their derivatives.
+# Other board families require their own explicit rollout.
+wake_flag = "-DPWR_KEY_DEEP_SLEEP_WAKE=1"
+wake_targets = {"WAVESHARE_AMOLED_175"}
+control = "env:WAVESHARE_AMOLED_175_BOOT_ONLY"
+assert config.get(control, "extends") == "env:WAVESHARE_AMOLED_175"
+assert inherited_option(control, "build_flags") == inherited_option("env:WAVESHARE_AMOLED_175", "build_flags")
+assert inherited_option(control, "build_unflags").split() == [
+    *inherited_option("env:WAVESHARE_AMOLED_175", "build_unflags").split(), wake_flag
+]
+assert control.removeprefix("env:") not in release_candidate_workflow
+for board in ("175", "175_GNSS", "206"):
+    base = f"env:WAVESHARE_AMOLED_{board}"
+    bench = base + "_PWR_WAKE_TEST"
+    assert config.get(bench, "extends") == base
+    assert bench.removeprefix("env:") not in release_candidate_workflow
+    assert not extends_production(bench)
+    for profile in (base, base + "_PRODUCTION", bench):
+        flags = inherited_option(profile, "build_flags").split()
+        assert (wake_flag in flags) == (base.removeprefix("env:") in wake_targets or profile == bench), profile
+
 for section in config.sections():
-    own_values = "\n".join(value for _, value in config.items(section))
-    if section in pwr_key_wake_profiles:
-        assert own_values.count("PWR_KEY_DEEP_SLEEP_WAKE") == 1, section
-        assert pwr_key_wake_flag in config.get(section, "build_flags"), section
-        assert extends_production(section) is False, section
-        assert section.removeprefix("env:") not in release_candidate_workflow
-    else:
-        # Not in a shared section either, where every profile would inherit it.
-        assert "PWR_KEY_DEEP_SLEEP_WAKE" not in own_values, section
-    if section.startswith("env:"):
-        # Nor through inheritance: a profile extending one of the three.
-        resolved = inherited_option(section, "build_flags")
-        assert ("PWR_KEY_DEEP_SLEEP_WAKE" in resolved) == (
-            section in pwr_key_wake_profiles), section
+    if not section.startswith("env:"):
+        continue
+    if section == "env:WAVESHARE_TEST":  # Standalone display sketch.
+        assert "PWR_KEY_DEEP_SLEEP_WAKE" not in inherited_option(section, "build_flags")
+        continue
+    target = inherited_option(section, "custom_firmware_target")
+    expected = section != control and (
+        target in wake_targets or section.endswith("_PWR_WAKE_TEST")
+    )
+    flags = inherited_option(section, "build_flags").split()
+    unflags = inherited_option(section, "build_unflags").split()
+    defines = [flag for flag in flags if "PWR_KEY_DEEP_SLEEP_WAKE" in flag and flag not in unflags]
+    assert defines == ([wake_flag] if expected else []), (section, defines)
 # The firmware treats an undefined flag as off.
 assert "#ifndef PWR_KEY_DEEP_SLEEP_WAKE\n#define PWR_KEY_DEEP_SLEEP_WAKE 0\n" in (
     project_dir / "lib/power/pwr_key_wake_policy.hpp").read_text()
