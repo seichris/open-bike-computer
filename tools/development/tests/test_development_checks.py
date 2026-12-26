@@ -139,6 +139,11 @@ class DevelopmentChecksTests(unittest.TestCase):
 
     def test_shared_fast_input_auto_selection_matches_hosted_consumers(self):
         cases = {
+            'protocol/fixtures/renderer-tuning-v1.txt': {
+                'ios-navigation-map',
+                'esp32-host-render-ahead-map-architecture-host-tests',
+                'esp32-host-remote-device-debug-host-tests',
+            },
             'protocol/fixtures/workout-zones-v1.json': {'ios-navigation-workout'},
             'tools/firmware_release_history.py': {'esp32-host-firmware-manifest-tests'},
         }

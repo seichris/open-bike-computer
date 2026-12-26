@@ -188,10 +188,11 @@ metadata is retained with a bounded nearest-item heap, then sorted by distance
 and stable block/record identity. Selection therefore does not depend on cache
 or block iteration order.
 
-Fixed quotas are applied nearest first: at most 96 admitted records, 8,192
-source points, and 220,000 projected pixels; within that set at most 32 records,
-3,072 source points, and 90,000 projected pixels are extruded. The nearest useful records retain 3D roofs and walls. Farther admitted
-records become flat roofs; records outside the quota are explicitly deferred.
+The renderer applies the [building quotas](renderer-benchmark.md#profiles-under-test)
+nearest first. The default profile admits up to 384 buildings and extrudes
+up to 192 of them. Point and pixel budgets can limit either count further.
+The nearest useful records retain 3D roofs and walls. Farther admitted
+records become flat roofs. The renderer defers records outside the quota.
 Courtyard snapshots are clipped to the visible raw surface and have a fixed
 pixel budget. Overflow degrades only courtyard restoration to a solid roof;
 the admitted 3D building remains. A scheduling checkpoint does not trigger 2D fallback. Genuine

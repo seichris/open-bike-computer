@@ -113,9 +113,9 @@ stable rider-distance and block/record identity. The default 8 MiB quotas are:
 
 | Resource | Total | Extruded |
 | --- | ---: | ---: |
-| Records | 96 | 32 |
-| Source points | 8,192 | 3,072 |
-| Projected pixels | 220,000 | 90,000 |
+| Records | 384 | 192 |
+| Source points | 20,000 | 12,000 |
+| Projected pixels | 650,000 | 360,000 |
 
 Nearest records retain 3D; farther admitted records render flat roofs; records
 outside the quota are deferred. Courtyard snapshots are clipped to the raw
