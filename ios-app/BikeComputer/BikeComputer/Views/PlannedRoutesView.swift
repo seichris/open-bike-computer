@@ -81,7 +81,7 @@ struct SavedRoutesSettingsSection: View {
                 }
             }
 
-            routeActions
+            routeActions(inMenu: false)
 
             if let importFeedback {
                 Label(importFeedback, systemImage: "checkmark.circle")
@@ -99,7 +99,7 @@ struct SavedRoutesSettingsSection: View {
                 Text("Saved Routes")
                 Spacer()
                 Menu {
-                    routeActions
+                    routeActions(inMenu: true)
                 } label: {
                     Image(systemName: "plus").font(.body).frame(width: 44, height: 44)
                 }
@@ -139,7 +139,7 @@ struct SavedRoutesSettingsSection: View {
     }
 
     @ViewBuilder
-    private var routeActions: some View {
+    private func routeActions(inMenu: Bool) -> some View {
         Button {
             finishRenaming()
             focusedRouteID = nil
@@ -148,7 +148,7 @@ struct SavedRoutesSettingsSection: View {
             Label("Create a Route", systemImage: "arrow.triangle.turn.up.right.diamond")
         }
         .disabled(mapAction?.isNavigationActive == true)
-        .accessibilityIdentifier("saveOnlineRoute")
+        .accessibilityIdentifier(inMenu ? "savedRoutes.create" : "saveOnlineRoute")
         .accessibilityHint("Plans a route through a start, stops and a destination on the map, then saves it on this iPhone")
 
         Button {
@@ -165,7 +165,11 @@ struct SavedRoutesSettingsSection: View {
                 focusedRouteID = nil
                 onImportFromKomoot()
             } label: {
-                routeImportLabel("Import from Komoot", logo: "KomootImportLogo")
+                if inMenu {
+                    Text("Import from Komoot")
+                } else {
+                    routeImportLabel("Import from Komoot", logo: "KomootImportLogo")
+                }
             }
         }
 
@@ -176,7 +180,11 @@ struct SavedRoutesSettingsSection: View {
                 stravaCoordinator.clearError()
                 onImportFromStrava()
             } label: {
-                routeImportLabel("Import from Strava", logo: "StravaImportLogo")
+                if inMenu {
+                    Text("Import from Strava")
+                } else {
+                    routeImportLabel("Import from Strava", logo: "StravaImportLogo")
+                }
             }
         }
     }
