@@ -204,6 +204,28 @@ See more pictures and videos from our community in [our gallery](https://bicino.
 3. **Ride.** Track your workout and check your live ride statistics on your bike computer.
 4. **Analyze.** Check your ride stats and GPS track in Apple Fitness and Strava.
 
+## Repository guide
+
+| Folder | What it does |
+| --- | --- |
+| [iPhone and Apple Watch apps](ios-app/) | Plan routes, install offline maps, and record workouts. |
+| [Bike computer firmware](esp32/) | Runs on the ESP32-S3 and displays maps, directions, and live ride data. |
+| [Map backend](map-platform/backend/) | Builds offline map packs and serves them to the iPhone app. |
+| [Map tools](tools/OSM_Extract/) | Extract and style OpenStreetMap features for the bike computer. |
+| [Hardware](hardware/) | Documents board pinouts, schematics, and hardware tests. |
+| [Protocol](protocol/) | Defines shared ride messages and test data for the app and firmware. |
+| [Documentation](docs/) | Covers the [Bluetooth protocol](docs/ble-protocol.md), map formats, and development workflows. |
+
+### Porting to another ESP32-S3 board
+
+Each firmware build selects a [board definition](esp32/lib/board/boards/) for its
+pins, display, and peripherals. The [rectangular 2.06″](esp32/lib/board/boards/waveshare_amoled_206.hpp)
+reuses the round 1.75″ model’s display driver. The [experimental 1.75-G](hardware/waveshare-amoled-175-gnss.md)
+adds a GNSS receiver and uses the iPhone’s position when it lacks a fresh fix.
+
+New chips may need drivers. Each board gets its own firmware image and hardware
+tests. See [#1190](https://github.com/seichris/open-bike-computer/issues/1190) for proposed boards with portrait displays and GPS.
+
 ## Contributing
 
 Explore proposed and in-progress features on our [open roadmap](https://github.com/seichris/open-bike-computer/issues?q=is%3Aissue%20state%3Aopen%20label%3Afeature). Before starting code contributions, check our [CONTRIBUTING.md](CONTRIBUTING.md) for the best setup, custom device debugging and logging tools, and the [hardware docs](hardware/).
