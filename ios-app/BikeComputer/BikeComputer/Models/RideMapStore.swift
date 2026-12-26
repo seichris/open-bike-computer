@@ -44,11 +44,16 @@ final class RideMapStore: ObservableObject {
     private let retryDelay: Duration
     private let now: @MainActor () -> ContinuousClock.Instant
 
-    private var thumbnails: [UUID: SavedRoutePhoto] = [:]
+    private struct ThumbnailKey: Hashable {
+        let workoutID: UUID
+        let kind: SavedRoutePhotoKind
+    }
+
+    private var thumbnails: [ThumbnailKey: SavedRoutePhoto] = [:]
     /// The least recently used first.
-    private var recency: [UUID] = []
+    private var recency: [ThumbnailKey] = []
     private var retryTimes: [UUID: ContinuousClock.Instant] = [:]
-    private var jobs: [UUID: Job] = [:]
+    private var jobs: [ThumbnailKey: Job] = [:]
     private var slotWaiters: [SlotWaiter] = []
     private var usedSlots = 0
     /// Goes up with each visit to the background.
@@ -72,20 +77,24 @@ final class RideMapStore: ObservableObject {
 
     // MARK: The rides list
 
-    func cachedThumbnail(_ workoutID: UUID) -> SavedRoutePhoto? { thumbnails[workoutID] }
+    func cachedThumbnail(_ workoutID: UUID, kind: SavedRoutePhotoKind = .thumbnail) -> SavedRoutePhoto? {
+        thumbnails[ThumbnailKey(workoutID: workoutID, kind: kind)]
+    }
 
     /// The ride's small map, or nil when there is none now. It never opens the
     /// Health question: that belongs to a tap on the ride.
-    func thumbnail(for ride: StravaRideUploadCandidate) async -> SavedRoutePhoto? {
-        let key = ride.workoutID
+    func thumbnail(
+        for ride: StravaRideUploadCandidate, kind: SavedRoutePhotoKind = .thumbnail
+    ) async -> SavedRoutePhoto? {
+        let key = ThumbnailKey(workoutID: ride.workoutID, kind: kind)
         if let photo = thumbnails[key] {
             markRecent(key)
             return photo
         }
-        if let retryTime = retryTimes[key], now() < retryTime { return nil }
+        if let retryTime = retryTimes[key.workoutID], now() < retryTime { return nil }
         guard !Task.isCancelled else { return nil }
         let waiter = UUID()
-        var job = jobs[key] ?? startJob(for: ride)
+        var job = jobs[key] ?? startJob(for: ride, key: key)
         job.waiters.insert(waiter)
         jobs[key] = job
         let task = job.task
@@ -96,7 +105,7 @@ final class RideMapStore: ObservableObject {
         }
     }
 
-    private func startJob(for ride: StravaRideUploadCandidate) -> Job {
+    private func startJob(for ride: StravaRideUploadCandidate, key: ThumbnailKey) -> Job {
         let id = UUID()
         let settle = settle, source = source
         return Job(id: id, task: Task {
@@ -104,17 +113,17 @@ final class RideMapStore: ObservableObject {
                 // A row scrolled past quickly never reaches Health.
                 try await Task.sleep(for: settle)
                 let photo = try await withSlot(isDetail: false) {
-                    try await source.photo(source.track(ride), .thumbnail)
+                    try await source.photo(source.track(ride), key.kind)
                 }
-                return finish(ride.workoutID, job: id, .success(photo))
+                return finish(key, job: id, .success(photo))
             } catch {
-                return finish(ride.workoutID, job: id, .failure(error))
+                return finish(key, job: id, .failure(error))
             }
         })
     }
 
     private func finish(
-        _ key: UUID, job id: UUID, _ result: Result<SavedRoutePhoto, Error>
+        _ key: ThumbnailKey, job id: UUID, _ result: Result<SavedRoutePhoto, Error>
     ) -> SavedRoutePhoto? {
         // Work that was cancelled or cleared must not come back.
         guard let job = jobs[key], job.id == id else { return nil }
@@ -127,21 +136,21 @@ final class RideMapStore: ObservableObject {
             return photo
         case .failure(let error):
             if job.isOutdated {
-                attempts[key, default: 0] += 1
+                attempts[key.workoutID, default: 0] += 1
             } else {
                 let isFinal = (error as? RideMapProblem)?.canRetry == false
-                retryTimes[key] = now().advanced(by: isFinal ? .seconds(86_400) : retryDelay)
+                retryTimes[key.workoutID] = now().advanced(by: isFinal ? .seconds(86_400) : retryDelay)
             }
             return nil
         }
     }
 
-    private func leave(_ waiter: UUID, _ key: UUID) {
+    private func leave(_ waiter: UUID, _ key: ThumbnailKey) {
         guard jobs[key]?.waiters.remove(waiter) != nil, jobs[key]?.waiters.isEmpty == true else { return }
         jobs.removeValue(forKey: key)?.task.cancel()
     }
 
-    private func markRecent(_ key: UUID) {
+    private func markRecent(_ key: ThumbnailKey) {
         recency.removeAll { $0 == key }
         recency.append(key)
     }
@@ -187,7 +196,9 @@ final class RideMapStore: ObservableObject {
         do {
             let photo = try await withSlot(isDetail: true) { try await source.photo(track, .detail) }
             guard visit == self.visit else { throw CancellationError() }
-            jobs[track.ride.workoutID]?.isOutdated = true
+            for key in jobs.keys where key.workoutID == track.ride.workoutID {
+                jobs[key]?.isOutdated = true
+            }
             retryThumbnail(track.ride.workoutID)
             return photo
         } catch {

@@ -19,7 +19,7 @@ for block in range(3):
                 # Synthetic 1 ms pulse each 100 ms; arbitrary units and drift.
                 current = 0.08 + index * 0.001 + (0.4 if pos == 1 and i % 1000 < 10 else 0)
                 f.write(f'{i / 10000:.4f},{current:.6f}\n')
-        runs.append({'profile': base + ('_PWR_WAKE_TEST' if pos == 1 else ''),
+        runs.append({'profile': base + ('_PWR_WAKE_TEST' if pos == 1 else '_BOOT_ONLY'),
                      'binary_sha256': ('b' if pos == 1 else 'a') * 64,
                      'midpoint': f'2026-01-01T00:{index:02}:00Z', 'trace': name,
                      'sleep_confirmed': True, 'boot_wake_passed': True,

@@ -1,6 +1,12 @@
 import SwiftUI
 
+private struct RideTile: Identifiable {
+    let ride: StravaRideUploadCandidate
+    var id: UUID { ride.workoutID }
+}
+
 struct StravaRidesSection: View {
+    let layout: SettingsCollectionLayout
     @EnvironmentObject private var uploads: StravaRideUploadService
     @EnvironmentObject private var strava: StravaIntegrationCoordinator
     @Environment(\.scenePhase) private var phase
@@ -30,11 +36,17 @@ struct StravaRidesSection: View {
     var body: some View {
         Section {
             status
-            ForEach(uploads.candidates.prefix(count), id: \.workoutID) { ride in
-                TimelineView(.periodic(from: .now, by: 60)) { context in
+            let rides = uploads.candidates.prefix(count)
+            if layout == .grid {
+                SettingsCollectionGrid(rides.map(RideTile.init)) { tile in
+                    SettingsCollectionTile {
+                        rideContent(tile.ride)
+                    }
+                }
+            } else {
+                ForEach(rides, id: \.workoutID) { ride in
                     HStack(alignment: .top, spacing: 12) {
-                        RideMapThumbnail(ride: ride) { showMap(ride) }
-                        rideRow(ride, at: context.date)
+                        rideContent(ride)
                     }
                 }
             }
@@ -146,6 +158,14 @@ struct StravaRidesSection: View {
         }
     }
 
+    @ViewBuilder
+    private func rideContent(_ ride: StravaRideUploadCandidate) -> some View {
+        RideMapThumbnail(ride: ride, layout: layout) { showMap(ride) }
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            rideRow(ride, at: context.date)
+        }
+    }
+
     private func rideRow(_ ride: StravaRideUploadCandidate, at date: Date) -> some View {
         let record = uploads.state.ledger[ride.workoutID]
         let row = record?.row(at: date)
@@ -153,7 +173,10 @@ struct StravaRidesSection: View {
         return VStack(alignment: .leading, spacing: 5) {
             Text(ride.startDate, format: .dateTime.weekday().month().day().year().hour().minute())
                 .font(.subheadline.weight(.semibold))
-            HStack {
+            let metrics = layout == .grid
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                : AnyLayout(HStackLayout())
+            metrics {
                 if let meters = ride.distanceMeters {
                     Text(Measurement(value: meters, unit: UnitLength.meters), format: .measurement(width: .abbreviated, usage: .road))
                 }

@@ -22,6 +22,11 @@ class OvernightTest(unittest.TestCase):
     def run_data(self):
         self.path.write_text(json.dumps(self.data)); return mod.analyze(self.path)
 
+    def test_ordinary_dev_build_cannot_be_the_boot_only_control(self):
+        self.data['pairs'][0][0]['profile'] = 'WAVESHARE_AMOLED_175'
+        with self.assertRaises(ValueError):
+            self.run_data()
+
     def test_examples_cannot_be_reported_as_real_data(self):
         del self.data['synthetic']
         with self.assertRaisesRegex(ValueError, 'synthetic'):

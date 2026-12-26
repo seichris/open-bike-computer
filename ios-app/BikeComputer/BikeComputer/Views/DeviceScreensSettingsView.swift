@@ -1,82 +1,66 @@
 import SwiftUI
+import UIKit
+
+struct DeviceScreenSelection {
+    let instance: DeviceScreenInstance
+    let catalog: DeviceScreenCatalog
+    let deviceID: String
+}
+
+extension View {
+    // A Form row containing many NavigationLinks can open the last link in
+    // the row. Present one destination outside the lazy screen collection.
+    func deviceScreenEditor(_ selection: Binding<DeviceScreenSelection?>,
+                            controller: DeviceScreenConfigurationController) -> some View {
+        navigationDestination(isPresented: Binding(
+            get: { selection.wrappedValue != nil },
+            set: { if !$0 { selection.wrappedValue = nil } }
+        )) {
+            if let selected = selection.wrappedValue {
+                DeviceScreenInstanceEditorView(controller: controller, instance: selected.instance,
+                                               catalog: selected.catalog, deviceID: selected.deviceID,
+                                               close: { selection.wrappedValue = nil })
+            }
+        }
+    }
+}
 
 struct ConfigurableDeviceScreensSettingsSection: View {
+    @Binding var selection: DeviceScreenSelection?
     @ObservedObject var controller: DeviceScreenConfigurationController
     @Binding var layout: SettingsCollectionLayout
     let deviceID: String?
-    let onAddScreen: () -> Void
+    @EnvironmentObject private var bleManager: BLEManager
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var saveWasInProgress = false
     @State private var showSavedConfirmation = false
     @State private var savedConfirmationTask: Task<Void, Never>?
-    @State private var gridPositions = DeviceScreenGridPositions()
-    @GestureState private var gridDropTarget: UInt32?
+    @State private var positions = ScreenPositions()
+    @State private var drag: Drag?
+
+    private struct Drag {
+        let id: UInt32
+        let catalog: DeviceScreenCatalog
+        let deviceID: String
+        let start: CGPoint
+        var index: Int
+    }
 
     var body: some View {
         Section {
-            if let document = controller.draft {
-                if layout == .grid {
-                    SettingsCollectionGrid(document.instances) { instance in
-                        SettingsCollectionTile {
-                            screenEditorLink(for: instance) {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    SettingsDeviceScreenArtwork(type: instance.type)
-                                    screenLabel(for: instance, in: document)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            HStack {
-                                screenToggle(for: instance)
-                                Spacer(minLength: 0)
-                                if let deviceID, document.instances.count > 1 {
-                                    dragHandle(for: instance, deviceID: deviceID)
-                                }
-                            }
-                        }
-                        .accessibilityIdentifier("device-screen-row-\(instance.id)")
-                        .overlay {
-                            if gridDropTarget == instance.id {
-                                RoundedRectangle(cornerRadius: 14)
-                                    .strokeBorder(Color.accentColor, lineWidth: 2)
-                                    .allowsHitTesting(false)
-                            }
-                        }
-                        .onGeometryChange(for: CGRect.self) { proxy in
-                            proxy.frame(in: .global)
-                        } action: { frame in
-                            gridPositions.frames[instance.id] = frame
-                        }
-                        .onDisappear {
-                            gridPositions.frames.removeValue(forKey: instance.id)
-                        }
-                    }
-                } else {
-                    ForEach(document.instances) { instance in
-                        HStack {
-                            screenEditorLink(for: instance) {
-                                screenLabel(for: instance, in: document)
-                            }
-                            screenToggle(for: instance)
-                            if document.instances.count > 1 {
-                                Image(systemName: "line.3.horizontal")
-                                    .foregroundStyle(.secondary)
-                                    .frame(minWidth: 32, minHeight: 44)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .accessibilityIdentifier("device-screen-row-\(instance.id)")
-                    }
-                    .onMove(perform: controller.move)
+            if let document = controller.draft, let capabilities = controller.capabilities {
+                let catalog = DeviceScreenCatalog(document, capabilities: capabilities,
+                    terrain: bleManager.supportsTerrainExperiments,
+                    navigationTerrain: bleManager.supportsNavigation3DTerrain,
+                    order: controller.displayOrder)
+                screens(catalog)
+                    .onChange(of: catalog) { _ in drag = nil }
+                if catalog.rows.count > catalog.limit && document.instances.count == catalog.limit {
+                    Text("Delete a screen to make room for another one.")
+                        .foregroundStyle(.secondary)
                 }
             }
-
-            Button {
-                onAddScreen()
-            } label: {
-                Label("Add Screen", systemImage: "plus")
-            }
-            .disabled(controller.draft.map { !canAdd(to: $0) } ?? true)
-            .accessibilityIdentifier("device-screen-add")
-
             statusContent
         } header: {
             HStack {
@@ -85,61 +69,131 @@ struct ConfigurableDeviceScreensSettingsSection: View {
                 SettingsCollectionLayoutPicker(layout: $layout)
             }
         } footer: {
-            Text("Touch and hold a drag handle to reorder. Bicino starts on the first enabled screen.")
+            Text("Touch and hold to reorder.")
         }
         .onChange(of: controller.state) { state in
             updateSaveConfirmation(for: state)
         }
+        .onChange(of: deviceID) { _ in drag = nil }
+        .onChange(of: layout) { _ in drag = nil }
         .onDisappear {
+            drag = nil
             savedConfirmationTask?.cancel()
         }
     }
 
-    private func dragHandle(for instance: DeviceScreenInstance, deviceID: String) -> some View {
-        Image(systemName: "line.3.horizontal")
-            .foregroundStyle(.secondary)
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
-            .accessibilityLabel("Reorder \(instance.name)")
-            .accessibilityAdjustableAction { direction in
-                guard let instances = controller.draft?.instances,
-                      let index = instances.firstIndex(where: { $0.id == instance.id }) else { return }
-                let target: Int
-                switch direction {
-                case .increment: target = index + 1
-                case .decrement: target = index - 1
-                @unknown default: return
+    private func screens(_ catalog: DeviceScreenCatalog) -> some View {
+        let grid = layout == .grid
+        let columns = !grid || dynamicTypeSize.isAccessibilitySize ? 1 : (horizontalSizeClass == .regular ? 3 : 2)
+        let spacing: CGFloat = grid ? 12 : 0
+        let rows = preview(catalog)
+        // Keep one stable gesture host as screens move between rows in the Form.
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top),
+                                        count: columns), spacing: spacing) {
+            ForEach(rows) { instance in
+                let stored = catalog.isStored(instance.id)
+                let available = catalog.isAvailable(instance.id)
+                let moving = drag?.id == instance.id
+                Group {
+                    if grid {
+                        SettingsCollectionTile {
+                            screenEditorLink(for: instance, catalog: catalog) {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    SettingsDeviceScreenArtwork(type: instance.type)
+                                    screenLabel(for: instance, in: catalog.source)
+                                }
+                            }
+                            screenToggle(for: instance, catalog: catalog, stored: stored)
+                        }
+                    } else {
+                        HStack {
+                            screenEditorLink(for: instance, catalog: catalog) {
+                                screenLabel(for: instance, in: catalog.source)
+                            }
+                            screenToggle(for: instance, catalog: catalog, stored: stored)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                        .overlay(alignment: .bottom) {
+                            if instance.id != rows.last?.id { Divider().padding(.leading, 16) }
+                        }
+                    }
                 }
-                guard instances.indices.contains(target) else { return }
-                controller.move(instanceID: instance.id, toPositionOf: instances[target].id, deviceID: deviceID)
+                .disabled(!available)
+                .contentShape(Rectangle())
+                .background(moving ? Color.accentColor.opacity(0.13) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 14))
+                .overlay {
+                    if moving {
+                        RoundedRectangle(cornerRadius: 14)
+                            .strokeBorder(Color.accentColor, lineWidth: 3)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .accessibilityIdentifier("device-screen-row-\(instance.id)")
+                .accessibilityAction(named: Text("Move up")) { move(instance, by: -1, in: catalog) }
+                .accessibilityAction(named: Text("Move down")) { move(instance, by: 1, in: catalog) }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(positions.space)) } action: {
+                    positions.rows.frames[instance.id] = $0
+                }
             }
-            .highPriorityGesture(
-                LongPressGesture(minimumDuration: 0.35)
-                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
-                    .updating($gridDropTarget) { value, target, _ in
-                        if case let .second(true, drag?) = value {
-                            target = gridPositions.screen(at: drag.location)
-                        }
-                    }
-                    .onEnded { value in
-                        guard case let .second(true, drag?) = value,
-                              let target = gridPositions.screen(at: drag.location) else { return }
-                        withAnimation {
-                            controller.move(instanceID: instance.id, toPositionOf: target, deviceID: deviceID)
-                        }
-                    }
+        }
+        .coordinateSpace(name: positions.space)
+        .background {
+            ScreenHoldGesture(
+                touched: { point in
+                    deviceID == nil ? nil : positions.rows.holdableRow(at: point, in: catalog)
+                },
+                canBegin: { id, point in
+                    deviceID != nil && positions.rows.canHold(id, at: point, in: catalog)
+                },
+                began: { id, point in
+                    guard let deviceID, let index = catalog.rows.firstIndex(where: { $0.id == id }) else { return }
+                    drag = Drag(id: id, catalog: catalog, deviceID: deviceID, start: point, index: index)
+                },
+                changed: { point in
+                    guard let drag, drag.catalog == catalog,
+                          let index = positions.rows.slot(
+                            holding: drag.id,
+                            movedBy: CGSize(width: point.x - drag.start.x, height: point.y - drag.start.y),
+                            in: catalog, columns: columns, spacing: spacing),
+                          index != drag.index else { return }
+                    withAnimation(.easeInOut(duration: 0.16)) { self.drag?.index = index }
+                },
+                finished: { commit in
+                    defer { drag = nil }
+                    guard commit, let drag, drag.catalog == catalog, drag.deviceID == deviceID else { return }
+                    controller.move(drag.id, to: drag.index, in: catalog, deviceID: drag.deviceID)
+                }
             )
+        }
+        .listRowInsets(EdgeInsets(top: grid ? 6 : 0, leading: 0, bottom: grid ? 6 : 0, trailing: 0))
+        .listRowBackground(grid ? Color.clear : Color(uiColor: .secondarySystemGroupedBackground))
+    }
+
+    private func preview(_ catalog: DeviceScreenCatalog) -> [DeviceScreenInstance] {
+        guard let drag, drag.catalog == catalog else { return catalog.rows }
+        return catalog.reordered(drag.id, to: drag.index) ?? catalog.rows
+    }
+
+    private func move(_ instance: DeviceScreenInstance, by delta: Int, in catalog: DeviceScreenCatalog) {
+        guard let deviceID, let index = catalog.rows.firstIndex(where: { $0.id == instance.id }) else { return }
+        controller.move(instance.id, to: index + delta, in: catalog, deviceID: deviceID)
     }
 
     private func screenEditorLink<Label: View>(
-        for instance: DeviceScreenInstance,
+        for instance: DeviceScreenInstance, catalog: DeviceScreenCatalog,
         @ViewBuilder label: () -> Label
     ) -> some View {
-        NavigationLink {
-            DeviceScreenInstanceEditorView(controller: controller, instance: instance)
-        } label: {
-            label()
-        }
+        // A Button inside Form can claim the touch before the hold fires.
+        label()
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard let deviceID else { return }
+                selection = DeviceScreenSelection(instance: instance, catalog: catalog, deviceID: deviceID)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
     }
 
     private func screenLabel(
@@ -164,10 +218,27 @@ struct ConfigurableDeviceScreensSettingsSection: View {
         }
     }
 
-    private func screenToggle(for instance: DeviceScreenInstance) -> some View {
-        Toggle("Show \(instance.name)", isOn: enabledBinding(for: instance))
-            .labelsHidden()
-            .disabled(instance.enabled && enabledInstanceCount == 1)
+    private func screenToggle(for instance: DeviceScreenInstance, catalog: DeviceScreenCatalog,
+                              stored: Bool) -> some View {
+        Toggle("Show \(instance.name)", isOn: Binding(
+            get: { instance.enabled },
+            set: { enabled in
+                if stored {
+                    controller.setEnabled(enabled, instanceID: instance.id)
+                } else if let deviceID {
+                    var screen = instance
+                    screen.enabled = enabled
+                    controller.insert(screen, in: catalog, deviceID: deviceID)
+                }
+            }
+        ))
+        .labelsHidden()
+        .fixedSize()
+        .frame(minHeight: 44)
+        .disabled(instance.enabled && catalog.source.instances.filter(\.enabled).count == 1)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(positions.space)) } action: {
+            positions.rows.switches[instance.id] = $0
+        }
     }
 
     @ViewBuilder
@@ -248,25 +319,6 @@ struct ConfigurableDeviceScreensSettingsSection: View {
         }
     }
 
-    private func canAdd(to document: DeviceScreenConfigurationDocument) -> Bool {
-        guard let capabilities = controller.capabilities else { return false }
-        return document.instances.count < Int(capabilities.maximumInstances)
-    }
-
-    private var enabledInstanceCount: Int {
-        controller.draft?.instances.filter(\.enabled).count ?? 0
-    }
-
-    private func enabledBinding(for instance: DeviceScreenInstance) -> Binding<Bool> {
-        Binding(
-            get: {
-                controller.draft?.instances.first(where: { $0.id == instance.id })?.enabled
-                    ?? instance.enabled
-            },
-            set: { controller.setEnabled($0, instanceID: instance.id) }
-        )
-    }
-
     private func icon(for type: ConfiguredDeviceScreenType) -> String {
         switch type {
         case .map: return "map"
@@ -285,102 +337,149 @@ struct ConfigurableDeviceScreensSettingsSection: View {
     }
 }
 
-// Form owns the system drop interaction. Track the grid's visible tiles for
-// its own long-press gesture without invalidating the view during a scroll.
-private final class DeviceScreenGridPositions {
-    var frames: [UInt32: CGRect] = [:]
-
-    func screen(at point: CGPoint) -> UInt32? {
-        frames.first(where: { $0.value.contains(point) })?.key
-    }
+private final class ScreenPositions {
+    let space = UUID()
+    var rows = DeviceScreenRowGeometry()
 }
 
-// The stable Settings root owns presentation; the sheet dismisses only itself.
-struct AddDeviceScreenSheet: View {
-    @EnvironmentObject private var bleManager: BLEManager
-    @Environment(\.dismiss) private var dismiss
-    @ObservedObject var controller: DeviceScreenConfigurationController
-    @State private var errorMessage: String?
+/// A single recognizer on the Form lets the finger stay down while the
+/// original tile changes rows. UIKit cancels the link on recognition and
+/// lets ordinary scrolling win if the rider moves before the hold completes.
+private struct ScreenHoldGesture: UIViewRepresentable {
+    let touched: (CGPoint) -> UInt32?
+    let canBegin: (UInt32, CGPoint) -> Bool
+    let began: (UInt32, CGPoint) -> Void
+    let changed: (CGPoint) -> Void
+    let finished: (Bool) -> Void
 
-    var body: some View {
-        NavigationStack {
-            List {
-                if let errorMessage {
-                    Text(errorMessage).foregroundStyle(.red)
+    func makeUIView(context: Context) -> Anchor { Anchor() }
+    func updateUIView(_ view: Anchor, context: Context) { view.actions = self }
+    static func dismantleUIView(_ view: Anchor, coordinator: ()) { view.detach() }
+
+    final class Anchor: UIView, UIGestureRecognizerDelegate {
+        var actions: ScreenHoldGesture?
+        private var touchedRow: UInt32?
+        private var displayLink: CADisplayLink?
+        private lazy var hold: UILongPressGestureRecognizer = {
+            let press = UILongPressGestureRecognizer(target: self, action: #selector(handle))
+            press.minimumPressDuration = 0.35
+            press.delegate = self
+            return press
+        }()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            detach()
+            guard window != nil else { return }
+            var parent = superview
+            while let view = parent {
+                if let scroll = view as? UIScrollView {
+                    scroll.addGestureRecognizer(hold)
+                    break
                 }
-                if bleManager.supportsTerrainExperiments {
-                    terrainButton("3D Terrain", type: .map)
-                        .accessibilityIdentifier("device-screen-add-terrain-3d")
-                }
-                if bleManager.supportsNavigation3DTerrain,
-                   controller.capabilities?.supports(.mapPlusNavigation) == true {
-                    terrainButton("3D Terrain + Navigation", type: .mapPlusNavigation)
-                        .accessibilityIdentifier("device-screen-add-terrain-3d-navigation")
-                }
-                ForEach(supportedScreenTypes) { type in
-                    Button(type.displayTitle) {
-                        do {
-                            try controller.add(
-                                type: type,
-                                after: controller.draft?.instances.last?.id
-                            )
-                            dismiss()
-                        } catch {
-                            errorMessage = String(describing: error)
-                        }
-                    }
-                    .disabled(controller.draft == nil)
-                    .accessibilityIdentifier("device-screen-add-type-\(type.rawValue)")
-                }
-            }
-            .navigationTitle("Add Screen")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
+                parent = view.superview
             }
         }
-    }
 
-    private func terrainButton(_ title: LocalizedStringKey, type: ConfiguredDeviceScreenType) -> some View {
-        Button(title) {
-            do {
-                try controller.add3DTerrainScreen(type: type)
-                dismiss()
-            } catch {
-                errorMessage = String(describing: error)
+        func detach() {
+            displayLink?.invalidate()
+            displayLink = nil
+            hold.view?.removeGestureRecognizer(hold)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            // A second finger would move the point the drag follows.
+            guard gestureRecognizer.numberOfTouches == 0 else { return false }
+            let point = touch.location(in: self)
+            touchedRow = bounds.contains(point) ? actions?.touched(point) : nil
+            return touchedRow != nil
+        }
+
+        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard gestureRecognizer === hold else {
+                return super.gestureRecognizerShouldBegin(gestureRecognizer)
+            }
+            guard let touchedRow else { return false }
+            return actions?.canBegin(touchedRow, gestureRecognizer.location(in: self)) == true
+        }
+
+        @objc private func handle() {
+            let point = hold.location(in: self)
+            switch hold.state {
+            case .began:
+                guard let touchedRow else { return }
+                actions?.began(touchedRow, point)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                displayLink = CADisplayLink(target: self, selector: #selector(scrollAtEdge))
+                displayLink?.add(to: .main, forMode: .common)
+            case .changed:
+                actions?.changed(point)
+            case .ended, .failed, .cancelled:
+                displayLink?.invalidate()
+                displayLink = nil
+                actions?.finished(hold.state == .ended)
+            default: break
             }
         }
-        .disabled(controller.draft == nil)
-    }
 
-    private var supportedScreenTypes: [ConfiguredDeviceScreenType] {
-        controller.capabilities?.addableScreenTypes ?? []
+        @objc private func scrollAtEdge(_ link: CADisplayLink) {
+            guard let scroll = hold.view as? UIScrollView else { return }
+            let inset = scroll.adjustedContentInset
+            let visible = scroll.bounds.inset(by: inset)
+            let y = hold.location(in: scroll).y
+            let distance = min(0, y - visible.minY - 56) + max(0, y - visible.maxY + 56)
+            guard distance != 0 else { return }
+            let section = convert(bounds, to: scroll)
+            let step = max(-1, min(1, distance / 56)) * 360 * (link.targetTimestamp - link.timestamp)
+            let delta = step < 0 ? max(step, min(0, section.minY - visible.minY))
+                                 : min(step, max(0, section.maxY - visible.maxY))
+            guard delta != 0 else { return }
+            scroll.contentOffset.y += delta
+            actions?.changed(hold.location(in: self))
+        }
     }
 }
 
 private struct DeviceScreenInstanceEditorView: View {
-    @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var bleManager: BLEManager
     @ObservedObject var controller: DeviceScreenConfigurationController
     private let initialInstance: DeviceScreenInstance
     @State private var waitingForMusicRemoval = false
 
-    init(
-        controller: DeviceScreenConfigurationController,
-        instance: DeviceScreenInstance
-    ) {
+    private let catalog: DeviceScreenCatalog
+    private let deviceID: String
+    private let close: () -> Void
+
+    init(controller: DeviceScreenConfigurationController, instance: DeviceScreenInstance,
+         catalog: DeviceScreenCatalog, deviceID: String, close: @escaping () -> Void) {
         self.controller = controller
         initialInstance = instance
+        self.catalog = catalog
+        self.deviceID = deviceID
+        self.close = close
+    }
+
+    // Look the screen up on every use. The draft can be replaced while the
+    // editor is open.
+    private var target: DeviceScreenEditTarget {
+        controller.editTarget(for: initialInstance, in: catalog, deviceID: deviceID)
+    }
+
+    private var stored: Bool {
+        controller.draft?.instances.contains { $0.id == instance.id && $0.type == instance.type } == true
+    }
+
+    private func update(_ edited: DeviceScreenInstance) {
+        guard deviceID == bleManager.activeDeviceID else { return }
+        controller.edit(edited, in: catalog, deviceID: deviceID)
     }
 
     private var instance: DeviceScreenInstance {
-        controller.draft?.instances.first(where: { $0.id == initialInstance.id })
-            ?? initialInstance
+        target.screen ?? initialInstance
     }
 
     private var instanceBinding: Binding<DeviceScreenInstance> {
-        Binding(get: { instance }, set: { controller.update(instance: $0) })
+        Binding(get: { instance }, set: { update($0) })
     }
 
     var body: some View {
@@ -454,36 +553,50 @@ private struct DeviceScreenInstanceEditorView: View {
                 }
             }
 
-            Section {
-                Button("Duplicate Screen") {
-                    try? controller.duplicate(instanceID: instance.id)
-                }
-                .disabled(!canDuplicate)
-                Button("Delete Screen", role: .destructive) {
-                    if removesLastMusic && bleManager.linkStatus?.bond != BicinoLinkStatusV1.Bond.none {
-                        waitingForMusicRemoval = true
-                        bleManager.changeMusicBond(.retire)
-                        return
+            if stored {
+                Section {
+                    Button("Duplicate Screen") {
+                        try? controller.duplicate(instanceID: instance.id)
                     }
-                    controller.remove(instanceID: instance.id)
-                    dismiss()
+                    .disabled(!canDuplicate)
+                    Button("Delete Screen", role: .destructive) {
+                        if removesLastMusic && bleManager.linkStatus?.bond != BicinoLinkStatusV1.Bond.none {
+                            waitingForMusicRemoval = true
+                            bleManager.changeMusicBond(.retire)
+                            return
+                        }
+                        controller.remove(instanceID: instance.id)
+                        close()
+                    }
+                    .disabled(!canDelete || (removesLastMusic && (bleManager.linkStatus == nil ||
+                        bleManager.linkStatus?.bond == .retiring || bleManager.watchLeadsRide)))
                 }
-                .disabled(!canDelete || (removesLastMusic && (bleManager.linkStatus == nil ||
-                    bleManager.linkStatus?.bond == .retiring || bleManager.watchLeadsRide)))
             }
         }
-        .onAppear { if removesLastMusic { bleManager.refreshLinkStatus() } }
-        .onChange(of: bleManager.linkStatus) { status in
-            guard waitingForMusicRemoval, let status else { return }
-            if status.bond == .none && removesLastMusic && canDelete {
-                controller.remove(instanceID: instance.id)
-                dismiss()
-            } else if status.bond != .retiring {
-                waitingForMusicRemoval = false
-            }
+        .onAppear {
+            if removesLastMusic { bleManager.refreshLinkStatus() }
+            if target == .gone { close() }
         }
+        .onChange(of: target) { target in
+            if target == .gone { close() }
+            finishMusicRemoval()
+        }
+        .onChange(of: bleManager.linkStatus) { _ in finishMusicRemoval() }
+        .disabled(bleManager.activeDeviceID != deviceID || !target.isEditable)
         .navigationTitle(instance.name)
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// Unpairing can drop the connection. Wait for the device's settings
+    /// before deleting, so that an older copy isn't written back.
+    private func finishMusicRemoval() {
+        guard waitingForMusicRemoval, target.isEditable, let status = bleManager.linkStatus else { return }
+        if status.bond == .none && removesLastMusic && canDelete {
+            controller.remove(instanceID: instance.id)
+            close()
+        } else if status.bond != .retiring {
+            waitingForMusicRemoval = false
+        }
     }
 
     private var removesLastMusic: Bool {
@@ -519,7 +632,7 @@ private struct DeviceScreenInstanceEditorView: View {
             set: { profile in
                 var updated = instance
                 updated.mapProfile = profile
-                controller.update(instance: updated)
+                update(updated)
             }
         )
     }
@@ -530,7 +643,7 @@ private struct DeviceScreenInstanceEditorView: View {
             set: { layout in
                 var updated = instance
                 updated.rideStatsLayout = layout
-                controller.update(instance: updated)
+                update(updated)
             }
         )
     }

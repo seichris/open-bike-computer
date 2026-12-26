@@ -4,13 +4,9 @@
 
 #include "../board/board_power_key.hpp"
 
-// PWR_KEY_DEEP_SLEEP_WAKE is the hardware gate of this feature: a profile
-// that does not define it to 1 keeps BOOT as the only deep-sleep wake input
-// and compiles none of the wake paths. Until a board passes its physical
-// acceptance (hardware/README.md, "PWR key wake from deep sleep") only its
-// developer *_PWR_WAKE_TEST profile sets the flag;
-// tools/tests/test_firmware_profile_config.py keeps it out of every other
-// profile.
+// PlatformIO enables this per board and profile. Unspecified profiles
+// and the BOOT-only battery control compile out the additional wake path.
+// BOOT stays available even if the PWR path cannot be armed.
 #ifndef PWR_KEY_DEEP_SLEEP_WAKE
 #define PWR_KEY_DEEP_SLEEP_WAKE 0
 #endif

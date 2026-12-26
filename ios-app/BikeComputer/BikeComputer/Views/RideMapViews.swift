@@ -24,6 +24,7 @@ struct RideMapThumbnail: View {
     @EnvironmentObject private var maps: RideMapStore
     @Environment(\.scenePhase) private var phase
     let ride: StravaRideUploadCandidate
+    let layout: SettingsCollectionLayout
     let open: () -> Void
     @State private var photo: SavedRoutePhoto?
 
@@ -35,20 +36,22 @@ struct RideMapThumbnail: View {
     }
 
     var body: some View {
-        let size = SavedRoutePhotoKind.thumbnail.size
+        let kind: SavedRoutePhotoKind = layout == .grid ? .grid : .thumbnail
+        let size = kind.size
         Button(action: open) {
-            ZStack {
-                Color(uiColor: .secondarySystemFill)
-                if phase != .background, let photo = photo ?? maps.cachedThumbnail(ride.workoutID) {
-                    Image(decorative: photo.image, scale: photo.scale).resizable().scaledToFill()
-                } else {
-                    Image(systemName: "map").foregroundStyle(.secondary)
+            Color(uiColor: .secondarySystemFill)
+                .aspectRatio(size.width / size.height, contentMode: .fit)
+                .frame(width: layout == .grid ? nil : size.width)
+                .overlay {
+                    if phase != .background, let photo = photo ?? maps.cachedThumbnail(ride.workoutID, kind: kind) {
+                        Image(decorative: photo.image, scale: photo.scale).resizable().scaledToFill()
+                    } else {
+                        Image(systemName: "map").foregroundStyle(.secondary)
+                    }
                 }
-            }
-            .frame(width: size.width, height: size.height)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Ride Map")
@@ -59,7 +62,7 @@ struct RideMapThumbnail: View {
             attempt: maps.attempts[ride.workoutID, default: 0]
         )) {
             guard phase != .background else { photo = nil; return }
-            let result = await maps.thumbnail(for: ride)
+            let result = await maps.thumbnail(for: ride, kind: kind)
             if !Task.isCancelled, let result { photo = result }
         }
     }

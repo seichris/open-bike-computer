@@ -31,6 +31,18 @@ int main(int argc, char **argv) {
   }
   assert(initialize(mapRenderSettings));
   Document document = activeSnapshot().document;
+  const auto duplicateIndex = document.instanceCount;
+  assert(document.instanceCount == (MUSIC_SCREEN_ENABLED ? 7 : 6));
+  assert(document.defaultInstanceID == 4);
+  assert(document.instances[5].type == ScreenType::Clock);
+  if (MUSIC_SCREEN_ENABLED)
+    assert(document.instances[6].type == ScreenType::Music);
+  for (uint8_t i = 0; i < document.instanceCount; ++i) {
+    const auto &screen = document.instances[i];
+    assert(screen.enabled && screen.id == static_cast<uint32_t>(screen.type) + 1);
+    assert(screen.type != ScreenType::Speed && screen.type != ScreenType::PowerCadence &&
+           screen.type != ScreenType::Elevation);
+  }
   document.instances[0].mapProfile.visibilityMask &= ~(1UL << 8);
   document.instances[0].mapProfile.visibilityMask |=
       map_profile_protocol::VISIBILITY_CONTOURS;
@@ -82,9 +94,9 @@ int main(int argc, char **argv) {
     assert(activeSnapshot().revision == revision);
     assert(activeSnapshot().document.instanceCount == document.instanceCount);
     assert(activeSnapshot().document.defaultInstanceID == duplicate.id);
-    assert(activeSnapshot().document.instances[5].mapProfile.zoomLevel == 5);
-    assert(!activeSnapshot().document.instances[6].enabled);
-    assert((activeSnapshot().document.instances[5].mapProfile.visibilityMask & (1u << 17)) == 0);
+    assert(activeSnapshot().document.instances[duplicateIndex].mapProfile.zoomLevel == 5);
+    assert(!activeSnapshot().document.instances[duplicateIndex + 1].enabled);
+    assert((activeSnapshot().document.instances[duplicateIndex].mapProfile.visibilityMask & (1u << 17)) == 0);
     ready = false;
     assert(initialize(mapRenderSettings)); // migration is durable, not repeated
     assert(activeSnapshot().revision == revision);
@@ -123,8 +135,8 @@ int main(int argc, char **argv) {
         // The Nearby runtime keeps the screen. Only the patched type is
         // checked: its slot still carries the Map default's legacy digest.
         assert(restored.instanceCount == document.instanceCount);
-        assert(restored.instances[5].id == duplicate.id &&
-               restored.instances[5].type == ScreenType::Nearby);
+        assert(restored.instances[duplicateIndex].id == duplicate.id &&
+               restored.instances[duplicateIndex].type == ScreenType::Nearby);
         continue;
       }
       assert(activeSnapshot().revision == revision);
@@ -160,14 +172,14 @@ int main(int argc, char **argv) {
     assert(processLegacySettings(mapRenderSettings, 400));
     assert(activeSnapshot().document.instances[2].mapProfile.zoomLevel == 3);
     assert(activeSnapshot().document.instances[2].mapProfile.rotationMode == 1);
-    assert(activeSnapshot().document.instances[5].mapProfile.zoomLevel == 5);
-    assert(!activeSnapshot().document.instances[6].enabled);
+    assert(activeSnapshot().document.instances[duplicateIndex].mapProfile.zoomLevel == 5);
+    assert(!activeSnapshot().document.instances[duplicateIndex + 1].enabled);
     assert(activeSnapshot().document.defaultInstanceID == duplicate.id);
     assert((activeSnapshot().document.instances[0].mapProfile.visibilityMask &
             (1UL << 8)) == 0);
     noteLegacySettingsChanged(500, 13);
     assert(processLegacySettings(mapRenderSettings, 800));
-    assert(activeSnapshot().document.instances[6].enabled);
+    assert(activeSnapshot().document.instances[duplicateIndex + 1].enabled);
     assert(activeSnapshot().document.defaultInstanceID == duplicate.id);
   } else {
     // A rename must not replace the visible duplicate's render-time settings.
@@ -184,5 +196,17 @@ int main(int argc, char **argv) {
     assert(commit(3, activeSnapshot().revision, bytes.data(), length).result ==
            CommitResult::PersistenceFailed);
     assert(mapRenderSettings.mapStyle.zoomLevel == 5);
+
+    // An owner who hides Clock and removes Music keeps that choice on reboot.
+    preferences_test::failPutKey.clear();
+    document = makeMigratedDocument(MapRenderSettings{});
+    document.instances[5].enabled = false;
+    document.instanceCount = 6;
+    length = encodeDocument(document, bytes.data(), bytes.size());
+    assert(commit(4, activeSnapshot().revision, bytes.data(), length).published);
+    ready = false;
+    assert(initialize(mapRenderSettings));
+    const auto restored = activeSnapshot().document;
+    assert(restored.instanceCount == 6 && !restored.instances[5].enabled);
   }
 }
