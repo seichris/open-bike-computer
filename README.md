@@ -224,10 +224,10 @@ Ideas and feature requests are welcome, too! [Open an issue here](https://github
 
 | Waveshare ESP32-S3 board | Display | GPS source |
 | --- | --- | --- |
-| <img src="https://www.waveshare.com/media/catalog/product/cache/1/thumbnail/122x122/9df78eab33525d08d6e5fb8d27136e95/e/s/esp32-s3-touch-amoled-1.75-1_2.jpg" width="100" alt="Round AMOLED display"><br>[Touch AMOLED 1.75″](hardware/README.md#esp32-s3-touch-amoled-175) | Round, 466 × 466 | iPhone |
-| <img src="https://www.waveshare.com/media/catalog/product/cache/1/thumbnail/122x122/9df78eab33525d08d6e5fb8d27136e95/e/s/esp32-s3-touch-amoled-2.06-1.jpg" width="100" alt="Rectangular AMOLED display with strap"><br>[Touch AMOLED 2.06″](hardware/README.md#esp32-s3-touch-amoled-206) | Rectangular, 410 × 502 | iPhone |
+| <img src="https://www.waveshare.com/media/catalog/product/cache/1/thumbnail/122x122/9df78eab33525d08d6e5fb8d27136e95/e/s/esp32-s3-touch-amoled-1.75-1_2.jpg" width="100" alt="Round AMOLED display"><br>[Touch AMOLED 1.75″](hardware/README.md#esp32-s3-touch-amoled-175) | Round, 466 × 466 | iPhone / Apple Watch |
+| <img src="https://www.waveshare.com/media/catalog/product/cache/1/thumbnail/122x122/9df78eab33525d08d6e5fb8d27136e95/e/s/esp32-s3-touch-amoled-2.06-1.jpg" width="100" alt="Rectangular AMOLED display with strap"><br>[Touch AMOLED 2.06″](hardware/README.md#esp32-s3-touch-amoled-206) | Rectangular, 410 × 502 | iPhone / Apple Watch |
 | <img src="https://www.waveshare.com/media/catalog/product/cache/1/thumbnail/122x122/9df78eab33525d08d6e5fb8d27136e95/e/s/esp32-s3-touch-amoled-1.75-g-3.jpg" width="100" alt="Back of the 1.75-G with its GNSS antenna"><br>[Touch AMOLED 1.75-G](hardware/waveshare-amoled-175-gnss.md) (experimental) | Round, 466 × 466 | Onboard GNSS with iPhone fallback |
-| <img src="https://www.waveshare.com/media/catalog/product/cache/1/thumbnail/122x122/9df78eab33525d08d6e5fb8d27136e95/e/s/esp32-s3-epaper-3.97-1_1.jpg" width="100" alt="3.97-inch e-paper display"><br>[ePaper 3.97″](hardware/waveshare-epaper-397.md) (experimental) | Rectangular, 480 × 800 | iPhone |
+| <img src="https://www.waveshare.com/media/catalog/product/cache/1/thumbnail/122x122/9df78eab33525d08d6e5fb8d27136e95/e/s/esp32-s3-epaper-3.97-1_1.jpg" width="100" alt="3.97-inch e-paper display"><br>[ePaper 3.97″](hardware/waveshare-epaper-397.md) (experimental) | Rectangular, 480 × 800 | iPhone / Apple Watch |
 
 Each firmware build selects a [board definition](esp32/lib/board/boards/) for its
 pins, display, and peripherals. The 2.06″ shares the 1.75″ display driver, while
