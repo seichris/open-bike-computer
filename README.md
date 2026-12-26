@@ -220,15 +220,19 @@ Ideas and feature requests are welcome, too! [Open an issue here](https://github
 | [Protocol](protocol/) | Defines shared ride messages and test data for the app and firmware. |
 | [Documentation](docs/) | Covers the [Bluetooth protocol](docs/ble-protocol.md), map formats, and development workflows. |
 
-### Porting to another ESP32-S3 board
+### Supported devices
+
+| Waveshare ESP32-S3 board | Display | GPS source | Firmware |
+| --- | --- | --- | --- |
+| [Touch AMOLED 1.75″](hardware/README.md#esp32-s3-touch-amoled-175) | Round, 466 × 466 | iPhone | Production |
+| [Touch AMOLED 2.06″](hardware/README.md#esp32-s3-touch-amoled-206) | Rectangular, 410 × 502 | iPhone | Production |
+| [Touch AMOLED 1.75-G](hardware/waveshare-amoled-175-gnss.md) | Round, 466 × 466 | Onboard GNSS with iPhone fallback | Experimental |
+| [ePaper 3.97″](hardware/waveshare-epaper-397.md) | Rectangular, 480 × 800 | iPhone | Experimental |
 
 Each firmware build selects a [board definition](esp32/lib/board/boards/) for its
-pins, display, and peripherals. The [rectangular 2.06″](esp32/lib/board/boards/waveshare_amoled_206.hpp)
-reuses the round 1.75″ model’s display driver. The [experimental 1.75-G](hardware/waveshare-amoled-175-gnss.md)
-adds a GNSS receiver and uses the iPhone’s position when it lacks a fresh fix.
-
-New chips may need drivers. Each board gets its own firmware image and hardware
-tests. See [#1190](https://github.com/seichris/open-bike-computer/issues/1190) for proposed boards with portrait displays and GPS.
+pins, display, and peripherals. The 2.06″ shares the 1.75″ display driver, while
+the 1.75-G adds a GNSS receiver to the round design. See [#1190](https://github.com/seichris/open-bike-computer/issues/1190)
+for proposed boards with portrait displays and GPS.
 
 ## License
 
