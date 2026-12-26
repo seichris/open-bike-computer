@@ -13,7 +13,6 @@ import MapKit
 import WebKit
 
 private enum SettingsSheetDestination: Identifiable, Equatable {
-    case addDeviceScreen
     case stravaRouteImport
     case stravaUploadOptions
     case stravaAccount
@@ -25,8 +24,6 @@ private enum SettingsSheetDestination: Identifiable, Equatable {
 
     var id: String {
         switch self {
-        case .addDeviceScreen:
-            return "add-device-screen"
         case .komootRouteImport: return "komoot-route-import"
         case .stravaUploadOptions: return "strava-upload-options"
         case .stravaAccount: return "strava-account"
@@ -97,6 +94,7 @@ struct SettingsView: View {
     // and controls, including the upload settings button in Rides.
     private let sectionAnchor = UnitPoint(x: 0.5, y: 0.12)
     @State private var showsAccount = false
+    @State private var screenSelection: DeviceScreenSelection?
     @State private var bikeRouteElevationCredits: [String] = []
     let locationAuthorizationStatus: CLAuthorizationStatus
     let locationAccuracyAuthorization: CLAccuracyAuthorization
@@ -231,13 +229,11 @@ struct SettingsView: View {
                 if showsDeviceScreens {
                     if bleManager.supportsScreenConfiguration {
                         ConfigurableDeviceScreensSettingsSection(
+                            selection: $screenSelection,
                             controller: bleManager
                                 .deviceScreenConfigurationController,
                             layout: $collectionLayout,
-                            deviceID: bleManager.activeDeviceID,
-                            onAddScreen: {
-                                presentedSheet = .addDeviceScreen
-                            }
+                            deviceID: bleManager.activeDeviceID
                         )
                         .id(SettingsDestination.screens.id)
                     } else {
@@ -280,6 +276,7 @@ struct SettingsView: View {
                 .id(SettingsDestination.routes.id)
 
                 StravaRidesSection(
+                    layout: collectionLayout,
                     showMap: { presentedSheet = .rideMap($0) },
                     showOptions: { presentedSheet = .stravaUploadOptions },
                     showConnection: { presentedSheet = .stravaAccount }
@@ -378,6 +375,8 @@ struct SettingsView: View {
                 proxy.scrollTo(SettingsDestination.maps.id, anchor: sectionAnchor)
             }
             .navigationBarTitleDisplayMode(.inline)
+            .deviceScreenEditor($screenSelection, controller: bleManager.deviceScreenConfigurationController)
+            .onChange(of: bleManager.activeDeviceID) { _ in screenSelection = nil }
             .navigationDestination(isPresented: $showsAccount) {
                 SocialHubView(store: social, routeLibrary: routeLibrary)
             }
@@ -441,10 +440,6 @@ struct SettingsView: View {
         for destination: SettingsSheetDestination
     ) -> some View {
         switch destination {
-        case .addDeviceScreen:
-            AddDeviceScreenSheet(
-                controller: bleManager.deviceScreenConfigurationController
-            )
         case .komootRouteImport:
             if let komootService {
                 KomootRouteImportView(service: komootService) { draft in
@@ -1370,8 +1365,6 @@ private struct SavedMapsDeviceControls: View {
                 Text(DeviceMapLibrary.errorDescription(library.error))
                     .font(.caption).foregroundColor(.secondary)
             }
-            Button("Refresh Saved Maps") { _ = bleManager.requestDeviceMapLibrary() }
-                .disabled(!bleManager.isNavigationReady)
         }
     }
 }
@@ -1472,19 +1465,27 @@ private struct SavedMapsSettingsSection: View {
             }
 
             if scope == .savedMaps {
-                Button {
-                    requestNewMapSelection()
-                } label: {
-                    Label("Download a new Map", systemImage: "rectangle.dashed")
+                if savedMapRows.isEmpty {
+                    Button(action: requestNewMapSelection) {
+                        Label("Download a new Map", systemImage: "rectangle.dashed")
+                    }
                 }
                 SavedMapsDeviceControls()
             }
         } header: {
             HStack {
                 Text(scope == .developerMaps ? "Development Maps" : "Saved Maps")
+                Spacer()
                 if showsLayoutPicker {
-                    Spacer()
                     SettingsCollectionLayoutPicker(layout: layout)
+                }
+                if scope == .savedMaps, !savedMapRows.isEmpty {
+                    Button(action: requestNewMapSelection) {
+                        Image(systemName: "plus").font(.body).frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Download a new Map")
+                    .accessibilityIdentifier("savedMaps.add")
                 }
             }
         }
@@ -1536,6 +1537,12 @@ private struct SavedMapsSettingsSection: View {
             manager.updateDeviceMapLibrary(bleManager.deviceMapLibrary)
             manager.reconcileLastTransfer(bleManager: bleManager)
             if bleManager.isNavigationReady {
+                // Requesting status normally suffices. Retry a failed SD
+                // inventory once on return, never in a status-update loop.
+                if scope == .savedMaps, let library = bleManager.deviceMapLibrary,
+                   !library.busy, !library.error.isEmpty {
+                    bleManager.requestDeviceMapLibrary()
+                }
                 bleManager.requestMapTransferStatus()
             }
         }
@@ -2701,10 +2708,6 @@ private struct DeviceScreensSettingsSection: View {
 
             }
             .disabled(!bleManager.supportsDeviceSettings || !bleManager.hasReceivedDeviceCapabilities)
-
-            Label("Add Screen", systemImage: "plus")
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("device-screen-add")
         } header: {
             HStack {
                 Text("Bicino Screens")
@@ -2713,9 +2716,9 @@ private struct DeviceScreensSettingsSection: View {
             }
         } footer: {
             if bleManager.hasReceivedDeviceCapabilities {
-                Text("Update Bicino firmware to add and reorder screens. \(mapStyleFooter)")
+                Text("Update Bicino firmware to reorder screens. \(mapStyleFooter)")
             } else {
-                Text("Connect Bicino to add or reorder screens.")
+                Text("Connect Bicino to edit screens.")
             }
         }
     }

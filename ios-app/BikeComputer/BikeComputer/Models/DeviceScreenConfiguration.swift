@@ -119,7 +119,7 @@ struct DeviceScreenConfigurationCapabilities: Equatable, Sendable {
         supportedScreenTypes & type.bit != 0
     }
 
-    /// Types the app offers in Add Screen: supported and not retired.
+    /// Supported, non-retired types available in the screen list.
     var addableScreenTypes: [ConfiguredDeviceScreenType] {
         ConfiguredDeviceScreenType.allCases.filter { supports($0) && !$0.isRetiredFromApp }
     }
@@ -528,6 +528,65 @@ struct DeviceScreenConfigurationDocument: Equatable, Codable, Sendable {
         } ?? instances.endIndex
         instances.insert(instance, at: insertionIndex)
         return id
+    }
+}
+
+/// Missing types are off in Settings. Reading the catalog must not change the
+/// device, consume slots, or recreate a Music screen the rider removed.
+struct DeviceScreenCatalog: Equatable {
+    let source: DeviceScreenConfigurationDocument
+    let rows: [DeviceScreenInstance]
+    let limit: Int
+
+    init(_ document: DeviceScreenConfigurationDocument,
+         capabilities: DeviceScreenConfigurationCapabilities,
+         terrain: Bool, navigationTerrain: Bool) {
+        source = document
+        limit = Int(capabilities.maximumInstances)
+        var screens = document.instances
+        func offer(_ type: ConfiguredDeviceScreenType, terrainPreset: Bool = false) {
+            let hasPreset = (type == .map && terrain) || (type == .mapPlusNavigation && navigationTerrain)
+            guard capabilities.supports(type), !screens.contains(where: {
+                $0.type == type && (!hasPreset || ($0.mapProfile?.shows3DTerrain == true) == terrainPreset)
+            }) else { return }
+            // Stable preview identities in the app namespace. Never alias a
+            // stored instance, including duplicates with user-defined names.
+            var id = 0x8000_0000 | UInt32(type.rawValue) | (terrainPreset ? 0x100 : 0)
+            while screens.contains(where: { $0.id == id }) { id += 0x200 }
+            var screen = DeviceScreenInstance.defaults(id: id, type: type)
+            screen.enabled = false
+            if terrainPreset {
+                screen.name = type == .map ? "3D Terrain" : "3D Terrain + Navigation"
+                screen.mapProfile?.visibilityMask &= ~(DeviceScreenMapProfile.poiVisibilityMask |
+                    DeviceScreenMapProfile.roadVisibilityMask | DeviceScreenMapProfile.contoursVisibilityMask)
+                screen.mapProfile?.shows3DTerrain = true
+                screen.mapProfile?.labelDensity = 0
+            }
+            screen.name = String(screen.name.prefix(Int(capabilities.maximumNameBytes)))
+            screen.mapProfile = screen.mapProfile?.supported(by: capabilities)
+            screens.append(screen)
+        }
+        for type in capabilities.addableScreenTypes { offer(type) }
+        if terrain { offer(.map, terrainPreset: true) }
+        if navigationTerrain { offer(.mapPlusNavigation, terrainPreset: true) }
+        rows = screens
+    }
+
+    /// Keep a disabled screen's position if the rider moves it, or moves
+    /// another screen past it. Leave the untouched tail out of the BLE write.
+    func moving(_ id: UInt32, to index: Int) -> DeviceScreenConfigurationDocument? {
+        guard rows.indices.contains(index), index < limit,
+              let start = rows.firstIndex(where: { $0.id == id }), start != index,
+              start < limit || source.instances.count < limit else { return nil }
+        var result = source
+        var ordered = rows
+        ordered.insert(ordered.remove(at: start), at: index)
+        let stored = Set(source.instances.map(\.id))
+        guard let last = ordered.lastIndex(where: { stored.contains($0.id) || $0.id == id }),
+              last < limit else { return nil }
+        result.instances = Array(ordered[...last])
+        result.useFirstEnabledAsDefault()
+        return result
     }
 }
 

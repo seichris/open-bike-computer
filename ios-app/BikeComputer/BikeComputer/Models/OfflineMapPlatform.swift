@@ -1948,7 +1948,7 @@ nonisolated struct DeviceMapLibrary: Codable, Equatable, Sendable {
         case "library_operation_pending":
             return String(localized: "A map installation on your Bicino is still pending. Resume it, or cancel the map installation, then try again.")
         case "library_policy_write":
-            return String(localized: "Your Bicino could not save the map choice yet. It keeps the choice and retries; refresh to check.")
+            return String(localized: "Your Bicino could not save the map choice yet. It will try again automatically.")
         case "library_owner":
             return String(localized: "Your Bicino is busy with another map task and updates its saved maps when it finishes. If this does not clear, restart your Bicino.")
         case "stream_settle_previous":
@@ -1958,7 +1958,7 @@ nonisolated struct DeviceMapLibrary: Codable, Equatable, Sendable {
         case "library_storage_unavailable":
             return String(localized: "Your Bicino has no usable microSD card, so it cannot show or store maps. Insert or reseat the card, then restart your Bicino.")
         default:
-            return String(localized: "Could not update the device maps. Refresh and try again.")
+            return String(localized: "Could not update the device maps. Reopen Saved Maps to try again.")
         }
     }
     /// Device upload refusals that need an SD-library action rather than a resume.

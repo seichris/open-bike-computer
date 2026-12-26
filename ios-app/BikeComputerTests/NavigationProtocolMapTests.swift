@@ -4453,29 +4453,27 @@ extension NavigationProtocolTests {
             "Saved Routes requests presentation without owning a transient sheet"
         )
         assert(
-            settingsSource.contains("presentedSheet = .addDeviceScreen") &&
-                settingsSource.contains("case .addDeviceScreen:") &&
-                settingsSource.contains("AddDeviceScreenSheet(") &&
-                screensSource.contains("let onAddScreen: () -> Void") &&
-                screensSource.contains("onAddScreen()") &&
-                !screensSource.contains(".sheet(") &&
-                screensSource.contains("Button(\"Cancel\") { dismiss() }"),
-            "Add Screen is routed from the stable Settings presenter and dismisses only its own sheet"
+            !settingsSource.contains("addDeviceScreen") &&
+                !screensSource.contains("Add Screen") &&
+                screensSource.contains("DeviceScreenCatalog(") &&
+                screensSource.contains("Touch and hold to reorder.") &&
+                screensSource.contains("ScreenHoldGesture(") &&
+                screensSource.contains("!positions.onSwitch") &&
+                screensSource.contains("let rows = preview(catalog)"),
+            "The screen catalog supports direct reorder outside switches, without Add Screen"
         )
-        let statusFollowsAddScreen: Bool
-        if let addScreenMarker = screensSource.range(of: "device-screen-add"),
-           let statusMarker = screensSource.range(
-               of: "statusContent",
-               range: addScreenMarker.upperBound..<screensSource.endIndex
-           ) {
-            statusFollowsAddScreen = addScreenMarker.lowerBound < statusMarker.lowerBound
-        } else {
-            statusFollowsAddScreen = false
-        }
+        assert(
+            !settingsSource.contains("Refresh Saved Maps") &&
+                settingsSource.contains("scope == .savedMaps, !savedMapRows.isEmpty") &&
+                settingsSource.contains("savedMaps.add") &&
+                routesSource.contains("savedRoutes.add") &&
+                routesSource.components(separatedBy: "routeActions").count == 4 &&
+                settingsSource.contains("StravaRidesSection(\n                    layout: collectionLayout"),
+            "Nonempty maps and routes have header actions, routes retain the footer, and rides share layout"
+        )
         assert(
             !screensSource.contains("Reorder Screens") &&
                 !screensSource.contains("Done Reordering") &&
-                screensSource.contains(".onMove(perform: controller.move)") &&
                 !screensSource.contains("Button(\"Save to Bicino\")") &&
                 !screensSource.contains("Button(\"Cancel Changes\"") &&
                 screensSource.contains("Text(\"Bicino Screens\")") &&
@@ -4486,10 +4484,9 @@ extension NavigationProtocolTests {
                 screensSource.contains("Text(\"Saving changes\")") &&
                 screensSource.contains("Saved to Bicino") &&
                 screensSource.contains("2_000_000_000") &&
-                statusFollowsAddScreen &&
                 !screensSource.contains("Button(\"Save to Bike Computer\")") &&
                 !screensSource.contains(".disabled(!controller.canSave)"),
-            "Bicino screen actions autosave with transient feedback below Add Screen"
+            "Bicino screen actions autosave with transient feedback below the catalog"
         )
         assert(
             screensSource.contains("Text(\"Preferred\").tag(UInt8(1))") &&

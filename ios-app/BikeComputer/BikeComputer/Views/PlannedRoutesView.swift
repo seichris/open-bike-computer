@@ -81,45 +81,7 @@ struct SavedRoutesSettingsSection: View {
                 }
             }
 
-            Button {
-                finishRenaming()
-                focusedRouteID = nil
-                onCreateRoute()
-            } label: {
-                Label("Create a Route", systemImage: "arrow.triangle.turn.up.right.diamond")
-            }
-            .disabled(mapAction?.isNavigationActive == true)
-            .accessibilityIdentifier("saveOnlineRoute")
-            .accessibilityHint("Plans a route through a start, stops and a destination on the map, then saves it on this iPhone")
-
-            Button {
-                finishRenaming()
-                focusedRouteID = nil
-                isImportingGPX = true
-            } label: {
-                Label("Import GPX", systemImage: "square.and.arrow.down")
-            }
-
-            if komootService != nil {
-                Button {
-                    finishRenaming()
-                    focusedRouteID = nil
-                    onImportFromKomoot()
-                } label: {
-                    routeImportLabel("Import from Komoot", logo: "KomootImportLogo")
-                }
-            }
-
-            if stravaCoordinator.shouldShowManagement {
-                Button {
-                    finishRenaming()
-                    focusedRouteID = nil
-                    stravaCoordinator.clearError()
-                    onImportFromStrava()
-                } label: {
-                    routeImportLabel("Import from Strava", logo: "StravaImportLogo")
-                }
-            }
+            routeActions
 
             if let importFeedback {
                 Label(importFeedback, systemImage: "checkmark.circle")
@@ -133,7 +95,17 @@ struct SavedRoutesSettingsSection: View {
                     .foregroundStyle(.red)
             }
         } header: {
-            Text("Saved Routes")
+            HStack {
+                Text("Saved Routes")
+                Spacer()
+                Menu {
+                    routeActions
+                } label: {
+                    Image(systemName: "plus").font(.body).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Add Route")
+                .accessibilityIdentifier("savedRoutes.add")
+            }
         } footer: {
             Text("Create a route or preview a saved route. Watch-supported routes are queued automatically.")
         }
@@ -163,6 +135,49 @@ struct SavedRoutesSettingsSection: View {
             allowsMultipleSelection: false
         ) { result in
             importGPX(result)
+        }
+    }
+
+    @ViewBuilder
+    private var routeActions: some View {
+        Button {
+            finishRenaming()
+            focusedRouteID = nil
+            onCreateRoute()
+        } label: {
+            Label("Create a Route", systemImage: "arrow.triangle.turn.up.right.diamond")
+        }
+        .disabled(mapAction?.isNavigationActive == true)
+        .accessibilityIdentifier("saveOnlineRoute")
+        .accessibilityHint("Plans a route through a start, stops and a destination on the map, then saves it on this iPhone")
+
+        Button {
+            finishRenaming()
+            focusedRouteID = nil
+            isImportingGPX = true
+        } label: {
+            Label("Import GPX", systemImage: "square.and.arrow.down")
+        }
+
+        if komootService != nil {
+            Button {
+                finishRenaming()
+                focusedRouteID = nil
+                onImportFromKomoot()
+            } label: {
+                routeImportLabel("Import from Komoot", logo: "KomootImportLogo")
+            }
+        }
+
+        if stravaCoordinator.shouldShowManagement {
+            Button {
+                finishRenaming()
+                focusedRouteID = nil
+                stravaCoordinator.clearError()
+                onImportFromStrava()
+            } label: {
+                routeImportLabel("Import from Strava", logo: "StravaImportLogo")
+            }
         }
     }
 
@@ -239,7 +254,7 @@ struct SavedRoutesSettingsSection: View {
                 HStack(spacing: 3) {
                     favoriteButton(for: route, displayName: displayName)
                     Spacer(minLength: 0)
-                    routeActions(route, displayName: displayName, status: status)
+                    savedRouteActions(route, displayName: displayName, status: status)
                 }
             } else {
                 HStack(spacing: 12) {
@@ -251,7 +266,7 @@ struct SavedRoutesSettingsSection: View {
                         .contentShape(Rectangle())
                         .onTapGesture { focusedRouteID = nil }
 
-                    routeActions(route, displayName: displayName, status: status)
+                    savedRouteActions(route, displayName: displayName, status: status)
                 }
             }
 
@@ -281,7 +296,7 @@ struct SavedRoutesSettingsSection: View {
     }
 
     @ViewBuilder
-    private func routeActions(
+    private func savedRouteActions(
         _ route: PlannedRouteSummaryV1,
         displayName: String,
         status: PhoneRouteWatchSyncStateV1

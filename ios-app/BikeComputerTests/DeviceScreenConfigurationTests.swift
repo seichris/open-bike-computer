@@ -514,13 +514,34 @@ func testDeviceScreenConfigurationController() {
                 revision: 1, document: snapshot) {
             terrainController.receive(frame, deviceID: "terrain-legacy", generation: 1)
         }
-        try! terrainController.add3DTerrainScreen()
+        let catalog = DeviceScreenCatalog(terrainController.draft!, capabilities: capabilities,
+                                          terrain: true, navigationTerrain: true)
+        assert(!terrainController.hasUnsavedChanges, "viewing the catalog does not write settings")
+        assertEqual(catalog.rows.prefix(5).map(\.id), productionDocument.instances.map(\.id),
+                    "existing screen order is preserved")
+        assertEqual(catalog.rows.dropFirst(5).map(\.type),
+                    [.elevation, .speed, .powerCadence, .clock, .music, .map, .mapPlusNavigation],
+                    "supported options include both terrain presets and exclude retired and unsupported types")
+        assert(catalog.rows.dropFirst(5).allSatisfy { !$0.enabled }, "missing options are off")
+        var terrain = catalog.rows[catalog.rows.count - 2]
+        terrain.enabled = true
+        terrainController.insert(terrain, in: catalog, deviceID: "terrain-legacy")
         assertEqual(terrainController.draft?.instances.last?.name, "3D Terrain",
                     "the terrain preset uses the rider-facing name")
         assertEqual(terrainController.draft?.instances.last?.mapProfile?.shows3DTerrain, true,
                     "the terrain preset enables the 3D renderer")
         assert(terrainController.canSave, "the 3D Terrain screen is a valid Map instance")
-        try! terrainController.add3DTerrainScreen(type: .mapPlusNavigation)
+        let updated = DeviceScreenCatalog(terrainController.draft!, capabilities: capabilities,
+                                         terrain: true, navigationTerrain: true)
+        assertEqual(updated.rows.count, catalog.rows.count, "terrain is not duplicated on refresh")
+        let onlyTerrain = DeviceScreenConfigurationDocument(defaultInstanceID: terrain.id, instances: [terrain])
+        let withPlainMap = DeviceScreenCatalog(onlyTerrain, capabilities: capabilities,
+                                               terrain: true, navigationTerrain: false)
+        assert(withPlainMap.rows.contains { $0.type == .map && $0.mapProfile?.shows3DTerrain == false &&
+            !$0.enabled }, "a terrain-only layout can restore the standard Map")
+        var navigation = updated.rows.last!
+        navigation.enabled = true
+        terrainController.insert(navigation, in: updated, deviceID: "terrain-legacy")
         let terrainNavigation = terrainController.draft?.instances.last
         assertEqual(terrainNavigation?.name, "3D Terrain + Navigation", "navigation preset name")
         assertEqual(terrainNavigation?.type, .mapPlusNavigation, "navigation preset retains its screen type")

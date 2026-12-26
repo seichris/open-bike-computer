@@ -431,41 +431,23 @@ final class DeviceScreenConfigurationController: ObservableObject {
         requestSnapshot()
     }
 
-    func add(type: ConfiguredDeviceScreenType, after instanceID: UInt32?) throws {
-        guard var draft, let capabilities else { return }
-        guard capabilities.supports(type), !type.isRetiredFromApp else {
-            throw DeviceScreenConfigurationValidationError.unsupportedType
-        }
-        guard draft.instances.count < Int(capabilities.maximumInstances) else {
-            throw DeviceScreenConfigurationValidationError.invalidInstanceCount
-        }
-        let id = try draft.add(type: type, after: instanceID)
-        if let index = draft.instances.firstIndex(where: { $0.id == id }) {
-            draft.instances[index].mapProfile =
-                draft.instances[index].mapProfile?.supported(by: capabilities)
-        }
-        draft.useFirstEnabledAsDefault()
-        self.draft = draft
+    func move(_ id: UInt32, to index: Int, in catalog: DeviceScreenCatalog, deviceID: String) {
+        guard draftDeviceID == deviceID, draft == catalog.source,
+              let result = catalog.moving(id, to: index) else { return }
+        draft = result
     }
 
-    func add3DTerrainScreen(type: ConfiguredDeviceScreenType = .map) throws {
-        guard var draft, let capabilities else { return }
-        guard (type == .map || type == .mapPlusNavigation), capabilities.supports(type) else {
-            throw DeviceScreenConfigurationValidationError.unsupportedType
+    /// A preview becomes a saved instance only on its first edit. Keep its
+    /// displayed position where possible, without displacing custom screens.
+    func insert(_ instance: DeviceScreenInstance, in catalog: DeviceScreenCatalog, deviceID: String) {
+        guard draftDeviceID == deviceID, var draft, draft == catalog.source,
+              draft.instances.count < catalog.limit,
+              let index = catalog.rows.firstIndex(where: { $0.id == instance.id && $0.type == instance.type }),
+              index >= draft.instances.count else { return }
+        if index < catalog.limit {
+            draft.instances.append(contentsOf: catalog.rows[draft.instances.count..<index])
         }
-        guard draft.instances.count < Int(capabilities.maximumInstances) else {
-            throw DeviceScreenConfigurationValidationError.invalidInstanceCount
-        }
-        let id = try draft.add(type: type, after: draft.instances.last?.id)
-        guard let index = draft.instances.firstIndex(where: { $0.id == id }),
-              var profile = draft.instances[index].mapProfile else { return }
-        draft.instances[index].name = type == .map ? "3D Terrain" : "3D Terrain + Navigation"
-        profile.visibilityMask &= ~(DeviceScreenMapProfile.poiVisibilityMask |
-                                    DeviceScreenMapProfile.roadVisibilityMask |
-                                    DeviceScreenMapProfile.contoursVisibilityMask)
-        profile.shows3DTerrain = true
-        profile.labelDensity = 0
-        draft.instances[index].mapProfile = profile.supported(by: capabilities)
+        draft.instances.append(instance)
         draft.useFirstEnabledAsDefault()
         self.draft = draft
     }

@@ -75,6 +75,34 @@ private final class ScreenStateFixture {
 
 @MainActor
 func testScreenOrderSetsStartupScreen() {
+    do {
+        let bike = ScreenStateFixture()
+        defer { bike.close() }
+        let controller = bike.controller
+        let catalog = DeviceScreenCatalog(controller.draft!, capabilities: .v1,
+                                          terrain: false, navigationTerrain: false)
+        let speed = catalog.rows.first { $0.type == .speed }!
+        let preview = catalog.moving(speed.id, to: 0)!
+        precondition(preview.instances.first == speed && preview.defaultInstanceID == 4)
+        precondition(controller.draft == catalog.source && !controller.hasUnsavedChanges)
+        controller.move(speed.id, to: 0, in: catalog, deviceID: "other")
+        precondition(!controller.hasUnsavedChanges)
+        controller.move(speed.id, to: 0, in: catalog, deviceID: "bike")
+        precondition(controller.draft == preview)
+        controller.setEnabled(true, instanceID: speed.id)
+        precondition(controller.draft?.defaultInstanceID == speed.id)
+        controller.move(4, to: 2, in: catalog, deviceID: "bike")
+        precondition(controller.draft?.defaultInstanceID == speed.id, "stale drag must not overwrite edits")
+        controller.save()
+        precondition(bike.uploadedDocument() == controller.draft)
+        var limited = DeviceScreenConfigurationCapabilities.v1
+        limited.maximumInstances = 6
+        let full = DeviceScreenCatalog(controller.draft!, capabilities: limited,
+                                       terrain: true, navigationTerrain: true)
+        precondition(full.moving(full.rows.last!.id, to: 1) == nil)
+        precondition(full.moving(4, to: 0)?.defaultInstanceID == 4)
+        precondition(full.rows.filter { $0.type == .speed }.count == 1)
+    }
     var legacy = DeviceScreenConfigurationDocument.legacyDefault
     legacy.defaultInstanceID = 1
     let fixture = ScreenStateFixture(document: legacy)
