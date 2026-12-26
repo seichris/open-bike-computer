@@ -4458,7 +4458,10 @@ extension NavigationProtocolTests {
                 screensSource.contains("DeviceScreenCatalog(") &&
                 screensSource.contains("Touch and hold to reorder.") &&
                 screensSource.contains("ScreenHoldGesture(") &&
-                screensSource.contains("!positions.onSwitch") &&
+                screensSource.contains("positions.rows.holdableRow(at: point, in: catalog)") &&
+                screensSource.contains("positions.rows.canHold(id, at: point, in: catalog)") &&
+                screensSource.contains("positions.rows.slot(") &&
+                screensSource.contains("order: controller.displayOrder") &&
                 screensSource.contains("let rows = preview(catalog)"),
             "The screen catalog supports direct reorder outside switches, without Add Screen"
         )
@@ -4497,9 +4500,11 @@ extension NavigationProtocolTests {
         )
         assert(
             screensSource.contains("TextField(\"Name\", text: instanceBinding.name)") &&
-                screensSource.contains("controller.draft?.instances.first(where:") &&
+                screensSource.contains("controller.editTarget(for: initialInstance, in: catalog, deviceID: deviceID)") &&
+                screensSource.contains("if target == .gone { close() }") &&
+                screensSource.contains("|| !target.isEditable)") &&
                 !screensSource.contains("@State private var instance:"),
-            "screen editors bind to current controller state after snapshot refresh"
+            "screen editors bind to current controller state after snapshot refresh, or close"
         )
         guard let remoteStart = settingsSource.range(
             of: "private struct RemoteDeviceDebugSettingsSection"

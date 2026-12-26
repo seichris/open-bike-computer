@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Security
 
@@ -537,11 +538,17 @@ struct DeviceScreenCatalog: Equatable {
     let source: DeviceScreenConfigurationDocument
     let rows: [DeviceScreenInstance]
     let limit: Int
+    private let terrain: Bool
+    private let navigationTerrain: Bool
 
+    /// `order` lists the row IDs as last shown. The device stores no position
+    /// for a preview, so only this keeps one between two stored screens.
     init(_ document: DeviceScreenConfigurationDocument,
          capabilities: DeviceScreenConfigurationCapabilities,
-         terrain: Bool, navigationTerrain: Bool) {
+         terrain: Bool, navigationTerrain: Bool, order: [UInt32] = []) {
         source = document
+        self.terrain = terrain
+        self.navigationTerrain = navigationTerrain
         limit = Int(capabilities.maximumInstances)
         var screens = document.instances
         func offer(_ type: ConfiguredDeviceScreenType, terrainPreset: Bool = false) {
@@ -569,24 +576,132 @@ struct DeviceScreenCatalog: Equatable {
         for type in capabilities.addableScreenTypes { offer(type) }
         if terrain { offer(.map, terrainPreset: true) }
         if navigationTerrain { offer(.mapPlusNavigation, terrainPreset: true) }
-        rows = screens
+        rows = Self.arrange(stored: document.instances,
+                            previews: Array(screens.dropFirst(document.instances.count)), order: order)
     }
 
-    /// Keep a disabled screen's position if the rider moves it, or moves
-    /// another screen past it. Leave the untouched tail out of the BLE write.
-    func moving(_ id: UInt32, to index: Int) -> DeviceScreenConfigurationDocument? {
-        guard rows.indices.contains(index), index < limit,
-              let start = rows.firstIndex(where: { $0.id == id }), start != index,
-              start < limit || source.instances.count < limit else { return nil }
-        var result = source
+    /// The same rows for a newer document, in the order shown here.
+    func updated(for document: DeviceScreenConfigurationDocument,
+                 capabilities: DeviceScreenConfigurationCapabilities) -> Self {
+        Self(document, capabilities: capabilities, terrain: terrain,
+             navigationTerrain: navigationTerrain, order: rows.map(\.id))
+    }
+
+    func isStored(_ id: UInt32) -> Bool {
+        source.instances.contains { $0.id == id }
+    }
+
+    /// A preview needs a free slot before the rider can change or move it.
+    func isAvailable(_ id: UInt32) -> Bool {
+        isStored(id) || (source.instances.count < limit && rows.contains { $0.id == id })
+    }
+
+    func reordered(_ id: UInt32, to index: Int) -> [DeviceScreenInstance]? {
+        guard rows.indices.contains(index),
+              let start = rows.firstIndex(where: { $0.id == id }) else { return nil }
         var ordered = rows
         ordered.insert(ordered.remove(at: start), at: index)
-        let stored = Set(source.instances.map(\.id))
-        guard let last = ordered.lastIndex(where: { stored.contains($0.id) || $0.id == id }),
-              last < limit else { return nil }
-        result.instances = Array(ordered[...last])
+        return ordered
+    }
+
+    /// The document after a move. The screen itself is stored, even while it
+    /// is off, because the rider chose its place. Previews it passes are not.
+    func moving(_ id: UInt32, to index: Int) -> DeviceScreenConfigurationDocument? {
+        guard isAvailable(id), rows.firstIndex(where: { $0.id == id }) != index,
+              let ordered = reordered(id, to: index) else { return nil }
+        return document(storing: id, in: ordered)
+    }
+
+    /// The document after a preview's first edit, at its displayed place.
+    func inserting(_ screen: DeviceScreenInstance) -> DeviceScreenConfigurationDocument? {
+        guard !isStored(screen.id), isAvailable(screen.id),
+              let index = rows.firstIndex(where: { $0.id == screen.id && $0.type == screen.type }) else {
+            return nil
+        }
+        var edited = rows
+        edited[index] = screen
+        return document(storing: screen.id, in: edited)
+    }
+
+    private func document(storing id: UInt32,
+                          in ordered: [DeviceScreenInstance]) -> DeviceScreenConfigurationDocument {
+        var result = source
+        result.instances = ordered.filter { isStored($0.id) || $0.id == id }
         result.useFirstEnabledAsDefault()
         return result
+    }
+
+    /// Stored screens always follow the document. A preview stays below the
+    /// rows it was last shown below. New previews go to the end.
+    private static func arrange(stored: [DeviceScreenInstance], previews: [DeviceScreenInstance],
+                                order: [UInt32]) -> [DeviceScreenInstance] {
+        var rows = stored
+        for (place, id) in order.enumerated() {
+            guard let preview = previews.first(where: { $0.id == id }) else { continue }
+            let previous = rows.lastIndex { row in order[..<place].contains(row.id) }
+            var index = previous.map { $0 + 1 } ?? 0
+            while index < rows.count, !order.contains(rows[index].id) { index += 1 }
+            rows.insert(preview, at: index)
+        }
+        return rows + previews.filter { !order.contains($0.id) }
+    }
+}
+
+/// Where the screen rows and their switches were last laid out.
+struct DeviceScreenRowGeometry {
+    var frames: [UInt32: CGRect] = [:]
+    var switches: [UInt32: CGRect] = [:]
+
+    /// The row a hold at this point picks up. Switches and rows without a free
+    /// slot are left alone.
+    func holdableRow(at point: CGPoint, in catalog: DeviceScreenCatalog) -> UInt32? {
+        guard let id = row(at: point, in: catalog), catalog.isAvailable(id),
+              let toggle = switches[id],
+              !toggle.insetBy(dx: -4, dy: 0).contains(point) else { return nil }
+        return id
+    }
+
+    /// The finger can drift before the hold is recognized. It still picks up
+    /// the row it touched first, unless it is now on a switch or on a row that
+    /// can't be moved.
+    func canHold(_ id: UInt32, at point: CGPoint, in catalog: DeviceScreenCatalog) -> Bool {
+        catalog.isAvailable(id) &&
+            (row(at: point, in: catalog) == nil || holdableRow(at: point, in: catalog) != nil)
+    }
+
+    /// The slot for a held row after the finger moved this far: the one whose
+    /// center is nearest to where the row's own center would now be.
+    ///
+    /// The slots depend on row heights only, never on the rows as they move on
+    /// screen. One finger position therefore always gives one slot, and a short
+    /// row can't trade places with a taller one again and again.
+    func slot(holding id: UInt32, movedBy translation: CGSize, in catalog: DeviceScreenCatalog,
+              columns: Int, spacing: CGFloat) -> Int? {
+        guard columns > 0, let held = frames[id]?.size,
+              let start = catalog.rows.firstIndex(where: { $0.id == id }) else { return nil }
+        // A row that was never on screen has no height yet.
+        let measured = catalog.rows.compactMap { frames[$0.id]?.height }
+        let estimate = measured.reduce(0, +) / CGFloat(measured.count)
+        var others = catalog.rows.map { frames[$0.id]?.height ?? estimate }
+        others.remove(at: start)
+        let centers = (0...others.count).map { slot -> CGPoint in
+            var heights = others
+            heights.insert(held.height, at: slot)
+            let top = (0..<(slot / columns)).reduce(CGFloat.zero) { top, line in
+                top + (heights[(line * columns)..<((line + 1) * columns)].max() ?? 0) + spacing
+            }
+            return CGPoint(x: CGFloat(slot % columns) * (held.width + spacing), y: top + held.height / 2)
+        }
+        func distance(_ center: CGPoint) -> CGFloat {
+            let x = centers[start].x + translation.width - center.x
+            let y = centers[start].y + translation.height - center.y
+            return x * x + y * y
+        }
+        return centers.indices.min { distance(centers[$0]) < distance(centers[$1]) }
+    }
+
+    private func row(at point: CGPoint, in catalog: DeviceScreenCatalog) -> UInt32? {
+        catalog.rows.first { frames[$0.id]?.contains(point) == true }?.id
     }
 }
 

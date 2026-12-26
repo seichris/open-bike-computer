@@ -1140,11 +1140,25 @@ kept on; and the added sleep current.
   power-off, so a board that misbehaves in sleep is recovered by a BOOT press,
   by holding PWR for four seconds and pressing it again, or by removing USB
   and battery.
-- To take the feature off a board, upload the ordinary profile of the same
-  target (`WAVESHARE_AMOLED_175`, `WAVESHARE_AMOLED_175_GNSS` or
-  `WAVESHARE_AMOLED_206`) with `tools/build_firmware.py`, holding BOOT while
-  reconnecting USB if the port does not appear. That image does not contain
-  the wake path.
+- To take the feature off a board, install an image without the wake path.
+  Which image that is depends on the board:
+  - **1.75, development:** upload `WAVESHARE_AMOLED_175_BOOT_ONLY`. The ordinary
+    `WAVESHARE_AMOLED_175` image and its other derivatives contain the wake path.
+  - **1.75, production:** do not use `_BOOT_ONLY`. It is a developer image with
+    the single-slot development partition table, so the board can no longer
+    update over the air. Publish a `WAVESHARE_AMOLED_175_PRODUCTION` release
+    with `PWR_KEY_DEEP_SLEEP_WAKE` removed and a higher build number, then
+    install it as a normal update. `v0.3.7` is the last release without the wake
+    path. It has the same partition table, but the app and
+    [USB recovery](../docs/usb-firmware-recovery.md) refuse an older build by
+    default, and the board also refuses one that can't read its saved map
+    records.
+  - **1.75 with GNSS and 2.06:** upload the ordinary profile
+    (`WAVESHARE_AMOLED_175_GNSS` or `WAVESHARE_AMOLED_206`). It does not contain
+    the wake path.
+
+  Upload development images with `tools/build_firmware.py`. Hold BOOT while
+  reconnecting USB if the port does not appear.
 - A 1.75 taken into download mode straight out of deep sleep (BOOT held as it
   wakes) never runs the feature image's own pin handover. The coprocessor
   covers that case: about three seconds after the main processor is awake it
