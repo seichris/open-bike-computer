@@ -204,7 +204,11 @@ See more pictures and videos from our community in [our gallery](https://bicino.
 3. **Ride.** Track your workout and check your live ride statistics on your bike computer.
 4. **Analyze.** Check your ride stats and GPS track in Apple Fitness and Strava.
 
-## Repository guide
+## Contributing
+
+Explore proposed and in-progress features on our [open roadmap](https://github.com/seichris/open-bike-computer/issues?q=is%3Aissue%20state%3Aopen%20label%3Afeature). Before starting code contributions, check our [CONTRIBUTING.md](CONTRIBUTING.md) for the best setup, custom device debugging and logging tools, and the [hardware docs](hardware/).
+
+Ideas and feature requests are welcome, too! [Open an issue here](https://github.com/seichris/open-bike-computer/issues/new).
 
 | Folder | What it does |
 | --- | --- |
@@ -225,12 +229,6 @@ adds a GNSS receiver and uses the iPhone’s position when it lacks a fresh fix.
 
 New chips may need drivers. Each board gets its own firmware image and hardware
 tests. See [#1190](https://github.com/seichris/open-bike-computer/issues/1190) for proposed boards with portrait displays and GPS.
-
-## Contributing
-
-Explore proposed and in-progress features on our [open roadmap](https://github.com/seichris/open-bike-computer/issues?q=is%3Aissue%20state%3Aopen%20label%3Afeature). Before starting code contributions, check our [CONTRIBUTING.md](CONTRIBUTING.md) for the best setup, custom device debugging and logging tools, and the [hardware docs](hardware/).
-
-Ideas and feature requests are welcome, too! [Open an issue here](https://github.com/seichris/open-bike-computer/issues/new).
 
 ## License
 
