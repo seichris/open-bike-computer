@@ -210,6 +210,30 @@ Explore proposed and in-progress features on our [open roadmap](https://github.c
 
 Ideas and feature requests are welcome, too! [Open an issue here](https://github.com/seichris/open-bike-computer/issues/new).
 
+| Folder | What it does |
+| --- | --- |
+| [iPhone and Apple Watch apps](ios-app/) | Plan routes, install offline maps, and record workouts. |
+| [Bike computer firmware](esp32/) | Runs on the ESP32-S3 and displays maps, directions, and live ride data. |
+| [Map backend](map-platform/backend/) | Builds offline map packs and serves them to the iPhone app. |
+| [Map tools](tools/OSM_Extract/) | Extract and style OpenStreetMap features for the bike computer. |
+| [Hardware](hardware/) | Documents board pinouts, schematics, and hardware tests. |
+| [Protocol](protocol/) | Defines shared ride messages and test data for the app and firmware. |
+| [Documentation](docs/) | Covers the [Bluetooth protocol](docs/ble-protocol.md), map formats, and development workflows. |
+
+### Supported devices
+
+| Waveshare ESP32-S3 board | Display | GPS source |
+| --- | --- | --- |
+| <img src="https://www.waveshare.com/media/catalog/product/cache/1/thumbnail/122x122/9df78eab33525d08d6e5fb8d27136e95/e/s/esp32-s3-touch-amoled-1.75-1_2.jpg" width="100" alt="Round AMOLED display"><br>[Touch AMOLED 1.75″](hardware/README.md#esp32-s3-touch-amoled-175) | Round, 466 × 466 | iPhone / Apple Watch |
+| <img src="https://www.waveshare.com/media/catalog/product/cache/1/thumbnail/122x122/9df78eab33525d08d6e5fb8d27136e95/e/s/esp32-s3-touch-amoled-2.06-1.jpg" width="100" alt="Rectangular AMOLED display with strap"><br>[Touch AMOLED 2.06″](hardware/README.md#esp32-s3-touch-amoled-206) | Rectangular, 410 × 502 | iPhone / Apple Watch |
+| <img src="https://www.waveshare.com/media/catalog/product/cache/1/thumbnail/122x122/9df78eab33525d08d6e5fb8d27136e95/e/s/esp32-s3-touch-amoled-1.75-g-3.jpg" width="100" alt="Back of the 1.75-G with its GNSS antenna"><br>[Touch AMOLED 1.75-G](hardware/waveshare-amoled-175-gnss.md) (experimental) | Round, 466 × 466 | Onboard GNSS with iPhone fallback |
+| <img src="https://www.waveshare.com/media/catalog/product/cache/1/thumbnail/122x122/9df78eab33525d08d6e5fb8d27136e95/e/s/esp32-s3-epaper-3.97-1_1.jpg" width="100" alt="3.97-inch e-paper display"><br>[ePaper 3.97″](hardware/waveshare-epaper-397.md) (experimental) | Rectangular, 480 × 800 | iPhone / Apple Watch |
+
+Each firmware build selects a [board definition](esp32/lib/board/boards/) for its
+pins, display, and peripherals. The 2.06″ shares the 1.75″ display driver, while
+the 1.75-G adds a GNSS receiver to the round design. See [#1190](https://github.com/seichris/open-bike-computer/issues/1190)
+for proposed boards with portrait displays and GPS.
+
 ## License
 
 Open Bike Computer is a multi-license open source repository. Unless a more
