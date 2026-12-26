@@ -82,11 +82,18 @@ Firmware records map-selection and renderer-probe decisions as structured
 `map` events so a missing map can be diagnosed from the SD card without a live
 serial connection. Boot records cover the recovery check, selected map,
 renderer probe, any rollback, and the final selection. Runtime activation and
-rollback use the same probe codes. Map-availability transitions use `ok`,
-`map_data_not_found`, or `active_map_unavailable`.
+rollback use the same probe codes. Runtime availability reports `ok` when any
+visible block loads. Without an active map identity it reports
+`active_map_unavailable` on a miss. With an active map, `map_data_not_found`
+is informational when all requested blocks are absent in both formats.
+This can mean the viewport is outside the installed area. It does not prove
+the pack is complete. If no visible block loads and a fault occurred, the
+first fault takes precedence over missing blocks. A change of reason is
+recorded even when the map stays unavailable. No coordinates are logged.
 
 Renderer probe codes are `not_run`, `ok`, `worker_stop_failed`,
-`root_unavailable`, `block_not_found`, `block_invalid`, `font_open_failed`,
+`root_unavailable`, `block_not_found`, `block_open_failed`, `block_invalid`,
+`font_open_failed`,
 `font_profile_mismatch`, `font_references_invalid`, `root_switch_failed`, and
 `worker_restart_failed`.
 

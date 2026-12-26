@@ -40,7 +40,10 @@ struct DetailedCaptureLease {
 };
 
 constexpr std::size_t kMaximumEventBytes = 768;
-constexpr std::size_t kNormalQueueCapacity = 24;
+// A deep wake can enqueue 30 ordinary records (including the retained
+// sleep audit and BLE reconnect) before the first SD maintenance pass ends.
+// Keep the critical reserve independent of this PSRAM-backed burst budget.
+constexpr std::size_t kNormalQueueCapacity = 32;
 constexpr std::size_t kCriticalQueueCapacity = 8;
 constexpr std::size_t kQueueCapacity =
     kNormalQueueCapacity + kCriticalQueueCapacity;

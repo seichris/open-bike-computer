@@ -993,6 +993,8 @@ void logMapMemorySnapshot(const char*) {}
 uint32_t millis() {return 7;}
 int live=0, attempts=0;
 bool persist=false;
+using map_probe_diagnostics::Code;
+Code first=Code::Ok, second=Code::Ok;
 struct Maps {
   struct MapBlock {
     bool inView=false;
@@ -1023,14 +1025,35 @@ struct Maps {
   int mapBlockBasePath(Point32 p) {return p.x;}
   MapBlock *readMapBlock(int x) {
     if(!x && (++attempts==1 || persist)) throw std::bad_alloc();
-    return new MapBlock();
+    auto *block = new MapBlock();
+    block->readCode = x ? second : first;
+    return block;
   }
   // Page residency has its own host tests (test_map_building_pages).
   bool refreshBuildingPages(const BBox&,MemCache&) {return true;}
-  bool getMapBlocks(BBox&,MemCache&);
+  bool getMapBlocks(BBox&,MemCache&,Code * = nullptr);
 };
 ''' + blocks + r'''
 int main() {
+  // Missing coverage, faults mixed with misses in either order, and recovery.
+  for (auto fault : {Code::BlockNotFound, Code::BlockInvalid,
+                     Code::BlockOpenFailed, Code::RootUnavailable}) {
+    for (bool reverse : {false,true}) {
+      Maps m;
+      Maps::MemCache cache;
+      BBox bounds{{0,0},{4096,0}};
+      attempts=1;
+      first = reverse ? Code::BlockNotFound : fault;
+      second = reverse ? fault : Code::BlockNotFound;
+      Code reason = Code::NotRun;
+      assert(m.getMapBlocks(bounds,cache,&reason));
+      assert(!m.isMapFound && reason==fault && cache.blocks.empty());
+      first=Code::Ok;
+      assert(m.getMapBlocks(bounds,cache,&reason));
+      assert(m.isMapFound && reason==Code::Ok && cache.blocks.size()==1);
+    }
+  }
+  first=second=Code::Ok;
   for(int count:{1,2,4}) {
     for(bool persistent:{false,true}) {
       Maps m;

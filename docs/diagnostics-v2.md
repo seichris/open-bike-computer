@@ -409,7 +409,10 @@ Loss summaries are attempted at most once per 30 seconds after the queue
 drains; a continuously overloaded or interrupted recorder may not retain them.
 Policy filtering remains separate from dropped records.
 
-The recorder keeps eight reserved critical slots and 24 shared normal slots.
+The recorder keeps eight reserved critical slots and 32 shared normal slots.
+The normal queue can hold the observed deep-wake burst of 30 ordinary records
+while the writer is busy with its first SD write and retention scan. Eight
+additional slots cost about 6.25 KiB of PSRAM.
 Spilled critical records do not block normal admission into free shared slots.
 When both lanes are full, one bounded rotation evicts the oldest normal record,
 preserves every critical record and survivor sequence order, and appends the
@@ -419,7 +422,7 @@ RTOS tick for this short, I/O-free queue mutex. A longer conflict increments
 `queue_busy`; queue-capacity waits remain zero. This prevents a new critical
 event overtaking an unseen older ordinary event when both lanes were initially
 empty. The producer lock remains zero-wait because its scope includes formatting,
-boot-identity preparation and live-ring publication. Total capacity is unchanged.
+boot-identity preparation and live-ring publication.
 
 The writer runs at priority 1 on CPU1, sharing preemptive time slices with the
 Arduino UI task rather than waiting for idle CPU. It stays off CPU0, whose idle

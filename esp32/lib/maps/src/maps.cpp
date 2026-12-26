@@ -10,6 +10,7 @@
  */
 
 #include "maps.hpp"
+#include <cerrno>
 #include <type_traits>
 #include <esp_memory_utils.h>
 #include "mapBlockFormat.hpp"
@@ -1617,8 +1618,7 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
   std::unique_ptr<MapBlock> blockOwner(new MapBlock());
   MapBlock *mblock = blockOwner.get();
   if (!mapFilesAvailable()) {
-    // Same outcome as a missing block, without opening any file.
-    mblock->readCode = map_probe_diagnostics::Code::BlockNotFound;
+    mblock->readCode = map_probe_diagnostics::Code::RootUnavailable;
     return blockOwner.release();
   }
   const uint32_t blockStartMs = MAPIO_TIME_MS();
@@ -1636,19 +1636,25 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
 
   const uint32_t openStartMs = MAPIO_TIME_MS();
   int fd = ::open(filePath.c_str(), O_RDONLY);
-
+  bool bothMissing = false;
   if (fd < 0) {
+    // Capture errno before constructing the fallback path or logging. A
+    // missing legacy file must not mask a binary file's I/O failure.
+    const bool binaryMissing = errno == ENOENT;
     filePath = fileName.c_str() + std::string(".fmp");
     isBinary = false;
     fd = ::open(filePath.c_str(), O_RDONLY);
+    bothMissing = fd < 0 && binaryMissing && errno == ENOENT;
   }
   const uint32_t openMs = MAPIO_TIME_MS() - openStartMs;
 
   if (fd < 0) {
-    ESP_LOGE(TAG, "Failed to open file: %s", filePath.c_str());
+    if (!bothMissing)
+      ESP_LOGE(TAG, "Failed to open file: %s", filePath.c_str());
     MAPIO_LOG("MAPIO: block-open ok=0 base=%s openMs=%lu\n", fileName.c_str(),
               (unsigned long)openMs);
-    mblock->readCode = map_probe_diagnostics::Code::BlockNotFound;
+    mblock->readCode = bothMissing ? map_probe_diagnostics::Code::BlockNotFound
+                                   : map_probe_diagnostics::Code::BlockOpenFailed;
     return blockOwner.release();
   } else {
     ESP_LOGI(TAG, "Loading %s (%s)", filePath.c_str(),
@@ -2513,7 +2519,10 @@ bool Maps::drawStreetPreview(const RenderRequest &request, RenderResult &result,
  * @param memBlocks
  * @param bbox
  */
-bool Maps::getMapBlocks(BBox &bbox, Maps::MemCache &memCache) try {
+bool Maps::getMapBlocks(BBox &bbox, Maps::MemCache &memCache,
+                        map_probe_diagnostics::Code *unavailableCode) try {
+  using map_probe_diagnostics::Code;
+  Code failure = Code::BlockNotFound;
   preparedScene.invalidate(); // The sole worker may now evict decoded blocks.
   ESP_LOGI(TAG, "getMapBlocks %i", millis());
   if (shouldCancelMapRenderWork()) {
@@ -2632,7 +2641,10 @@ bool Maps::getMapBlocks(BBox &bbox, Maps::MemCache &memCache) try {
     MapBlock *newBlock = blockOwner.get();
     if (newBlock->readCode == map_probe_diagnostics::Code::Cancelled)
       return false;
-    if (newBlock->readCode == map_probe_diagnostics::Code::Ok) {
+    // Keep the first actual fault even if later blocks are just absent.
+    if (newBlock->readCode != Code::Ok && failure == Code::BlockNotFound)
+      failure = newBlock->readCode;
+    if (newBlock->readCode == Code::Ok) {
       newBlock->inView = true;
       newBlock->offset = req;
 #if FIRMWARE_DIAGNOSTICS
@@ -2671,6 +2683,8 @@ bool Maps::getMapBlocks(BBox &bbox, Maps::MemCache &memCache) try {
       break;
     }
   }
+  if (unavailableCode)
+    *unavailableCode = hasVisibleMapBlock ? Code::Ok : failure;
   Maps::isMapFound = hasVisibleMapBlock;
   cachedBlockCount.store(memCache.blocks.size(), std::memory_order_release);
 
@@ -6616,7 +6630,7 @@ bool Maps::prepareMapScene(const RenderRequest &request, RenderResult &result) {
     // view.
     return refreshBuildingPages(bounds, memCache);
   }
-  if (!getMapBlocks(result.viewport.bbox, memCache))
+  if (!getMapBlocks(result.viewport.bbox, memCache, &result.unavailableCode))
     return false;
   if (!map_profile_protocol::STABLE_CAMERA_ENABLED)
     return true;
@@ -7456,11 +7470,14 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   blockMemoryPressure_.store(false, std::memory_order_release);
   publishedMapFrame = true;
   framePublicationPending = true;
-  if (!mapAvailabilityKnown || mapAvailabilityAvailable != result.mapFound) {
+  const auto availabilityCode = result.mapFound ? map_probe_diagnostics::Code::Ok
+                                                 : result.unavailableCode;
+  if (!mapAvailabilityKnown || mapAvailabilityAvailable != result.mapFound ||
+      mapAvailabilityTransition.code != availabilityCode) {
     mapAvailabilityKnown = true;
     mapAvailabilityAvailable = result.mapFound;
     mapAvailabilityTransition =
-        {result.mapFound, result.durationMs, result.blocksMs};
+        {result.mapFound, result.durationMs, result.blocksMs, availabilityCode};
     mapAvailabilityTransitionPending = true;
   }
 

@@ -89,6 +89,20 @@ int main() {
   assert(!enqueue(ordinary) && !enqueue(important));
   assert(queuedDepth() == 0 && dropped == 2 && count(DropReason::QueueBusy) == 2);
   reset();
+  // Wake on the 1.75: clock anchor (0), startup (1..10), eleven sleep
+  // records (11..21), acceptance, ready (23), health and BLE reconnect.
+  // Stall the writer through the entire burst, including the first ACKs.
+  for (uint32_t i=0; i<32; ++i) {
+    QueuedEvent event{i, i==0 || i==23};
+    assert(enqueue(event));
+  }
+  assert(dropped == 0 && queuedDepth() == 32);
+  for (uint32_t i=0; i<32; ++i) {
+    QueuedEvent next{};
+    QueueHandle_t lane = nullptr;
+    assert(peekNextEvent(next, lane) && next.sequence == i);
+    assert(xQueueReceive(lane, &next, 0) == pdTRUE);
+  }
   reset();
   for (unsigned i=0; i<kNormalQueueCapacity; ++i) assert(enqueue(ordinary));
   for (unsigned i=0; i<kCriticalQueueCapacity; ++i) assert(enqueue(important));
@@ -120,19 +134,21 @@ int main() {
   for (unsigned i=0; i<kCriticalQueueCapacity; ++i) {
     QueuedEvent e{i+1, true}; assert(enqueue(e));
   }
+  unsigned spilled = 0;
   for (unsigned i=0; i<kNormalQueueCapacity; ++i) {
     QueuedEvent e{i+9, i % 3 != 1}; assert(enqueue(e));
+    if (e.critical) ++spilled;
   }
-  QueuedEvent replacement{33, true}; assert(enqueue(replacement));
+  QueuedEvent replacement{kQueueCapacity + 1, true}; assert(enqueue(replacement));
   assert(normal.events.front().sequence == 9 && normal.events.front().critical);
-  assert(normal.events.back().sequence == 33 && normal.events.back().critical);
+  assert(normal.events.back().sequence == replacement.sequence && normal.events.back().critical);
   assert(normal.events.size() == kNormalQueueCapacity);
   unsigned previous = 0;
   for (const auto &e : normal.events) {
     assert(e.sequence > previous && e.sequence != 10); previous = e.sequence;
   }
   assert(count(DropReason::NormalEvicted) == 1 && dropped == 1);
-  assert(normalQueueCriticalCount == 17);
+  assert(normalQueueCriticalCount == spilled + 1);
   reset();
   for (unsigned i=0; i<kQueueCapacity; ++i) assert(enqueue(important));
   assert(!enqueue(important) && count(DropReason::QueueFull) == 1);
