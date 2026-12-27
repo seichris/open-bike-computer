@@ -1,6 +1,6 @@
 /**
  * @file mapVisualPalette.hpp
- * @brief Precomputed RGB565 colors for the Enhanced and Full map styles.
+ * @brief Precomputed RGB565 colors for the Enhanced, Balanced and Full map styles.
  *
  * Map packs store one display color per feature, taken from the small set in
  * tools/OSM_Extract/conf. The palette replaces exactly those known colors, so

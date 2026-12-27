@@ -4104,6 +4104,8 @@ bool Maps::readVectorMap(
     uint8_t width;
     bool street;
   };
+  // Balanced keeps the single solid stroke and the Enhanced street colors.
+  const bool widthsByClass = visual.streetWidthsByClass();
   const bool outlinedStreets = visual.outlinedStreets();
   const auto drawRoadStroke = [&](const ProjectedRoadStroke &stroke, bool casing) {
     if (stroke.street) {
@@ -4157,7 +4159,7 @@ bool Maps::readVectorMap(
             !isLineVisible(line.typeId, line.color, line.width, blockStyle)) {
           continue;
         }
-        const bool street = (outlinedStreets || exitPreview) &&
+        const bool street = (widthsByClass || outlinedStreets || exitPreview) &&
             map_line_style::isStreet(line.typeId, line.color, line.width);
         if (exitPreview && !street)
           continue;
@@ -4173,8 +4175,9 @@ bool Maps::readVectorMap(
                 : map_line_style::displayColor(line.typeId, line.color,
                                                line.width, mapNavigationActive);
         uint8_t baseWidth = static_cast<uint8_t>(std::max<int32_t>(line.width, 1));
-        if (outlinedStreet)
-          baseWidth = map_profile_protocol::streetWidthForClass(baseWidth, blockStyle.streetLineWidth);
+        if (widthsByClass && street)
+          baseWidth = map_profile_protocol::streetWidthForClass(
+              baseWidth, blockStyle.streetLineWidth);
         else if (shouldBoostLineWidth(line.typeId, line.width))
           baseWidth = blockStyle.streetLineWidth;
         auto tailGround = projection.groundForWorld(worldPoint(line.points[0]));
@@ -4228,9 +4231,8 @@ bool Maps::readVectorMap(
           const uint8_t width = projection.scaledLineWidth(
               baseWidth,
               (projectedStart.depthScale + projectedEnd.depthScale) * 0.5, 24);
-          const auto coordinate = [outlinedStreet](double value) -> float {
-            return outlinedStreet ? static_cast<float>(value) :
-                static_cast<int16_t>(map_transform::quantizePixel(value));
+          const auto coordinate = [visual, street](double value) {
+            return map_line_style::projectedCoordinate(value, visual, street);
           };
           const ProjectedRoadStroke stroke{
               coordinate(projectedStart.x), coordinate(projectedStart.y),
@@ -5277,7 +5279,7 @@ bool Maps::readVectorMap(
 
   if (!paintCanopies(-std::numeric_limits<double>::infinity()))
     return false;
-  if (visual.mappedTrees()) {
+  if (visual.mappedTrees() || visual.facadeWindows()) {
     MAPIO_LOG("MAPIO: detail profile=%s canopyCount=%u windowMarks=%u\n",
               context.tuning.name, (unsigned)nextCanopy, windowMarks);
   }

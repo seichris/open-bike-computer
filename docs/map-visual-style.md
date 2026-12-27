@@ -1,6 +1,6 @@
 # Map visual styles and A/B builds
 
-The AMOLED renderer can draw the same map in three levels of detail. The level
+The AMOLED renderer can draw the same map in four styles. The style
 is a compile-time choice, `MAP_VISUAL_DETAIL`, that is independent of remote
 debugging, map-signing trust, route replay and the building quotas.
 
@@ -8,13 +8,15 @@ debugging, map-signing trust, route replay and the building quotas.
 | --- | --- | --- |
 | `0` (default) | Classic | Colors stored in the map pack and wall shading relative to the screen. |
 | `1` | Enhanced | One palette for land, parks, water, streets and buildings, four building tones by height, distance fog, and wall shading fixed to the map. |
+| `3` | Balanced | Enhanced colors, windows on eligible walls and solid street widths based on road class. The route stays in the foreground. |
 | `2` | Full | Enhanced, plus facade windows, outlined streets, a smooth route that passes behind buildings, the mapped Orchard Road trees, and denser label defaults. |
 
-`MAP_VISUAL_DAY=1` selects the day palette for Enhanced and Full; night is the
-default. Classic has no day palette, so that combination does not compile.
+The values identify builds. Full keeps its existing value of `2` and Balanced
+uses `3`. Night is the default. Use `MAP_VISUAL_DAY=1` for the day palette in
+Enhanced, Balanced or Full. Classic has no day palette.
 
-Every ordinary and production build stays Classic until Enhanced and Full have
-been timed on both boards. Two exceptions keep their own choice:
+Ordinary and production builds keep Classic while we compare the alternatives
+on both boards. Two cases have their own behavior.
 
 - The design profiles of `WAVESHARE_AMOLED_175_REMOTE_DEBUG` (`design-night`,
   `design-day` and their variants) are always Full.
@@ -32,18 +34,22 @@ debug service, development signer, replay or POI search.
 | Classic | `WAVESHARE_AMOLED_175_PRODUCTION` | `WAVESHARE_AMOLED_206_PRODUCTION` |
 | Enhanced | `WAVESHARE_AMOLED_175_MAP_ENHANCED` | `WAVESHARE_AMOLED_206_MAP_ENHANCED` |
 | Enhanced, day | `WAVESHARE_AMOLED_175_MAP_ENHANCED_DAY` | `WAVESHARE_AMOLED_206_MAP_ENHANCED_DAY` |
+| Balanced | `WAVESHARE_AMOLED_175_MAP_BALANCED` | `WAVESHARE_AMOLED_206_MAP_BALANCED` |
+| Balanced, day | `WAVESHARE_AMOLED_175_MAP_BALANCED_DAY` | `WAVESHARE_AMOLED_206_MAP_BALANCED_DAY` |
 | Full | `WAVESHARE_AMOLED_175_MAP_FULL` | `WAVESHARE_AMOLED_206_MAP_FULL` |
 | Full, day | `WAVESHARE_AMOLED_175_MAP_FULL_DAY` | `WAVESHARE_AMOLED_206_MAP_FULL_DAY` |
 
 ```sh
 cd esp32
-python3 tools/build_firmware.py WAVESHARE_AMOLED_175_MAP_ENHANCED
+python3 tools/build_firmware.py WAVESHARE_AMOLED_175_MAP_BALANCED
 ```
 
 Identify the connected board before a build or upload, as `AGENTS.md`
 describes. Keep the same installed map, position, zoom, tilt, route and label
-settings for every image. Good places are a dense center with towers and
-courtyards, a river with bridges, a large park, and a low-rise area.
+settings for every image. Compare Classic, Enhanced, Balanced and Full at night
+with navigation labels off, then check Full separately at its default density.
+Include both a dense center and a quieter area. Check that minor streets remain
+distinct from major roads and the route stays readable through turns.
 
 Production profiles have no serial log and no renderer timing, so these images
 show appearance, smoothness and stability. To measure stages, add the same
@@ -53,22 +59,25 @@ show appearance, smoothness and stability. To measure stages, add the same
 The comparison profiles are for testing only. CI does not build them, and
 release workflows do not select them.
 
-## What each level costs
+## What each style costs
 
 Enhanced reads colors from tables that the compiler fills in. Per building it
 adds one table lookup by height and depth, and per wall one integer comparison
 in place of the screen-space one. It adds no pass, geometry, allocation or
 per-pixel work.
 
-Full adds real work, which has to be measured on the boards:
+Balanced draws windows on eligible walls. It uses the same class widths as
+Full, applying the rider’s width adjustment to each class before perspective
+scaling. It draws streets in one solid pass with Enhanced’s colors. It keeps
+Enhanced’s label defaults and live foreground route.
 
-- a second pass over the streets for their outlines, with smooth edges;
-- window marks on visible walls;
-- a building coverage mask kept in PSRAM with the visible map, for the route;
-- no hidden preparation of the map screen, because that would hold a second
-  mask. Switching to the map can therefore show it later than Classic does.
+Full also draws windows and varies street widths. It adds a second street
+pass for smooth outlines, mapped trees and a building coverage mask in PSRAM
+for the route. To avoid a second mask, Full skips preparing the map while it
+is hidden. Switching to the map can therefore take longer. Include the live
+foreground route in comparisons with the other styles.
 
-Neither level changes the building quotas, the point and pixel limits, the
+All four styles keep the building quotas, the point and pixel limits, the
 extrusion threshold, the map format or the camera.
 
 ## Behavior to know
@@ -80,8 +89,8 @@ extrusion threshold, the map format or the camera.
   the map turns, for either ring winding and inside courtyards.
 - A color that the palette does not know, for example from another map build,
   is drawn as stored.
-- Rail lines are black in the map pack and so invisible on Classic. Enhanced
-  and Full show them.
+- Rail lines are black in the map pack and so invisible on Classic.
+  Enhanced, Balanced and Full show them.
 - Label density 3 is only a default in Full. A choice made in the app wins.
 
 ## Code and tests

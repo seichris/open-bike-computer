@@ -81,11 +81,15 @@ void assertSelectionIsIndependentOfDebugging() {
     }
   }
 
-  for (const auto detail : {Detail::Classic, Detail::Enhanced, Detail::Full}) {
+  for (const auto detail : {Detail::Classic, Detail::Enhanced,
+                            Detail::Balanced, Detail::Full}) {
     const map_visual_style::Style style{detail, Theme::Night};
     const bool full = detail == Detail::Full;
     assert(style.enhancedPalette() == (detail != Detail::Classic));
-    assert(style.facadeWindows() == full && style.outlinedStreets() == full);
+    const bool balanced = detail == Detail::Balanced;
+    assert(style.facadeWindows() == (balanced || full));
+    assert(style.streetWidthsByClass() == (balanced || full));
+    assert(style.outlinedStreets() == full);
     assert(style.mappedTrees() == full && style.occludedRoute() == full);
     assert(style.denserLabelDefaults() == full);
   }
@@ -95,6 +99,25 @@ void assertSelectionIsIndependentOfDebugging() {
   assert(map_profile_protocol::DEFAULT_LABEL_DENSITY == (denser ? 3 : 2));
   assert(map_profile_protocol::MAP_NAVIGATION_DEFAULT_LABEL_DENSITY ==
          (denser ? 3 : 0));
+}
+
+void assertStreetRounding() {
+  using map_line_style::projectedCoordinate;
+  // A turn through 270 degrees can put the projected double just below
+  // a half pixel that is exact in the float stroke buffer.
+  for (const double tie : {-10.5, 100.5}) {
+    const double x = std::nextafter(tie, tie - 1.0);
+    for (const auto theme : kThemes) {
+      const map_visual_style::Style balanced{Detail::Balanced, theme};
+      const map_visual_style::Style full{Detail::Full, theme};
+      assert(projectedCoordinate(x, full, true) == tie);
+      assert(projectedCoordinate(x, balanced, true) == std::ceil(tie));
+      for (const auto detail : {Detail::Classic, Detail::Enhanced})
+        assert(projectedCoordinate(x, {detail, theme}, true) == std::floor(tie));
+      assert(projectedCoordinate(x, balanced, false) == std::floor(tie));
+      assert(projectedCoordinate(x, full, false) == std::floor(tie));
+    }
+  }
 }
 
 void assertStyleLeavesBuildingQuotasAlone() {
@@ -271,6 +294,7 @@ void assertClassicBuildingColorsAreUnchanged() {
 
 int main() {
   assertSelectionIsIndependentOfDebugging();
+  assertStreetRounding();
   assertStyleLeavesBuildingQuotasAlone();
   assertPackColorsAreReplacedExactly();
   assertRouteAndStreetsStandOut();
