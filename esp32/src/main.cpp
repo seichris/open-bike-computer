@@ -2573,16 +2573,20 @@ void loop() {
     bleNavServer.noteMapAvailabilityChanged();
     const bool hasActiveIdentity =
         !rendererMapDiagnosticIdentity.mapId.empty();
+    const bool missingBlocks = hasActiveIdentity &&
+        mapAvailability.code == map_probe_diagnostics::Code::BlockNotFound;
+    const char *code = map_probe_diagnostics::name(mapAvailability.code);
+    if (!mapAvailability.available && !hasActiveIdentity)
+      code = "active_map_unavailable";
+    else if (missingBlocks)
+      code = "map_data_not_found";
     recordMapDiagnostic(
-        mapAvailability.available ? ride_diagnostics::Level::Info
-                                  : ride_diagnostics::Level::Warning,
+        mapAvailability.available || missingBlocks ? ride_diagnostics::Level::Info
+                                                    : ride_diagnostics::Level::Warning,
         mapAvailability.available ? "runtime_map_available"
                                   : "runtime_map_unavailable",
         "render", mapAvailability.available ? "available" : "unavailable",
-        mapAvailability.available
-            ? "ok"
-            : (hasActiveIdentity ? "map_data_not_found"
-                                 : "active_map_unavailable"),
+        code,
         hasActiveIdentity ? &rendererMapDiagnosticIdentity : nullptr, false,
         mapAvailability.renderDurationMs, mapAvailability.blockLoadMs, 0,
         MapDiagnosticMetrics::Render);

@@ -69,6 +69,7 @@ public:
     bool available = false;
     uint32_t renderDurationMs = 0;
     uint32_t blockLoadMs = 0;
+    map_probe_diagnostics::Code code = map_probe_diagnostics::Code::NotRun;
   };
 
   // The visible base frame against the presented rider, for the family
@@ -403,6 +404,7 @@ private:
     uint32_t psramLargest = 0;
     double rotationRad = 0.0;
     bool mapFound = false;
+    map_probe_diagnostics::Code unavailableCode = map_probe_diagnostics::Code::NotRun;
     bool followPosition = true;
     RasterDiagnostics raster{};
     std::shared_ptr<const NavigationTerrain> navigationTerrain;
@@ -497,7 +499,8 @@ private:
                 int16_t x2, int16_t y2, uint16_t color, uint8_t width);
   void drawLine(lv_obj_t *canvas, int16_t x1, int16_t y1, int16_t x2,
                 int16_t y2, uint16_t color, uint8_t width);
-  bool getMapBlocks(BBox &bbox, MemCache &memCache);
+  bool getMapBlocks(BBox &bbox, MemCache &memCache,
+                    map_probe_diagnostics::Code *unavailableCode = nullptr);
   // Keeps the FMD1 building pages nearest the view resident within
   // map_building_pages::kResidentBudgetBytes. Returns false only when
   // cancelled; a page that cannot be read or validated is skipped.

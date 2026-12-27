@@ -18,6 +18,7 @@ enum class Code : uint8_t {
   WorkerRestartFailed,
   ResourceRejected,
   Cancelled,
+  BlockOpenFailed,
 };
 
 constexpr const char *name(Code code) {
@@ -32,6 +33,8 @@ constexpr const char *name(Code code) {
     return "root_unavailable";
   case Code::BlockNotFound:
     return "block_not_found";
+  case Code::BlockOpenFailed:
+    return "block_open_failed";
   case Code::BlockInvalid:
     return "block_invalid";
   case Code::FontOpenFailed:

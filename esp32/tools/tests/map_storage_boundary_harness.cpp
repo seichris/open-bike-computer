@@ -51,6 +51,10 @@ bool endsWith(const char *value, std::string_view suffix) {
 }
 int countedOpen(const char *path, int flags) {
   ++fsCalls;
+  if (failOpenSuffix && endsWith(path, failOpenSuffix)) {
+    errno = EIO;
+    return -1;
+  }
   return ::open(path, flags);
 }
 int countedStat(const char *path, struct stat *out) {
@@ -455,7 +459,18 @@ Outcome exercise(const std::string &root, bool mapStorage) {
   }
   std::unique_ptr<Maps::MapBlock> missing(
       maps.readMapBlock(String((tree + "/+000+000/9_9").c_str())));
-  outcome.missingFound = missing->readCode == map_probe_diagnostics::Code::Ok;
+  using map_probe_diagnostics::Code;
+  outcome.missingFound = missing->readCode == Code::Ok;
+  CHECK(missing->readCode == (mapStorage ? Code::BlockNotFound : Code::RootUnavailable));
+  if (mapStorage) {
+    // The alternate format is absent. Its ENOENT must not mask a read fault.
+    for (const char *suffix : {"9_9.fmb", "9_9.fmp"}) {
+      failOpenSuffix = suffix;
+      missing.reset(maps.readMapBlock(String((tree + "/+000+000/9_9").c_str())));
+      CHECK(missing->readCode == Code::BlockOpenFailed);
+    }
+    failOpenSuffix = nullptr;
+  }
 
   std::string base;
   size_t visited = 0;
