@@ -26,15 +26,22 @@ constexpr bool isStreet(uint8_t typeId, uint16_t color, uint8_t width) {
   return majorRoad || localStreet;
 }
 
-// Both class-width styles start from the same projected float endpoints.
-// Balanced snaps those to solid pixels. Other solid lines keep the original
-// double precision until rounding, which matters at half-pixel boundaries.
+// Solid strokes have no outline to separate paths from streets. Preserve
+// the narrower track and path classes when adjusting Balanced street widths.
+inline bool useClassWidth(map_visual_style::Style style, bool street,
+                          uint8_t typeId) {
+  if (street) return style.streetWidthsByClass();
+  return style.detail == map_visual_style::Detail::Balanced &&
+         (map_profile_protocol::isTrackTypeId(typeId) ||
+          map_profile_protocol::isPathTypeId(typeId));
+}
+
+// Keep solid strokes in double precision until rounding. Narrowing first
+// can snap the same endpoint differently in adjacent raster cells.
 inline float projectedCoordinate(double value, map_visual_style::Style style,
                                  bool street) {
   if (street && style.outlinedStreets())
     return static_cast<float>(value);
-  if (street && style.streetWidthsByClass())
-    value = static_cast<float>(value);
   return static_cast<int16_t>(map_transform::quantizePixel(value));
 }
 

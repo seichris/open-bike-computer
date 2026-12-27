@@ -4175,7 +4175,7 @@ bool Maps::readVectorMap(
                 : map_line_style::displayColor(line.typeId, line.color,
                                                line.width, mapNavigationActive);
         uint8_t baseWidth = static_cast<uint8_t>(std::max<int32_t>(line.width, 1));
-        if (widthsByClass && street)
+        if (map_line_style::useClassWidth(visual, street, line.typeId))
           baseWidth = map_profile_protocol::streetWidthForClass(
               baseWidth, blockStyle.streetLineWidth);
         else if (shouldBoostLineWidth(line.typeId, line.width))

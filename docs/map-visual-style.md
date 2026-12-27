@@ -66,10 +66,11 @@ adds one table lookup by height and depth, and per wall one integer comparison
 in place of the screen-space one. It adds no pass, geometry, allocation or
 per-pixel work.
 
-Balanced draws windows on eligible walls. It uses the same class widths as
-Full, applying the rider’s width adjustment to each class before perspective
-scaling. It draws streets in one solid pass with Enhanced’s colors. It keeps
-Enhanced’s label defaults and live foreground route.
+Balanced draws windows on eligible walls and streets in one solid pass with
+Enhanced’s colors. It uses Full’s street widths and extends the same adjustment
+to tagged tracks and paths so that narrow paths stay in proportion. Solid
+lines round directly from the projected coordinates, including at raster cell
+boundaries. Balanced keeps Enhanced’s label defaults and live foreground route.
 
 Full also draws windows and varies street widths. It adds a second street
 pass for smooth outlines, mapped trees and a building coverage mask in PSRAM

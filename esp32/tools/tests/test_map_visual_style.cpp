@@ -101,6 +101,27 @@ void assertSelectionIsIndependentOfDebugging() {
          (denser ? 3 : 0));
 }
 
+void assertSolidClassWidths() {
+  using map_line_style::useClassWidth;
+  using map_profile_protocol::streetWidthForClass;
+  for (const auto theme : kThemes) {
+    const map_visual_style::Style balanced{Detail::Balanced, theme};
+    assert(useClassWidth(balanced, true, 6));
+    assert(useClassWidth(balanced, true, 0));
+    for (const uint8_t path : {50, 51, 99}) {
+      assert(useClassWidth(balanced, false, path));
+      for (const auto detail : {Detail::Classic, Detail::Enhanced, Detail::Full})
+        assert(!useClassWidth({detail, theme}, false, path));
+    }
+    assert(!useClassWidth(balanced, false, 0));
+    assert(!useClassWidth(balanced, false, 100));
+  }
+  for (const uint8_t setting : {1, 2, 4, 6, 8}) {
+    assert(streetWidthForClass(1, setting) <= streetWidthForClass(3, setting));
+    assert(streetWidthForClass(2, setting) <= streetWidthForClass(3, setting));
+  }
+}
+
 void assertStreetRounding() {
   using map_line_style::projectedCoordinate;
   // A turn through 270 degrees can put the projected double just below
@@ -111,9 +132,12 @@ void assertStreetRounding() {
       const map_visual_style::Style balanced{Detail::Balanced, theme};
       const map_visual_style::Style full{Detail::Full, theme};
       assert(projectedCoordinate(x, full, true) == tie);
-      assert(projectedCoordinate(x, balanced, true) == std::ceil(tie));
-      for (const auto detail : {Detail::Classic, Detail::Enhanced})
+      for (const auto detail : {Detail::Classic, Detail::Enhanced, Detail::Balanced})
         assert(projectedCoordinate(x, {detail, theme}, true) == std::floor(tie));
+      for (const double endpoint : {128.499999, -127.500001, 128.5, -127.5}) {
+        assert(projectedCoordinate(endpoint, balanced, true) ==
+               128 + projectedCoordinate(endpoint - 128, balanced, true));
+      }
       assert(projectedCoordinate(x, balanced, false) == std::floor(tie));
       assert(projectedCoordinate(x, full, false) == std::floor(tie));
     }
@@ -295,6 +319,7 @@ void assertClassicBuildingColorsAreUnchanged() {
 int main() {
   assertSelectionIsIndependentOfDebugging();
   assertStreetRounding();
+  assertSolidClassWidths();
   assertStyleLeavesBuildingQuotasAlone();
   assertPackColorsAreReplacedExactly();
   assertRouteAndStreetsStandOut();
