@@ -378,6 +378,158 @@ map_building_block::Building buildingCrossingNearPlane(
   return building;
 }
 
+// Which side of the map a wall faces, from the two ring points it joins.
+enum class Facing { West, North, East, South };
+
+struct ShadedWall {
+  size_t ring;
+  Facing facing;
+  Surface surface;
+};
+
+// Renders the walls one at a time so that each command has a known source.
+std::vector<ShadedWall>
+visibleWalls(const map_building_block::Building &source,
+             const map_projection::Projection &projection,
+             map_building_renderer::WallLighting lighting) {
+  std::vector<ShadedWall> result;
+  for (size_t ringIndex = 0; ringIndex < source.rings.size(); ++ringIndex) {
+    const auto &points = source.rings[ringIndex].points;
+    for (size_t index = 0; index < points.size(); ++index) {
+      auto building = source;
+      for (auto &ring : building.rings)
+        ring.walls.assign(ring.points.size(), 0);
+      building.rings[ringIndex].walls[index] = 1;
+      const auto &a = points[index];
+      const auto &b = points[(index + 1) % points.size()];
+      Facing facing;
+      if (a.x == b.x)
+        facing = a.x < 0 ? Facing::West : Facing::East;
+      else
+        facing = a.y < 0 ? Facing::South : Facing::North;
+      // A courtyard wall faces the middle of the building.
+      if (source.rings[ringIndex].hole)
+        facing = static_cast<Facing>((static_cast<int>(facing) + 2) % 4);
+      const bool completed = map_building_renderer::renderSurfaces(
+          building, 100000, 200000, 1.0, projection, true,
+          [&](Surface surface, const auto &) {
+            if (isWall(surface))
+              result.push_back({ringIndex, facing, surface});
+            return true;
+          },
+          nullptr, {}, nullptr, lighting);
+      assert(completed);
+    }
+  }
+  return result;
+}
+
+void assertMapLightingStaysWithTheMap() {
+  using map_building_renderer::WallLighting;
+  constexpr double pi = 3.14159265358979323846;
+  auto building = buildingWithCourtyard();
+  for (auto &ring : building.rings)
+    std::fill(ring.walls.begin(), ring.walls.end(), 1);
+  auto reversed = building;
+  for (auto &ring : reversed.rings)
+    std::reverse(ring.points.begin(), ring.points.end());
+
+  size_t outerFacings[4] = {}, courtyardFacings[4] = {}, dark = 0;
+  for (const auto mode :
+       {map_projection::Mode::BirdsEye, map_projection::Mode::Parallel}) {
+    for (int step = 0; step < 24; ++step) {
+      const auto projection =
+          makeProjection(466, 466, mode, 3, step * pi / 12.0 + 0.01);
+      // Older packs carry either winding, with the same shades.
+      for (const auto *source : {&building, &reversed}) {
+        const auto walls = visibleWalls(*source, projection, WallLighting::Map);
+        size_t visible[2] = {};
+        for (const auto &wall : walls)
+          ++visible[wall.ring];
+        // One or two sides of a square, and as many of its courtyard, face
+        // the rider.
+        assert(visible[0] >= 1 && visible[0] <= 2);
+        assert(visible[1] >= 1 && visible[1] <= 2);
+        for (const auto &wall : walls) {
+          const Surface expected =
+              wall.facing == Facing::West   ? Surface::WallLight
+              : wall.facing == Facing::East ? Surface::WallDark
+                                            : Surface::WallMiddle;
+          assert(wall.surface == expected);
+          ++(wall.ring == 0 ? outerFacings
+                            : courtyardFacings)[static_cast<int>(wall.facing)];
+          dark += wall.surface == Surface::WallDark;
+        }
+        // The two sides of a visible corner never merge into one shade.
+        for (size_t index = 1; index < walls.size(); ++index)
+          assert(walls[index - 1].ring != walls[index].ring ||
+                 walls[index - 1].surface != walls[index].surface);
+      }
+      // Screen shading keeps its result: the camera only sees two shades.
+      for (const auto &wall :
+           visibleWalls(building, projection, WallLighting::Screen))
+        assert(wall.surface != Surface::WallDark);
+    }
+  }
+  assert(dark != 0);
+  for (int facing = 0; facing < 4; ++facing)
+    assert(outerFacings[facing] != 0 && courtyardFacings[facing] != 0);
+}
+
+void assertMapLightingSectors() {
+  using map_building_renderer::wallSurfaceForMapEdge;
+  // Opposite edges, and one edge seen from its other side, swap light and dark.
+  const auto swapped = [](Surface surface) {
+    return surface == Surface::WallLight  ? Surface::WallDark
+           : surface == Surface::WallDark ? Surface::WallLight
+                                          : surface;
+  };
+  for (int x = -40; x <= 40; ++x) {
+    for (int y = -40; y <= 40; ++y) {
+      if (x == 0 && y == 0)
+        continue;
+      const Surface surface = wallSurfaceForMapEdge(x, y, 1);
+      assert(wallSurfaceForMapEdge(-x, -y, 1) == swapped(surface));
+      assert(wallSurfaceForMapEdge(x, y, -1) == swapped(surface));
+      // A quarter turn never keeps the shade, except on a sector limit.
+      if (std::abs(-2 * y - x) != std::abs(y - 2 * x))
+        assert(wallSurfaceForMapEdge(-y, x, 1) != surface);
+    }
+  }
+  // The whole range of block coordinates stays inside 32 bits.
+  assert(wallSurfaceForMapEdge(-65535, -65535, 1) == Surface::WallLight);
+  assert(wallSurfaceForMapEdge(65535, 65535, 1) == Surface::WallDark);
+}
+
+void assertMapLightingChangesNothingButShades() {
+  using map_building_renderer::WallLighting;
+  auto building = buildingWithCourtyard();
+  for (auto &ring : building.rings)
+    std::fill(ring.walls.begin(), ring.walls.end(), 1);
+  const auto projection =
+      makeProjection(466, 366, map_projection::Mode::BirdsEye, 3, 1.1);
+  const auto capture = [&](WallLighting lighting) {
+    std::vector<Command> commands;
+    assert(map_building_renderer::renderSurfaces(
+        building, 100000, 200000, 1.0, projection, true,
+        [&](Surface surface, const auto &points) {
+          commands.push_back({surface, {points.begin(), points.end()}});
+          return true;
+        },
+        nullptr, {}, nullptr, lighting));
+    return commands;
+  };
+  const auto screen = capture(WallLighting::Screen);
+  const auto map = capture(WallLighting::Map);
+  assert(screen.size() == map.size());
+  for (size_t index = 0; index < screen.size(); ++index) {
+    assert(samePoints(screen[index].points, map[index].points));
+    assert(isWall(screen[index].surface) == isWall(map[index].surface));
+    if (!isWall(screen[index].surface))
+      assert(screen[index].surface == map[index].surface);
+  }
+}
+
 void assertNearPlaneMatrix() {
   constexpr double pi = 3.14159265358979323846;
   const map_projection::BirdsEyePerspective perspectives[] = {
@@ -573,6 +725,9 @@ int main() {
   assertOSMHeightsChangeProjectedSurfaces();
   assertFlatFallbacks();
   assertOrderingAndBudget();
+  assertMapLightingStaysWithTheMap();
+  assertMapLightingSectors();
+  assertMapLightingChangesNothingButShades();
   assertNearPlaneMatrix();
   assertClippedFacingWallSurvives();
   assertCourtyardRestoresRealUnderlay();

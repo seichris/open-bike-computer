@@ -40,6 +40,11 @@ target. The experimental e-paper profiles are described below.
   rollout remains disabled by default. GitHub firmware releases use these
   profiles. World Radio remains development-only.
 
+Eight nonshipping profiles repeat a board's production profile with another map
+style, for comparison on hardware: `*_MAP_ENHANCED`, `*_MAP_ENHANCED_DAY`,
+`*_MAP_FULL` and `*_MAP_FULL_DAY`. They are not built by CI and never selected
+by a release workflow. See [Map visual styles](map-visual-style.md).
+
 Production keeps native USB hardware support (`ARDUINO_USB_MODE=1`) but sets
 `ARDUINO_USB_CDC_ON_BOOT=0`. The application therefore avoids the steady USB
 CDC cost, while the ESP32-S3 ROM download mode remains available for recovery:

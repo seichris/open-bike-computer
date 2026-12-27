@@ -25,11 +25,10 @@ constexpr bool isStreet(uint8_t typeId, uint16_t color, uint8_t width) {
 }
 
 constexpr uint16_t displayColor(uint8_t typeId, uint16_t color, uint8_t width,
-                                bool mapNavigationActive,
-                                uint16_t pathColor = kWhiteRgb565) {
+                                bool mapNavigationActive) {
   if (color == kRedPathRgb565 &&
       (typeId == 0 || map_profile_protocol::isPathTypeId(typeId)))
-    return pathColor;
+    return kWhiteRgb565;
   return mapNavigationActive && isStreet(typeId, color, width)
              ? kWhiteRgb565
              : color;

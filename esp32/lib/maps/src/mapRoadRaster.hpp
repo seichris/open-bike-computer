@@ -4,7 +4,7 @@
 #include <cstring>
 #include <limits>
 
-#include "mapDesignReplay.hpp"
+#include "mapDetailRaster.hpp"
 
 namespace map_road_raster {
 
@@ -33,7 +33,7 @@ struct CoverageThresholds {
         const uint32_t mid = first + (last - first) / 2;
         float distanceSquared;
         std::memcpy(&distanceSquared, &mid, sizeof(mid));
-        if (map_design_replay::strokeAlpha(distanceSquared, outer, innerSquared,
+        if (map_detail_raster::strokeAlpha(distanceSquared, outer, innerSquared,
                                           outerSquared) < alpha)
           last = mid;
         else
@@ -82,7 +82,7 @@ inline void drawStreet(map_surface::Rgb565Surface surface,
   const auto alpha = [&](float distanceSquared) {
     return thresholds.alpha(distanceSquared);
   };
-  map_design_replay::stroke<true>(surface.width, surface.height, x0, y0, x1, y1,
+  map_detail_raster::stroke<true>(surface.width, surface.height, x0, y0, x1, y1,
                                   diameter, pixel, span, alpha);
 }
 
