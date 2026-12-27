@@ -3,7 +3,9 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <fstream>
 #include <iostream>
+#include <string>
 
 using namespace renderer_diagnostics;
 
@@ -39,8 +41,17 @@ int main() {
   assert(renderer_tuning::parse("flat", parsed) && parsed == Profile::Flat);
   assert(renderer_tuning::parse("high", parsed) && parsed == Profile::High);
   assert(!renderer_tuning::parse("custom", parsed));
-  assert(renderer_tuning::fingerprint(renderer_tuning::kCurrent) !=
-         renderer_tuning::fingerprint(renderer_tuning::kMedium));
+  std::ifstream fingerprints("protocol/fixtures/renderer-tuning-v1.txt");
+  if (!fingerprints)
+    fingerprints.open("../protocol/fixtures/renderer-tuning-v1.txt");
+  std::string line;
+  for (const auto *profile : {&renderer_tuning::kFlat, &renderer_tuning::kCurrent,
+                              &renderer_tuning::kMedium, &renderer_tuning::kHigh}) {
+    assert(std::getline(fingerprints, line));
+    assert(line == std::string(profile->name) + " " +
+                       std::to_string(renderer_tuning::fingerprint(*profile)));
+  }
+  assert(!std::getline(fingerprints, line));
 
   TimingHistogram histogram;
   for (uint32_t sample : {7U, 8U, 9U, 49U, 151U, 501U, 11001U})

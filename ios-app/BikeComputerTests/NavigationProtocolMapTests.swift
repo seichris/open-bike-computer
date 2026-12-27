@@ -13291,14 +13291,18 @@ extension NavigationProtocolTests {
             [0, 30, 60, 90],
             "secure benchmark captures the four route checkpoints"
         )
+        guard let fingerprints = try? String(
+            contentsOfFile: "protocol/fixtures/renderer-tuning-v1.txt",
+            encoding: .utf8
+        ) else {
+            assert(false, "secure benchmark loads the shared tuning fingerprints")
+            return
+        }
         assertEqual(
-            RendererBenchmarkProfile.allCases.map(\.expectedTuningFingerprint),
-            [
-                10_406_861_497_667_589_141,
-                8_401_707_559_015_286_048,
-                12_673_537_785_575_117_931,
-                7_901_381_679_465_817_306,
-            ],
+            RendererBenchmarkProfile.allCases.map {
+                "\($0.wireName) \($0.expectedTuningFingerprint)"
+            },
+            fingerprints.split(whereSeparator: \.isNewline).map(String.init),
             "secure benchmark pins the firmware tuning fingerprints"
         )
 

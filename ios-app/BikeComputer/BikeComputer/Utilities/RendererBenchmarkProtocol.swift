@@ -148,15 +148,6 @@ enum RendererBenchmarkProfile: UInt8, CaseIterable, Identifiable {
     case high = 3
 
     var id: UInt8 { rawValue }
-
-    var title: String {
-        switch self {
-        case .flat: return "Flat control"
-        case .current: return "Current (32)"
-        case .medium: return "Medium (40)"
-        case .high: return "High (48)"
-        }
-    }
 }
 
 enum RendererBenchmarkCleanupPolicy {
