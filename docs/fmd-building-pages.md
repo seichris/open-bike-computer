@@ -91,8 +91,8 @@ union of the page's record bounds. The whole file is at most 16 MiB. A paged
 | Firmware renderer (`Maps::refreshBuildingPages`) | Reads the directory with the block, then keeps the pages that reach the view (plus a quarter-view margin), nearest first, within 1 MiB and the free memory. Each page is CRC-checked and fully validated before indexing. A page that fails is skipped and logged. |
 | iOS (`BikeMapStreamFormat`) | Admits `.fmd` up to 16 MiB beside its `.fmb`, checks the `FMD1` header, and derives the `building-pages` reader feature. |
 
-Renderer cost per frame does not change: the renderer considers the nearest
-384 candidates and admits at most 96 records, whatever the source. If the
+Paged and inline buildings share the same [per-frame limits](renderer-benchmark.md#profiles-under-test).
+The renderer retains up to 480 nearest candidates and admits up to 384 records. If the
 pages that reach a view ever exceed the 1 MiB residency budget or the free
 memory, the nearest pages are drawn and the farthest wait until the view moves closer; the map
 never fails to draw. In the Havana regression the largest view needs 632 KB.

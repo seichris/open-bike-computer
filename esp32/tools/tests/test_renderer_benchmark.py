@@ -223,6 +223,16 @@ def snapshot(
 
 
 class RendererBenchmarkTests(unittest.TestCase):
+    def test_tuning_matches_firmware_and_ios(self):
+        fixture = renderer_benchmark.REPO_ROOT / "protocol/fixtures/renderer-tuning-v1.txt"
+        self.assertEqual(
+            [
+                f"{profile} {renderer_benchmark.expected_tuning_fingerprint(profile)}"
+                for profile in renderer_benchmark.PROFILES
+            ],
+            fixture.read_text(encoding="utf-8").splitlines(),
+        )
+
     def test_temporary_coverage_allowance_preserves_independent_stale_gate(self):
         gates = renderer_benchmark.load_gates(TOOLS / "renderer_benchmark_gates.json")
         self.assertEqual(gates["absolute"]["maximumCoverageRejectedRenders"], 4)

@@ -54,6 +54,12 @@ All profiles retain the total building limits of 384 records, 20000 points, and
 | `medium` | 240 | 15000 | 450000 |
 | `high` | 288 | 18000 | 540000 |
 
+The firmware, Bicino Dev and Python tests check each profile against the
+[shared tuning fingerprints](../protocol/fixtures/renderer-tuning-v1.txt).
+When changing limits, update all three implementations, the fingerprints and
+the [iOS metrics sample](../ios-app/BikeComputerTests/Fixtures/renderer-metrics-v1.json)
+together.
+
 Profiles are session-scoped and RAM-only. The runner performs a checked
 `current` cleanup window on success and a best-effort cleanup after setup or
 transport failure. Disconnecting, ending remote debug, or ending an ordinary

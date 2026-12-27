@@ -23,6 +23,11 @@ COMPOSE_LOCKS = {'map-platform/deploy/compose.yaml', 'map-platform/deploy/compos
 # Inputs consumed only by existing fast checks. Keep one mapping for local and
 # hosted selection; adding an input here must identify its executable consumers.
 SHARED_FAST_CHECKS = {
+    'protocol/fixtures/renderer-tuning-v1.txt': (
+        'ios-navigation-map',
+        'esp32-host-render-ahead-map-architecture-host-tests',
+        'esp32-host-remote-device-debug-host-tests',
+    ),
     'protocol/fixtures/workout-zones-v1.json': ('ios-navigation-workout',),
     'tools/firmware_ota_channels.py': ('esp32-host-firmware-manifest-tests',),
     'tools/firmware_release_history.py': ('esp32-host-firmware-manifest-tests',),

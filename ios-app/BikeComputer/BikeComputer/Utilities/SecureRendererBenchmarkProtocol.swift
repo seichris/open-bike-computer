@@ -178,6 +178,17 @@ extension RendererBenchmarkProfile {
         }
     }
 
+    nonisolated var title: String {
+        if self == .flat { return "Flat control" }
+        return "\(wireName.capitalized) (\(expectedExtrusionQuota.records))"
+    }
+
+    // Keep these expectations independent of the connected device's report.
+    nonisolated static let expectedTotalQuota = RendererBenchmarkQuota(
+        records: 384, points: 20_000, projectedPixels: 650_000
+    )
+    nonisolated static let expectedMinimumExtrusionAreaPx2 = 6
+
     nonisolated var expectedExtrusionQuota: RendererBenchmarkQuota {
         switch self {
         case .flat:
@@ -186,26 +197,30 @@ extension RendererBenchmarkProfile {
             )
         case .current:
             return RendererBenchmarkQuota(
-                records: 32, points: 3_072, projectedPixels: 90_000
+                records: 192, points: 12_000, projectedPixels: 360_000
             )
         case .medium:
             return RendererBenchmarkQuota(
-                records: 40, points: 3_840, projectedPixels: 112_500
+                records: 240, points: 15_000, projectedPixels: 450_000
             )
         case .high:
             return RendererBenchmarkQuota(
-                records: 48, points: 4_608, projectedPixels: 135_000
+                records: 288, points: 18_000, projectedPixels: 540_000
             )
         }
     }
 
     nonisolated var expectedTuningFingerprint: UInt64 {
         var value: UInt64 = 1_469_598_103_934_665_603
-        let quota = expectedExtrusionQuota
+        let total = Self.expectedTotalQuota
+        let extrusion = expectedExtrusionQuota
         for part in [
-            UInt64(rawValue), 96, 8_192, 220_000,
-            UInt64(quota.records), UInt64(quota.points),
-            UInt64(quota.projectedPixels), 6,
+            UInt64(rawValue),
+            UInt64(total.records), UInt64(total.points),
+            UInt64(total.projectedPixels),
+            UInt64(extrusion.records), UInt64(extrusion.points),
+            UInt64(extrusion.projectedPixels),
+            UInt64(Self.expectedMinimumExtrusionAreaPx2),
         ] {
             value ^= part
             value = value &* 1_099_511_628_211
@@ -1311,17 +1326,14 @@ nonisolated enum RendererBenchmarkEvaluator {
         if snapshot.tuning.profile != profile.wireName {
             failures.append("stale_tuning:profile")
         }
-        if snapshot.tuning.total != RendererBenchmarkQuota(
-            records: 96,
-            points: 8_192,
-            projectedPixels: 220_000
-        ) {
+        if snapshot.tuning.total != RendererBenchmarkProfile.expectedTotalQuota {
             failures.append("stale_tuning:total_quota")
         }
         if snapshot.tuning.extrusion != profile.expectedExtrusionQuota {
             failures.append("stale_tuning:extrusion_quota")
         }
-        if snapshot.tuning.minimumExtrusionAreaPx2 != 6 {
+        if snapshot.tuning.minimumExtrusionAreaPx2 !=
+            RendererBenchmarkProfile.expectedMinimumExtrusionAreaPx2 {
             failures.append("stale_tuning:minimum_area")
         }
         if snapshot.tuning.fingerprint != profile.expectedTuningFingerprint {
