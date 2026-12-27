@@ -32,8 +32,8 @@ targets are `WAVESHARE_AMOLED_175_PRODUCTION` and
 
 ## Integration and companion
 
-This revision incorporates main at `743e6229203ed6f4a42371f59f94ce00d60d7742`
-after #1192. The maintainer accepted the outstanding standby drain risk for
+This revision incorporates main at `f04a80887f43eb5669095d6ebbb9882d4c21f08b`
+after #1193. The maintainer accepted the outstanding standby drain risk for
 integration on the standard 1.75-inch board. The
 [paired comparison](../pwr-wake-battery-test.md) and extended sleep
 checks remain open for release. No battery savings are claimed.
@@ -61,6 +61,35 @@ Use the commit and binary digest to distinguish them from the new candidate.
 - The production map request from the development app failed App Attest
   environment validation before transfer. Use the released app for the
   signed local map test and verify activation on the board.
+
+## December 27 follow-up on the standard 1.75-inch board
+
+The tested production image came from `0c8212bc2a8b505361d43a20f7a23dfd456c3767`.
+Its application SHA-256 was
+`d571df3ac94c141fa6711484488d88f23439f11d37d5694681215c1490935222`.
+The sync with #1193 changed two ESP32 tests and no firmware runtime source.
+Rebuilds embed their own commit identity. Keep these results tied to the
+tested image. The phone ran Bicino Dev 1.11 (33) with its Dev Watch companion.
+
+- The earlier `3bda556d1` image dropped three events after a PWR wake
+  and one after a BOOT wake. Reserve 32 ordinary recorder slots instead
+  of 24, keeping eight critical slots. Both battery wakes now retain
+  authentication. Queue depth reached 26 with no reported drops or storage
+  errors. A short PWR wake stayed on the starting screen and the following
+  press moved back one screen. BOOT also woke the display.
+- With no further interaction, transfer exit to controlled shutdown took
+  120.103 s on USB and 120.307 s on battery. Earlier button use restarted
+  the two-minute timer. The timeout policy is unchanged.
+- Distinguish missing blocks from read or decode errors. The operator saw
+  streets at a simulated location inside the installed map. The firmware
+  reported available there and missing blocks again after real location
+  resumed outside coverage. A signed map transfer remains a separate test.
+- The Watch ride timer, Music pause, resume and next worked, including
+  with the phone locked during the ride. Music continued after discard.
+  The foreground phone automatically started collection 1.37 s after
+  workout end. iOS presented a Wi-Fi join prompt. All 49 firmware chunks
+  and 11 phone files verified, including the matching ride capture.
+  The previous failure during handback did not recur in this run.
 
 ## Qualification
 
