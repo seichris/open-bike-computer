@@ -1079,10 +1079,16 @@ uint16_t queuedDepth() {
 bool peekNextEvent(QueuedEvent &event, QueueHandle_t &selected) {
   QueuedEvent normal = {};
   QueuedEvent critical = {};
-  const bool hasNormal =
+  bool hasNormal =
       normalQueue != nullptr && xQueuePeek(normalQueue, &normal, 0) == pdTRUE;
   const bool hasCritical = criticalQueue != nullptr &&
                            xQueuePeek(criticalQueue, &critical, 0) == pdTRUE;
+  // The writer is the sole consumer and holds the eviction fence. Appends
+  // cannot change a nonempty head. If normal was empty, a producer could
+  // have appended normal N and then critical N+1 between the two peeks.
+  // Once the critical head is visible, all older appends are visible too.
+  if (!hasNormal && hasCritical && normalQueue != nullptr)
+    hasNormal = xQueuePeek(normalQueue, &normal, 0) == pdTRUE;
   const queue_policy::Selection selection = queue_policy::select(
       hasNormal, normal.sequence, hasCritical, critical.sequence);
   if (selection == queue_policy::Selection::None)
@@ -1379,14 +1385,10 @@ bool enqueue(QueuedEvent &event) {
     noteDrop(DropReason::QueueUnavailable);
     return false;
   }
-  // Publishing either lane and selecting both heads must be one coherent
-  // snapshot. RTOS per-queue locks alone cannot protect an initially empty lane.
-  // One RTOS tick lets a preempted owner finish this short, I/O-free fence.
-  // Never wait for queue capacity or a storage operation in a callback.
-  if (xSemaphoreTake(queueMutationMutex, 1) != pdTRUE) {
-    noteDrop(DropReason::QueueBusy);
-    return false;
-  }
+  // producerMutex serializes sequence allocation and publication. If the
+  // writer holds the fence across a tick, FreeRTOS can still append to a
+  // free slot. Only rotating a full queue requires exclusive access.
+  const bool ownsFence = xSemaphoreTake(queueMutationMutex, 1) == pdTRUE;
   BaseType_t result = xQueueSend(target, &event, 0);
   if (result != pdTRUE && event.critical && normalQueue != nullptr) {
     normalQueueCriticalCount.fetch_add(1, std::memory_order_acq_rel);
@@ -1395,6 +1397,10 @@ bool enqueue(QueuedEvent &event) {
       normalQueueCriticalCount.fetch_sub(1, std::memory_order_acq_rel);
   }
   if (result != pdTRUE && event.critical && normalQueue != nullptr) {
+    if (!ownsFence) {
+      noteDrop(DropReason::QueueBusy);
+      return false;
+    }
     // Critical records may consume otherwise unused normal capacity. If both
     // lanes are full, evict one lower-priority record before dropping the
     // warning/error/lifecycle evidence that the reserved lane exists to keep.
@@ -1435,7 +1441,8 @@ bool enqueue(QueuedEvent &event) {
     }
   }
   if (result != pdTRUE) {
-    xSemaphoreGive(queueMutationMutex);
+    if (ownsFence)
+      xSemaphoreGive(queueMutationMutex);
     noteDrop(DropReason::QueueFull);
     return false;
   }
@@ -1446,7 +1453,8 @@ bool enqueue(QueuedEvent &event) {
          !maxQueueDepth.compare_exchange_weak(previous,
                                                static_cast<uint16_t>(depth))) {
   }
-  xSemaphoreGive(queueMutationMutex);
+  if (ownsFence)
+    xSemaphoreGive(queueMutationMutex);
   // Task creation publishes its handle before this release/acquire ready
   // flag. Early producers can queue safely without racing handle publication;
   // the new writer inspects those records on its first iteration.
