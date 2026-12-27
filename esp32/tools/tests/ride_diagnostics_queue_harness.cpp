@@ -31,10 +31,11 @@ unsigned wakes=0;
 int task=1; int *writerTaskHandle=&task;
 void xTaskNotifyGive(int *) { ++wakes; }
 int xSemaphoreTake(int *, int timeout) { assert(timeout >= 0 && timeout <= 1); ++mutationLockAttempts; if (!mutexAvailable && timeout && duringLockWait) duringLockWait(); return mutexAvailable ? pdTRUE : pdFALSE; }
-void xSemaphoreGive(int *) {}
+void xSemaphoreGive(int *) { assert(mutexAvailable); }
 UBaseType_t uxQueueMessagesWaiting(QueueHandle_t q) { return q->events.size(); }
 UBaseType_t uxQueueSpacesAvailable(QueueHandle_t q) { return q->capacity - q->events.size(); }
-BaseType_t xQueueSend(QueueHandle_t q, const QueuedEvent *e, int) {
+BaseType_t xQueueSend(QueueHandle_t q, const QueuedEvent *e, int timeout) {
+  assert(timeout == 0);
   if (q->events.size() == q->capacity) return pdFALSE;
   q->events.push_back(*e); return pdTRUE;
 }
@@ -86,8 +87,22 @@ int main() {
   assert(enqueue(ordinary) && dropped == 0 && wakes == 1);
   reset();
   mutexAvailable = false;
-  assert(!enqueue(ordinary) && !enqueue(important));
-  assert(queuedDepth() == 0 && dropped == 2 && count(DropReason::QueueBusy) == 2);
+  assert(enqueue(ordinary) && enqueue(important));
+  assert(queuedDepth() == 2 && dropped == 0 && wakes == 2);
+  reset();
+  // Wi-Fi readiness publishes a five-record lifecycle checkpoint. The
+  // reserved lane can already be full when the last stack sample arrives.
+  for (uint32_t i=0; i<kCriticalQueueCapacity; ++i) {
+    QueuedEvent prior{i, true};
+    assert(enqueue(prior));
+  }
+  for (uint32_t i=48; i<=52; ++i) {
+    mutexAvailable = i != 52;
+    QueuedEvent point{i, true};
+    assert(enqueue(point));
+  }
+  assert(normalQueueCriticalCount == 5 && normal.events.back().sequence == 52);
+  assert(dropped == 0 && wakes == kCriticalQueueCapacity + 5);
   reset();
   // Wake on the 1.75: clock anchor (0), startup (1..10), eleven sleep
   // records (11..21), acceptance, ready (23), health and BLE reconnect.
@@ -109,6 +124,7 @@ int main() {
   mutexAvailable = false;
   assert(!enqueue(important) && queuedDepth() == kQueueCapacity);
   assert(dropped == 1 && count(DropReason::QueueBusy) == 1);
+  assert(normalQueueCriticalCount == 0);
   assert(count(DropReason::NormalEvicted) == 0 && mutationLockAttempts == kQueueCapacity + 1);
   reset(); normalQueue = nullptr;
   assert(!enqueue(ordinary) && count(DropReason::QueueUnavailable) == 1);
@@ -153,21 +169,27 @@ int main() {
   for (unsigned i=0; i<kQueueCapacity; ++i) assert(enqueue(important));
   assert(!enqueue(important) && count(DropReason::QueueFull) == 1);
   assert(count(DropReason::NormalEvicted) == 0);
-  // A writer owns the shared publication fence across both peeks. Try the
-  // previously missed empty/empty -> ordinary40 -> critical41 interleaving.
+  // The writer was preempted immediately after finding the normal lane
+  // empty. A complete pair of appends may occur before its critical peek.
+  for (bool criticalFirst : {false, true}) {
+    reset();
+    mutexAvailable = false;
+    afterNormalPeek = [criticalFirst] {
+      QueuedEvent a{40, criticalFirst}, b{41, !criticalFirst};
+      assert(enqueue(a) && enqueue(b));
+    };
+    QueuedEvent observed{}; QueueHandle_t selected = nullptr;
+    for (unsigned seq : {40U, 41U}) {
+      assert(peekNextEvent(observed, selected) && observed.sequence == seq);
+      assert(queue_policy::readyToSeal(true, observed.sequence, 41) == (seq == 41));
+      assert(xQueueReceive(selected, &observed, 0) == pdTRUE);
+      assert(observed.sequence == seq);
+    }
+    assert(queuedDepth() == 0 && dropped == 0);
+  }
   reset();
+  for (unsigned i=0; i<kNormalQueueCapacity; ++i) assert(enqueue(ordinary));
   mutexAvailable = false;
-  afterNormalPeek = [&] {
-    QueuedEvent n{40, false}, c{41, true};
-    assert(!enqueue(n) && !enqueue(c));
-  };
-  QueuedEvent observed{}; QueueHandle_t selected = nullptr;
-  assert(!peekNextEvent(observed, selected));
-  assert(dropped == 2 && count(DropReason::QueueBusy) == 2);
-  mutexAvailable = true;
-  QueuedEvent n{42, false}, c{43, true};
-  assert(enqueue(n) && enqueue(c));
-  assert(peekNextEvent(observed, selected) && observed.sequence == 42);
-  assert(xQueueReceive(selected, &observed, 0) == pdTRUE);
-  assert(peekNextEvent(observed, selected) && observed.sequence == 43);
+  assert(!enqueue(ordinary) && count(DropReason::QueueFull)==1);
+  assert(queuedDepth()==kNormalQueueCapacity && dropped==1);
 }

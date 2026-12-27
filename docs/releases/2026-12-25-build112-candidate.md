@@ -91,6 +91,29 @@ tested image. The phone ran Bicino Dev 1.11 (33) with its Dev Watch companion.
   and 11 phone files verified, including the matching ride capture.
   The previous failure during handback did not recur in this run.
 
+## December 27 App Store checks on the standard 1.75-inch board
+
+The tested image was `be84f0e92d0e006c8937bd4271ecf5fba28964ec`,
+SHA-256 `ae085f1f9971f43d0aa7608858840876e3c0f3e12bc6d3ebbcb0ddebe925c20d`.
+USB readback and owner-authenticated boot passed. Both companions ran
+Bicino 1.21 (47) from the App Store.
+
+- The operator cleared a stale Music bond on the phone after deregistration
+  from Dev, then paired the board in regular Bicino. The operator reported
+  working Watch timer and Music through the phone lock check and recovery
+  after two Watch Bluetooth interruptions. The samples did not establish
+  a locked interval or either disconnect duration. Keep the timed cases open.
+- Automatic foreground collection after discard verified 45 firmware chunks
+  and four phone files. The 53 current-boot records through that cutoff
+  were consecutive with zero reported drops or storage errors.
+- A production map installed over Wi-Fi and rendered without fallback.
+  Streets, labels, pan and pinch worked on the standalone Map.
+  Map + Navigation follows the rider and disables these gestures.
+- The separate installation capture verified 45 firmware chunks and six
+  phone files, with one missing firmware event at network readiness.
+  The recorder reported `queue_busy` and zero storage errors. Retest the
+  admission change under transfer load on a newly identified build.
+
 ## Qualification
 
 **Blocked for publication on both boards.** Earlier development tests and

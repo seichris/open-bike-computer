@@ -416,12 +416,18 @@ additional slots cost about 6.25 KiB of PSRAM.
 Spilled critical records do not block normal admission into free shared slots.
 When both lanes are full, one bounded rotation evicts the oldest normal record,
 preserves every critical record and survivor sequence order, and appends the
-new critical record. Publication into either lane shares the writer's bounded
-cross-lane head-selection fence. The writer and admission can wait at most one
-RTOS tick for this short, I/O-free queue mutex. A longer conflict increments
-`queue_busy`; queue-capacity waits remain zero. This prevents a new critical
-event overtaking an unseen older ordinary event when both lanes were initially
-empty. The producer lock remains zero-wait because its scope includes formatting,
+new critical record. The producer waits at most one RTOS tick for the
+writer’s queue mutex. If the writer is preempted, the producer can still
+append to either lane with a zero-wait FreeRTOS send. Only a full critical
+lane with no spill space needs the mutex for eviction. If that operation
+cannot acquire the mutex, the recorder reports `queue_busy`. A full ordinary
+lane reports `queue_full`. Queue depth sampled during a concurrent dequeue
+can miss a transient high-water mark.
+
+The writer excludes eviction while selecting and removing a head. If its
+first normal peek was empty and a critical head appears, the writer rechecks
+the normal lane. Serialized producers have already published any older
+normal event by then. The producer lock remains zero-wait because its scope includes formatting,
 boot-identity preparation and live-ring publication.
 
 The writer runs at priority 1 on CPU1, sharing preemptive time slices with the
