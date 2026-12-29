@@ -538,12 +538,14 @@ class DeviceDebugHttpContractTests(unittest.TestCase):
         ]
         self.assertIn("deviceDebugHttp.cancelSession()", stop)
         self.assertNotIn("finishSessionTeardown()", stop)
-        worker_stopped = MAIN.index("deviceTransferHttp.pollWorkerStopped()",
-                                    MAIN.index("deviceDebugHttp.takeAutomaticExitRequest()"))
+        reap = MAIN.index("deviceTransferHttp.process()",
+                          MAIN.index("deviceDebugHttp.takeAutomaticExitRequest()"))
+        worker_stopped = MAIN.index("deviceTransferHttp.pollWorkerStopped()", reap)
         final_cancel = MAIN.index("deviceDebugHttp.cancelSession()", worker_stopped)
         finish = MAIN.index("deviceDebugHttp.finishSessionTeardown()", worker_stopped)
         self.assertLess(worker_stopped, final_cancel)
         self.assertLess(final_cancel, finish)
+        self.assertLess(finish, MAIN.index("bleNavServer.process()", reap))
 
     def test_diagnostics_exit_defers_reentry_without_sleeping(self):
         stop = MAIN[MAIN.index("bool stopActiveDeviceTransfer()") :

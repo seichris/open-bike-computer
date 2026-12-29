@@ -103,6 +103,10 @@ void operator delete(void *p,size_t) noexcept {std::free(p);}
 #endif
 struct NimBLECharacteristic {} characteristic;
 static NimBLECharacteristic *mapTransferStatusCharacteristic = &characteristic;
+static struct {
+  bool retiring = false;
+  bool workerRetiring() const { return retiring; }
+} deviceTransferHttp;
 static map_transfer_status_protocol::ChunkTransmission pendingDeviceTransferStatusChunks;
 static std::atomic<bool> pendingDeviceTransferStatusContinuation{false};
 static bool pendingDeviceTransferStatusRefresh = false;
@@ -310,6 +314,20 @@ int main() {
   assert(pendingDeviceTransferStatusChunks.nextIndex() == 0);
   currentBody = acknowledged; notifyGenericTransferStatus(nullptr); drain();
   assert((delivered == std::vector<std::string>{oldBody, acknowledged}));
+
+  // The old worker cannot send more chunks. Rebuild the deferred response
+  // from current state only after the owner has reaped it.
+  clear(); currentBody = oldBody; notifyGenericTransferStatus(nullptr);
+  assert(pendingDeviceTransferStatusChunks.active());
+  transport.clear(); // the central already consumed the first chunk(s)
+  deviceTransferHttp.retiring = true;
+  pumpPendingDeviceTransferStatusChunks();
+  assert(!pendingDeviceTransferStatusChunks.active() && transport.empty());
+  currentBody = acknowledged; notifyGenericTransferStatus(nullptr);
+  assert(transport.empty() && !pendingTransferControl.empty());
+  deviceTransferHttp.retiring = false;
+  currentBody = newest; drain();
+  assert((delivered == std::vector<std::string>{newest}));
 
   // Mode / authorization reset must discard the pending refresh and old body.
   clear(); currentBody = oldBody; notifyGenericTransferStatus(nullptr);

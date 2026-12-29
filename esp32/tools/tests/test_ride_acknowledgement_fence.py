@@ -144,6 +144,7 @@ static NimBLECharacteristic *authCharacteristic = nullptr;
 static NimBLECharacteristic *screenConfigurationCharacteristic = nullptr;
 static NimBLECharacteristic *mapTransferStatusCharacteristic = &statusCharacteristic;
 
+static struct { bool workerRetiring() const { return false; } } deviceTransferHttp;
 // --- Extracted firmware --------------------------------------------------
 template <typename T> struct StartupConstructed { T value{}; };
 static std::atomic<bool> deferredNotificationEventReady{true};

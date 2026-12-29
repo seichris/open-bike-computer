@@ -2348,14 +2348,6 @@ void loop() {
       Serial.printf("REMOTE_DEBUG_HTTP: automatic exit applied disabled=%d\n",
                     disabled);
     }
-    // A browser can finish an already admitted request after revocation.
-    // Clear session input again before releasing its store, only after reaping.
-    if (device_debug::frameStore().active() &&
-        deviceTransferHttp.status().mode.empty() &&
-        deviceTransferHttp.pollWorkerStopped()) {
-      deviceDebugHttp.cancelSession();
-      deviceDebugHttp.finishSessionTeardown();
-    }
     if (device_debug::frameStore().uiRefreshDue(now) &&
         displayPowerManager.state() != display_power::State::Off &&
         lv_screen_active() != nullptr) {
@@ -2368,6 +2360,17 @@ void loop() {
     processTransferInactivityTimeout(now);
     updateMapActivationProgressOverlay();
     deviceTransferHttp.process();
+#if DEVICE_REMOTE_DEBUG
+    // Run after the regular reap and before BLE can enter a new mode.
+    // A browser can finish an already admitted request after revocation.
+    // Clear session input again before releasing its store, only after reaping.
+    if (device_debug::frameStore().active() &&
+        !deviceTransferHttp.isSessionEnabled() &&
+        deviceTransferHttp.pollWorkerStopped()) {
+      deviceDebugHttp.cancelSession();
+      deviceDebugHttp.finishSessionTeardown();
+    }
+#endif
     mapTransferHttp.submitPendingRollback();
     mapTransferHttp.submitPendingOperationTask();
     static uint32_t lastLibraryLocationMs = 0;
