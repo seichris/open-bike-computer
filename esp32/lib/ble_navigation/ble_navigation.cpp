@@ -4788,6 +4788,10 @@ static void notifyMapTransferStatus(NimBLECharacteristic *pChar) {
     return;
   }
 
+  if (deviceTransferHttp.workerRetiring()) {
+    queueTransferControl(ble_transfer::Action::None, ble_transfer::NotifyMap);
+    return;
+  }
   static map_transfer_status_protocol::ChunkSession chunkSession;
   const std::string body = mapTransferStatusJson();
   const uint16_t peerMtu = ownerLink().mtu;
@@ -4834,7 +4838,7 @@ static void pumpPendingMapTransferStatusChunks() {
                                                std::memory_order_release);
     return;
   }
-  if (!bleSessionAuthenticated ||
+  if (!bleSessionAuthenticated || deviceTransferHttp.workerRetiring() ||
       !ownerLink().owns(pendingMapTransferStatusRecipient) ||
       mapTransferStatusCharacteristic == nullptr) {
     pendingMapTransferStatusRefresh = false;
@@ -4875,6 +4879,10 @@ static void pumpPendingMapTransferStatusChunks() {
 }
 
 static void sendGenericTransferStatus(NimBLECharacteristic *pChar) {
+  if (deviceTransferHttp.workerRetiring()) {
+    queueTransferControl(ble_transfer::Action::None, ble_transfer::NotifyGeneric);
+    return;
+  }
   const auto recipient = ownerLink().recipient();
   if (!recipient.session) return;
   if (pChar == nullptr) {
@@ -4951,7 +4959,7 @@ static void sendPendingDeviceTransferStatusChunks() {
                                                   std::memory_order_release);
     return;
   }
-  if (!bleSessionAuthenticated ||
+  if (!bleSessionAuthenticated || deviceTransferHttp.workerRetiring() ||
       !ownerLink().owns(pendingDeviceTransferStatusRecipient) ||
       mapTransferStatusCharacteristic == nullptr) {
     pendingDeviceTransferStatusChunks.discardStable();
@@ -5550,6 +5558,10 @@ static void extendTransferLinkGraceForConnect(uint32_t nowMs) {
 
 static void processPendingTransferControl() {
   if (pendingTransferControl.empty()) return;
+  // Leave the latest command in the atomic mailbox. Disconnect cleanup still
+  // runs immediately and can discard work from a previous owner.
+  if (!pendingTransferControl.disconnectPending() && deviceTransferHttp.workerRetiring())
+    return;
   struct Applying {
     Applying() { transferControlApplying.store(true); }
     ~Applying() { transferControlApplying.store(false); }
@@ -5587,6 +5599,10 @@ static void processPendingTransferControl() {
                   mode.c_str(), disabled);
   }
 
+  if (deviceTransferHttp.workerRetiring()) {
+    pendingTransferControl.defer(request);
+    return;
+  }
   const bool requiresAuthenticatedTransferBinding =
       request.action == ble_transfer::Action::EnableMap ||
       request.action == ble_transfer::Action::EnableFirmware ||
@@ -5693,11 +5709,6 @@ static void processPendingTransferControl() {
           "activation_busy", "map activation is still using map storage");
       Serial.println(
           "BLE Map Transfer: enter rejected, activation is still running");
-    } else if (!deviceTransferHttp.waitUntilStopped(2000)) {
-      mapTransferHttp.setLastError(
-          "transfer_stopping", "previous transfer work is still stopping");
-      Serial.println(
-          "BLE Map Transfer: enter rejected, transfer worker is stopping");
     } else {
       // Only validates the card this boot mounted. Storage never remounts or
       // falls back to FFat here, so the recorder needs no checkpoint; a card
@@ -5885,6 +5896,12 @@ static void processPendingTransferControl() {
   }
   case ble_transfer::Action::None:
     break;
+  }
+
+  // A disable is applied once. Only its response is owed after retirement.
+  if (deviceTransferHttp.workerRetiring()) {
+    pendingTransferControl.defer({ble_transfer::Action::None, request.notifications});
+    return;
   }
 
   // pumpPendingMapSessionReady answers statuses held here.

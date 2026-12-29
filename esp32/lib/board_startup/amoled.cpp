@@ -163,8 +163,10 @@ void processFirmwareMaintenanceMode() {
   }
 
   if (firmware_maintenance::exitRequested() && !commitOwnsReboot) {
-    const bool disabled = firmwareUpdateHttp.setEnabled(false);
-    if (disabled && deviceTransferHttp.waitUntilStopped(5500)) {
+    // Keep servicing BLE while a revoked OTA worker finishes. The commit
+    // boundary above always takes precedence over exit and reboot.
+    const bool disabled = !transferStatus.enabled || firmwareUpdateHttp.setEnabled(false);
+    if (disabled && deviceTransferHttp.pollWorkerStopped()) {
       Serial.println("FIRMWARE_MAINTENANCE: returning to normal boot");
       delay(250);
       ::power.deviceRestart();

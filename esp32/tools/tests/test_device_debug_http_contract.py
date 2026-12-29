@@ -536,29 +536,33 @@ class DeviceDebugHttpContractTests(unittest.TestCase):
             MAIN.index("bool stopActiveDeviceTransfer()") :
             MAIN.index("void appRemoteDebugPointerActivity()")
         ]
-        worker_stopped = stop.index(
-            "const bool stopped = deviceTransferHttp.waitUntilStopped(5500)"
-        )
-        final_cancel = stop.index("deviceDebugHttp.cancelSession()", worker_stopped)
-        finish = stop.index("deviceDebugHttp.finishSessionTeardown()", worker_stopped)
+        self.assertIn("deviceDebugHttp.cancelSession()", stop)
+        self.assertNotIn("finishSessionTeardown()", stop)
+        worker_stopped = MAIN.index("deviceTransferHttp.pollWorkerStopped()",
+                                    MAIN.index("deviceDebugHttp.takeAutomaticExitRequest()"))
+        final_cancel = MAIN.index("deviceDebugHttp.cancelSession()", worker_stopped)
+        finish = MAIN.index("deviceDebugHttp.finishSessionTeardown()", worker_stopped)
         self.assertLess(worker_stopped, final_cancel)
         self.assertLess(final_cancel, finish)
 
-    def test_diagnostics_exit_waits_for_worker_before_hotspot_reentry(self):
-        stop = MAIN[
-            MAIN.index("bool stopActiveDeviceTransfer()") :
-            MAIN.index("void appRemoteDebugPointerActivity()")
-        ]
-        diagnostics = stop[
-            stop.index('if (status.mode == "diagnostics")') :
-            stop.index('if (status.mode == "map")')
-        ]
+    def test_diagnostics_exit_defers_reentry_without_sleeping(self):
+        stop = MAIN[MAIN.index("bool stopActiveDeviceTransfer()") :
+                    MAIN.index("void appRemoteDebugPointerActivity()")]
+        diagnostics = stop[stop.index('if (status.mode == "diagnostics")') :
+                           stop.index('if (status.mode == "map")')]
         self.assertIn("deviceTransferHttp.setEnabled(false)", diagnostics)
-        self.assertIn("deviceTransferHttp.waitUntilStopped(5500)", diagnostics)
-        self.assertLess(
-            diagnostics.index("deviceTransferHttp.setEnabled(false)"),
-            diagnostics.index("deviceTransferHttp.waitUntilStopped(5500)"),
-        )
+        self.assertNotIn("waitUntilStopped", diagnostics)
+        for source in (MAIN, BLE, TRANSFER_HTTP):
+            self.assertNotIn("waitUntilStopped(", source)
+        control = BLE[BLE.index("static void processPendingTransferControl() {"):]
+        self.assertLess(control.index("deviceTransferHttp.workerRetiring()"),
+                        control.index("pendingTransferControl.take()"))
+        self.assertLess(control.index("pendingTransferControl.defer(request)"),
+                        control.index("deviceTransferHttp.bindAuthenticatedBleSession("))
+        exit_action = control[control.index("case ble_transfer::Action::DisableAll:"):]
+        self.assertLess(exit_action.index("pendingTransferControl.defer("),
+                        exit_action.index("notifyGenericTransferStatus("))
+        self.assertIn("!pollWorkerStopped()", TRANSFER_HTTP)
 
     def test_remote_boot_uses_existing_waveshare_button_path(self):
         button = MAIN[

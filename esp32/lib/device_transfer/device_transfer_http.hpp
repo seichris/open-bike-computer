@@ -176,7 +176,10 @@ public:
   void beginShutdown();
   void pollShutdown();
   bool isShutdownQuiescent() const;
-  bool waitUntilStopped(uint32_t timeoutMs);
+  // Authorization is already gone, but publishing empty status or accepting
+  // a replacement must wait until the owner has reaped the worker.
+  bool workerRetiring() const;
+  bool pollWorkerStopped();
 
 private:
   uint16_t port_ = 8080;
@@ -261,6 +264,9 @@ private:
   size_t handlerCount_ = 0;
   TaskHandle_t workerTask_ = nullptr;
   bool workerStopped_ = false;
+  void armWorkerRetirementLocked();
+  uint32_t workerStopStartedMs_ = 0, workerStopTimeoutMs_ = 0;
+  bool workerStopDebug_ = false;
   TransferClient *activeClient_ = nullptr;
   NetworkOperationOwner *networkOperationOwner_ = nullptr;
 
