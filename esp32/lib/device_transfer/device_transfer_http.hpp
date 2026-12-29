@@ -19,6 +19,17 @@
 
 namespace device_transfer {
 
+// Housekeeping needs a single consistent observation of these fields. Only
+// an explicit status request should copy credentials and sample heap/TLS data.
+struct TransferActivity {
+  bool enabled = false;
+  std::string mode;
+  bool hasError = false;
+  uint32_t errorSequence = 0;
+  uint32_t lastUsefulTrafficMs = 0;
+  bool authorizedRequestInProgress = false;
+};
+
 struct HttpTransferStatus {
   bool configured = false;
   bool enabled = false;
@@ -162,6 +173,7 @@ public:
   bool bindResourceOperation(const HttpRequest &request, const std::string &mode,
                              const std::string &operationID);
   void process();
+  TransferActivity activity() const;
   HttpTransferStatus status() const;
   bool isRequestAuthorized(const HttpRequest &request);
   void noteDiagnosticsModeDecision(bool matches);
