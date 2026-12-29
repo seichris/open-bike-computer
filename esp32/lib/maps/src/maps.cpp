@@ -74,6 +74,7 @@ const char *TAG PROGMEM = "Maps";
 
 #include "../../gui/src/mainScr.hpp"
 #include "../../route_overlay/route_overlay.hpp"
+#include "../../utils/src/task_data_placement.hpp"
 #include <algorithm>
 #include <atomic>
 #include <esp_heap_caps.h>
@@ -7962,10 +7963,6 @@ void Maps::renderLiveForeground() {
   presentationSignature = fnvMix64(
       presentationSignature, visibleRenderResult.version.sequence);
   presentationSignature =
-      fnvMix64(presentationSignature, doubleBits(presented.x));
-  presentationSignature =
-      fnvMix64(presentationSignature, doubleBits(presented.y));
-  presentationSignature =
       fnvMix64(presentationSignature, doubleBits(projectedPivot.x));
   presentationSignature =
       fnvMix64(presentationSignature, doubleBits(projectedPivot.y));
@@ -7987,29 +7984,15 @@ void Maps::renderLiveForeground() {
     presentationSignature =
         fnvMix64(presentationSignature, doubleBits(view.placement.offset.y));
   }
+  const uint64_t scene = presentationSignature;
+  presentationSignature =
+      fnvMix64(presentationSignature, doubleBits(presented.x));
+  presentationSignature =
+      fnvMix64(presentationSignature, doubleBits(presented.y));
   if (presentationSignature == lastForegroundPresentationSignature &&
       !lv_obj_has_flag(canvasForeground, LV_OBJ_FLAG_HIDDEN)) {
     return;
   }
-
-  bindMapForegroundCanvas(canvasForeground, width, height);
-  lv_obj_center(canvasForeground);
-  lv_img_set_angle(canvasForeground, 0);
-  lv_image_set_scale(canvasForeground, LV_SCALE_NONE);
-
-  lv_draw_buf_t *drawBuffer = lv_canvas_get_draw_buf(canvasForeground);
-  if (drawBuffer == nullptr || drawBuffer->data == nullptr) {
-    hideForeground();
-    return;
-  }
-  const size_t colorStridePixels =
-      static_cast<size_t>(drawBuffer->header.stride / sizeof(uint16_t));
-  auto *alpha = static_cast<uint8_t *>(drawBuffer->data) +
-                static_cast<size_t>(drawBuffer->header.stride) * height;
-  map_surface::Rgb565A8Surface surface{
-      reinterpret_cast<uint16_t *>(drawBuffer->data), alpha, width, height,
-      colorStridePixels, colorStridePixels};
-  surface.clearAlpha();
 
   // This is the exact transform used by updatePresentedFrameTransform(): the
   // immutable base projection supplies source pixels, the presented rider is
@@ -8045,6 +8028,46 @@ void Maps::renderLiveForeground() {
     };
     presentation.elevationGridStep = double(map_terrain::STEP);
   }
+  // The framebuffer and this bounded external-BSS workspace belong to the
+  // UI task. Terrain may subdivide a segment. Preserve its direct drawing
+  // path, as well as composited reference tracks, gestures and smooth edges.
+  static BICINO_TASK_DATA LiveRouteCache cache;
+  const bool smooth = !board::display::monochrome &&
+      renderer_tuning::isDesignReplay(visibleRenderResult.tuningProfile);
+  auto action = LiveRouteCache::Action::Direct;
+  if (!board::display::monochrome && !smooth && !viewOwnsPlacement &&
+      !RouteReferenceTrack::ENABLED) {
+    const bool canvasValid = lastForegroundPresentationSignature != 0 &&
+        !lv_obj_has_flag(canvasForeground, LV_OBJ_FLAG_HIDDEN);
+    action = cache.prepare(route, visibleProjection, routeLineWidth, presented,
+                           presentation, scene, canvasValid);
+    if (action == LiveRouteCache::Action::Reuse) {
+      lastForegroundPresentationSignature = presentationSignature;
+      return;
+    }
+  } else {
+    cache.invalidate();
+  }
+
+  bindMapForegroundCanvas(canvasForeground, width, height);
+  lv_obj_center(canvasForeground);
+  lv_img_set_angle(canvasForeground, 0);
+  lv_image_set_scale(canvasForeground, LV_SCALE_NONE);
+
+  lv_draw_buf_t *drawBuffer = lv_canvas_get_draw_buf(canvasForeground);
+  if (drawBuffer == nullptr || drawBuffer->data == nullptr) {
+    hideForeground();
+    return;
+  }
+  const size_t colorStridePixels =
+      static_cast<size_t>(drawBuffer->header.stride / sizeof(uint16_t));
+  auto *alpha = static_cast<uint8_t *>(drawBuffer->data) +
+                static_cast<size_t>(drawBuffer->header.stride) * height;
+  map_surface::Rgb565A8Surface surface{
+      reinterpret_cast<uint16_t *>(drawBuffer->data), alpha, width, height,
+      colorStridePixels, colorStridePixels};
+  surface.clearAlpha();
+
   // Unanchored and muted, under the anchored guidance line.
   if constexpr (RouteReferenceTrack::ENABLED)
     RouteReferenceTrack::drawSnapshot(routeReferenceTrack.snapshot(), surface,
@@ -8057,11 +8080,11 @@ void Maps::renderLiveForeground() {
                  static_cast<int>(stableViewportShift.x),
                  static_cast<int>(stableViewportShift.y)};
   }
-  RouteOverlay::drawSnapshot(route, surface, visibleProjection, routeLineWidth,
-                             &presented, &presentation,
-                             !board::display::monochrome &&
-                                 renderer_tuning::isDesignReplay(visibleRenderResult.tuningProfile),
-                             occlusion);
+  if (action == LiveRouteCache::Action::Paint)
+    cache.draw(surface);
+  else
+    RouteOverlay::drawSnapshot(route, surface, visibleProjection, routeLineWidth,
+                               &presented, &presentation, smooth, occlusion);
 
   lv_obj_clear_flag(canvasForeground, LV_OBJ_FLAG_HIDDEN);
   lv_obj_invalidate(canvasForeground);

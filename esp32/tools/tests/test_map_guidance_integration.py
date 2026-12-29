@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 import re
+import subprocess
+import sys
 import unittest
 
 
@@ -471,6 +473,14 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
             covered = function_body(family, "bool Maps::readyFrameCovered")
             self.assertIn("map_camera::cropCovered", covered)
             self.assertIn("map_presentation::frameCoversViewport", covered)
+
+    def test_live_route_reuse_is_pixel_exact(self):
+        foreground = function_body(MAP_RENDERER_SOURCE, "void Maps::renderLiveForeground")
+        self.assertLess(foreground.index("Action::Reuse"), foreground.index("bindMapForegroundCanvas"))
+        subprocess.run(
+            [sys.executable, str(ESP32_ROOT / "tools/benchmarks/route_foreground.py")],
+            check=True,
+        )
 
     def test_live_route_and_marker_share_presented_frame_transform(self):
         foreground = function_body(MAP_RENDERER_SOURCE, "void Maps::renderLiveForeground")
