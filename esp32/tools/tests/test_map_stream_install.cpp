@@ -2271,11 +2271,25 @@ void testInventoryMetadataCanYield() {
   assert(!installer.resumeInstalledMapCheck(invalid, nullptr).ok);
   writeFile(path, text);
   MapTransferInstaller::LibraryScan scan;
+  struct ScanProgress {
+    MapTransferInstaller::LibraryScan &scan;
+    bool sawCompletedMap = false;
+  } progress{scan};
+  installer.setStorageProgressCallback([](void *context) {
+    auto &state = *static_cast<ScanProgress *>(context);
+    if (!state.scan.maps.empty() && state.scan.pendingSession.empty()) {
+      // Only the summary can survive while the next manifest is being read.
+      assert(state.scan.manifest.files.capacity() == 0);
+      state.sawCompletedMap = true;
+    }
+  }, &progress);
   attempts = 0;
   do {
     assert(++attempts < 40);
     result = installer.resumeMapLibrary(scan, oneStep());
   } while (result.code == "library_deferred");
+  installer.setStorageProgressCallback(nullptr, nullptr);
+  assert(progress.sawCompletedMap);
   assert(result.ok && scan.maps.size() == 1 && scan.maps.front().sessionId == id);
   attempts = 0;
   do {

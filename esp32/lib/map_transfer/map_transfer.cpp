@@ -4450,12 +4450,13 @@ InstallStatus MapTransferInstaller::resumeMapLibrary(
         scan.pendingSession, scan.maps.back(), scan.manifest, &scan.metadata, shouldYield);
     if (!metadata.ok) scan.maps.pop_back();
     if (metadata.code == "library_deferred") return metadata;
-    scan.metadata.pending.reset();
+    // The summary owns everything the inventory needs. Free this file list
+    // before allocating the next map's resumable parsing workspace.
+    scan.manifest = {};
     scan.pendingSession.clear();
     if (storageProgressCallback_) storageProgressCallback_(storageProgressContext_);
   }
   scan.directory.reset();
-  scan.manifest = {};
   std::sort(scan.maps.begin(), scan.maps.end(), [](const InstalledMap &a, const InstalledMap &b) {
     return a.sessionId < b.sessionId;
   });
