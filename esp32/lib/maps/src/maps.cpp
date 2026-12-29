@@ -5798,21 +5798,22 @@ void Maps::updatePresentedPoseForScreen(uint32_t nowMs, bool mapVisible) {
       (rotationMode == ROT_COURSE_UP || routeActive || maneuverActive);
   headingResolver.setNavigationSession(sessionActive, headingSessionEpoch);
 
-  double routeDegrees = 0.0;
-  uint16_t routeHeading = 0;
-  const bool routeValid =
-      routeActive &&
-      routeOverlay.headingNear(gps.gpsData.latitude, gps.gpsData.longitude,
-                               routeHeading);
-  if (routeValid)
-    routeDegrees = routeHeading;
-
-  double resolvedHeading = 0.0;
   const bool measuredValid = gps.gpsData.headingValid &&
                              gps.gpsData.heading < 360U;
+  const bool preferRoute = !bleNavServer.supportsExplicitInvalidGpsHeading();
+  // Looking up a course copies the route and scans every segment. An
+  // inactive session ignores both inputs. Modern clients also distinguish
+  // measured north from an invalid fix, so the route cannot win that case.
+  uint16_t routeHeading = 0;
+  const bool routeValid = sessionActive && routeActive &&
+      (preferRoute || !measuredValid) &&
+      routeOverlay.headingNear(gps.gpsData.latitude, gps.gpsData.longitude,
+                               routeHeading);
+
+  double resolvedHeading = 0.0;
   const bool headingValid = headingResolver.resolve(
-      measuredValid, gps.gpsData.heading, routeValid, routeDegrees,
-      resolvedHeading, !bleNavServer.supportsExplicitInvalidGpsHeading());
+      measuredValid, gps.gpsData.heading, routeValid, routeHeading,
+      resolvedHeading, preferRoute);
   const BLEDebugStats bleStats = bleNavServer.getDebugStats();
   const auto sourceSample = gps_input_freshness::presentationSample(
       gps.presentationSample, bleStats.gpsSource);

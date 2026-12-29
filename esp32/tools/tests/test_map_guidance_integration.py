@@ -753,6 +753,12 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
         )
         self.assertIn("mapView.resetViewPresentation();", show_tile)
 
+    def test_route_heading_scan_counts_and_decisions(self):
+        import subprocess
+        import sys
+        replay = ESP32_ROOT / "tools/benchmarks/route_heading.py"
+        subprocess.run([sys.executable, str(replay)], check=True)
+
     def test_course_up_scheduler_honors_legacy_heading_negotiation(self):
         heading = function_body(
             MAIN_SCREEN_SOURCE,
