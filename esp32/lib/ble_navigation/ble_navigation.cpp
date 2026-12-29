@@ -57,6 +57,7 @@ extern Power power;
 #include "../map_transfer/map_renderer_status.hpp"
 #include "renderer_diagnostics_ble_protocol.hpp"
 #include "transfer_control_dispatch.hpp"
+#include "map_status_work.hpp"
 #include "workout_telemetry_protocol.hpp"
 #include "workout_telemetry_runtime.hpp"
 #include "ride_automation_protocol.hpp"
@@ -264,6 +265,7 @@ static ble_link_snapshot::Recipient pendingDeviceTransferStatusRecipient{};
 static std::atomic<bool> pendingDeviceTransferStatusContinuation{false};
 // Only the Arduino owner task touches the chunk stream and this refresh bit.
 static bool pendingDeviceTransferStatusRefresh = false;
+static map_status_work::Mailbox mapStorageWork;
 // Arduino-task owned: a map entry whose compact DRDY message is still owed.
 static bool pendingMapSessionReady = false;
 static ble_link_snapshot::Recipient pendingMapSessionReadyRecipient{};
@@ -3546,7 +3548,7 @@ static void requestMusicPairing() {
 static bool ownerOperationBusy() {
   return firmware_maintenance::active() || ownershipRestartRequested.load() ||
          screenCommitPending.load() || pendingTransferControl.transitionPending() ||
-         transferControlApplying.load() ||
+         transferControlApplying.load() || mapStorageWork.entering() ||
          deviceTransferHttp.isSessionEnabled() || deviceTransferHttp.bleLinkGraceActive() ||
          mapTransferHttp.activationSnapshot().running ||
          diagnosticsSessionStartInProgress.load() ||
@@ -4147,15 +4149,15 @@ struct ActivePresentationCache {
 };
 
 struct ActiveMapStatusSnapshot {
+  bool streamSupported = false;
   bool available = false;
   std::string errorCode;
   map_transfer::ActiveMapSelection activeMap;
   map_transfer::MapPresentationMetadata presentation;
 };
 
-// Keep filesystem/manifest work out of the JSON composition frame. The VFS
-// stat path is deep enough that combining both phases can consume most of the
-// Arduino loop task stack during an iPhone status request.
+// The storage task constructs the snapshot. The UI only reads the published
+// value while the mailbox guarantees that no new read has been submitted.
 // Both objects carry non-zero defaults; as plain statics their whole
 // initializer images would sit in .data. StartupConstructed keeps them in
 // .bss, value-initialized during static initialization.
@@ -4252,7 +4254,7 @@ __attribute__((noinline)) static std::string composeMapTransferStatusJson(
   map_transfer::HttpTransferStatus transferStatus = mapTransferHttp.status();
   const map_transfer::ActiveMapSelection &activeMap =
       activeMapStatus.activeMap;
-  const bool streamSupported = mapTransferHttp.streamInstallSupported();
+  const bool streamSupported = activeMapStatus.streamSupported;
 
   std::string body = std::string("{\"configured\":") +
                      (transferStatus.configured ? "true" : "false") +
@@ -4392,7 +4394,8 @@ __attribute__((noinline)) static std::string composeMapTransferStatusJson(
 }
 
 static std::string mapTransferStatusJson() {
-  auto body = composeMapTransferStatusJson(readActiveMapStatusSnapshot());
+  // The storage worker has handed the snapshot back to this UI pass.
+  auto body = composeMapTransferStatusJson(activeMapStatusSnapshotStorage.value);
   body.pop_back();
   body += ",\"mapLibrary\":" + mapTransferHttp.mapLibraryJson(true) + "}";
   return body;
@@ -4773,9 +4776,8 @@ static std::string genericTransferStatusJson() {
   return body;
 }
 
-static void notifyMapTransferStatus(NimBLECharacteristic *pChar) {
-  const auto recipient = ownerLink().recipient();
-  if (!recipient.session) return;
+static void notifyMapTransferStatus(NimBLECharacteristic *pChar, Recipient recipient) {
+  if (!recipient.session || !ownerLink().owns(recipient)) return;
   if (pChar == nullptr) {
     pChar = mapTransferStatusCharacteristic;
   }
@@ -5548,6 +5550,111 @@ static void extendTransferLinkGraceForConnect(uint32_t nowMs) {
 }
 // END transfer link grace connect extension
 
+static map_status_work::Result probeMapEntry() {
+  using map_status_work::Result;
+  const bool mounted = storage.ensureSdMounted();
+  if (!mounted) return Result::NoCard;
+  return mapTransferHttp.refreshStreamStorageCapability(true)
+             ? Result::Ready : Result::Unwritable;
+}
+
+static void finishMapEntry(map_status_work::Result result) {
+  using map_status_work::Result;
+  if (result == Result::NoCard) {
+    mapTransferHttp.setLastError(
+        "sd_unavailable", storage.mapStorageAvailable()
+            ? "SD card is not readable; reinsert it and restart the device"
+            : "no SD card was mounted at startup; insert one and restart the device");
+  } else if (result == Result::Unwritable) {
+    mapTransferHttp.setLastError("sd_unwritable", "SD card map storage is not writable");
+  } else if (result != Result::Ready) {
+    mapTransferHttp.setLastError("storage_busy", "map storage could not be checked");
+  } else {
+    const bool enabled = mapTransferHttp.setEnabled(true);
+    if (enabled)
+      armMapSessionReady();
+    (void)ride_diagnostics::record(
+        enabled ? ride_diagnostics::Level::Info : ride_diagnostics::Level::Warning,
+        "map", "transfer_entered",
+        enabled ? "{\"active\":true}" : "{\"active\":false}");
+  }
+}
+
+// No BLE, LVGL, session secrets or notification queues on the storage task.
+static void runMapStorageWork(void *) {
+  using namespace map_status_work;
+  Result result = Result::Failed;
+  try {
+    if (mapStorageWork.job() == Kind::Entry) {
+      result = probeMapEntry();
+    } else {
+      readActiveMapStatusSnapshot();
+      activeMapStatusSnapshotStorage.value.streamSupported =
+          mapTransferHttp.streamInstallSupported();
+      result = Result::Ready;
+    }
+  } catch (const std::bad_alloc &) {
+    activePresentationCacheStorage.value.clear();
+  }
+  mapStorageWork.finish(result);
+  ui_scheduler::notify(ui_scheduler::WakeReason::Ble);
+}
+
+static void requestMapStatus() {
+  if (pendingMapTransferStatusChunks.active()) {
+    pendingMapTransferStatusRefresh = true;
+    return;
+  }
+  mapStorageWork.request(map_status_work::Kind::Status, ownerLink().recipient(), millis());
+}
+
+static void serviceMapStorageWork() {
+  using namespace map_status_work;
+  if (!mapStorageWork.pending()) return;
+  const auto recipient = mapStorageWork.owner();
+  if (!ownerLink().owns(recipient)) mapStorageWork.cancel();
+  const auto result = mapStorageWork.poll(
+      millis(), mapTransferHttp.statusStorageRevision(),
+      storage.mapStorageAvailable() && storage.getSdLoaded(), [] {
+        return mapView.requestStorageControl(runMapStorageWork, nullptr, true);
+      });
+  if (result == Result::Pending) return;
+
+  // Keep owner admission closed until the entry has been applied or rejected.
+  struct Complete {
+    ~Complete() { mapStorageWork.cancel(); }
+  } complete;
+  const bool entry = mapStorageWork.entering();
+  if (!bleSessionAuthenticated || !ownerLink().owns(recipient)) return;
+  if (entry) {
+    // Recheck all admission conditions after the asynchronous write probe.
+    if (pendingTransferControl.transitionPending()) return;
+    if (deviceTransferHttp.isSessionEnabled() ||
+        diagnosticsSessionStartInProgress.load() ||
+        mapTransferHttp.activationSnapshot().running ||
+        !deviceTransferHttp.bindAuthenticatedBleSession(
+            currentAuthenticatedTransferSessionId()) ||
+        !ownerLink().owns(recipient)) {
+      mapTransferHttp.setLastError("transfer_busy", "map transfer admission changed");
+    } else {
+      finishMapEntry(result);
+    }
+    if (!pendingMapSessionReady)
+      queueTransferControl(ble_transfer::Action::None,
+                           ble_transfer::NotifyMap | ble_transfer::NotifyGeneric);
+    return;
+  }
+  if (result != Result::Ready) {
+    // No mounted volume, allocation failure or bounded submit timeout. Never
+    // reuse a previous selection or advertise an unverified writable card.
+    auto &snapshot = activeMapStatusSnapshotStorage.value;
+    snapshot.available = snapshot.streamSupported = false;
+    snapshot.errorCode = result == Result::NoCard ? "active_missing" : "storage_busy";
+    activePresentationCacheStorage.value.clear();
+  }
+  notifyMapTransferStatus(mapTransferStatusCharacteristic, recipient);
+}
+
 static void processPendingTransferControl() {
   if (pendingTransferControl.empty()) return;
   struct Applying {
@@ -5566,6 +5673,8 @@ static void processPendingTransferControl() {
     // token or hotspot secret that belonged to the previous session.
     resetPendingDeviceTransferStatusChunks();
     pendingMapSessionReady = false;
+    if (request.disconnectCleanup || request.action != ble_transfer::Action::EnableMap)
+      mapStorageWork.cancel();
   }
 
   if (request.disconnectCleanup) {
@@ -5603,7 +5712,7 @@ static void processPendingTransferControl() {
         "ble_owner_required",
         "device transfer requires the authenticated owner BLE session");
     if (request.notifications & ble_transfer::NotifyMap)
-      notifyMapTransferStatus(mapTransferStatusCharacteristic);
+      requestMapStatus();
     if (request.notifications & ble_transfer::NotifyGeneric)
       notifyGenericTransferStatus(mapTransferStatusCharacteristic);
     Serial.println(
@@ -5617,7 +5726,7 @@ static void processPendingTransferControl() {
     Serial.println(
         "BLE Device Transfer: enter rejected, diagnostics are preparing");
     if (request.notifications & ble_transfer::NotifyMap)
-      notifyMapTransferStatus(mapTransferStatusCharacteristic);
+      requestMapStatus();
     if (request.notifications & ble_transfer::NotifyGeneric)
       notifyGenericTransferStatus(mapTransferStatusCharacteristic);
     return;
@@ -5699,39 +5808,7 @@ static void processPendingTransferControl() {
       Serial.println(
           "BLE Map Transfer: enter rejected, transfer worker is stopping");
     } else {
-      // Only validates the card this boot mounted. Storage never remounts or
-      // falls back to FFat here, so the recorder needs no checkpoint; a card
-      // that was missing, failed or replaced is used after a restart.
-      const bool mounted = storage.ensureSdMounted();
-      if (!mounted) {
-        mapTransferHttp.setLastError(
-            "sd_unavailable",
-            storage.mapStorageAvailable()
-                ? "SD card is not readable; reinsert it and restart the device"
-                : "no SD card was mounted at startup; insert one and restart "
-                  "the device");
-        Serial.println(
-            "BLE Map Transfer: enter rejected, SD card is not mounted");
-      } else if (!mapTransferHttp.refreshStreamStorageCapability(true)) {
-        // The card validated; only its map namespace is not writable (full,
-        // locked or blocked). It stays in use for maps and diagnostics, and
-        // the next request probes it again.
-        mapTransferHttp.setLastError(
-            "sd_unwritable", "SD card map storage is not writable");
-        Serial.println(
-            "BLE Map Transfer: enter rejected, SD card is not writable");
-      } else {
-        const bool enabled = mapTransferHttp.setEnabled(true);
-        if (enabled)
-          armMapSessionReady();
-        Serial.printf("BLE Map Transfer: enter applied, enabled=%d\n",
-                      enabled);
-        (void)ride_diagnostics::record(
-            enabled ? ride_diagnostics::Level::Info
-                    : ride_diagnostics::Level::Warning,
-            "map", "transfer_entered",
-            enabled ? "{\"active\":true}" : "{\"active\":false}");
-      }
+      mapStorageWork.request(map_status_work::Kind::Entry, ownerLink().recipient(), millis());
     }
     break;
   }
@@ -5888,9 +5965,9 @@ static void processPendingTransferControl() {
   }
 
   // pumpPendingMapSessionReady answers statuses held here.
-  const bool holdStatus = mapSessionStartHoldsStatus();
+  const bool holdStatus = mapStorageWork.entering() || mapSessionStartHoldsStatus();
   if (!holdStatus && (request.notifications & ble_transfer::NotifyMap)) {
-    notifyMapTransferStatus(mapTransferStatusCharacteristic);
+    requestMapStatus();
   }
   if (!holdStatus && (request.notifications & ble_transfer::NotifyGeneric)) {
     // A status poll must finish any in-flight DSTC stream. The iPhone polls
@@ -9722,6 +9799,7 @@ void BLENavigationServer::process() {
   processPendingTransferControl();
   if (mapTransferHttp.takeOperationStatusNotification())
     queueTransferControl(ble_transfer::Action::None, ble_transfer::NotifyMap);
+  serviceMapStorageWork();
   pumpPendingMapSessionReady();
   if (!mapSessionStartHoldsStatus())
     pumpPendingMapTransferStatusChunks();
@@ -9732,7 +9810,7 @@ void BLENavigationServer::process() {
       mapTransferStatusCharacteristic != nullptr &&
       pendingMapAvailabilityStatus.exchange(false,
                                             std::memory_order_acq_rel)) {
-    notifyMapTransferStatus(mapTransferStatusCharacteristic);
+    requestMapStatus();
   }
   pumpPendingDeviceTransferStatusChunks();
   pumpPendingRendererDiagnosticsChunks();
@@ -10117,7 +10195,7 @@ static bool hasPendingScreenConfigurationInput() {
 
 static bool hasPendingInboundBleInput() {
   return pendingMapInputCount.load(std::memory_order_acquire) != 0 ||
-         !pendingTransferControl.empty() ||
+         !pendingTransferControl.empty() || mapStorageWork.entering() ||
          hasPendingScreenConfigurationInput() ||
          diagnosticsSessionPreparationComplete.load(std::memory_order_acquire);
 }

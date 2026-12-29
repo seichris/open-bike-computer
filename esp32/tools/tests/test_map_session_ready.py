@@ -154,12 +154,25 @@ int main() {
                             str(path), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
 
+    def test_storage_mailbox(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / "map-status-work"
+            subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                            "-I" + str(ROOT / "lib/ble_navigation"),
+                            str(ROOT / "tools/tests/test_map_status_work.cpp"),
+                            "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_only_map_entry_arms_the_message(self):
         control = between(SOURCE, "static void processPendingTransferControl() {",
                           "// pumpPendingMapSessionReady answers statuses held here.")
         self.assertEqual(SOURCE.count("armMapSessionReady();"), 2)
         entry = between(control, "case ble_transfer::Action::EnableMap", "break;")
-        self.assertEqual(entry.count("armMapSessionReady();"), 2)
+        self.assertEqual(entry.count("armMapSessionReady();"), 1)
+        self.assertIn("mapStorageWork.request(map_status_work::Kind::Entry", entry)
+        completion = between(SOURCE, "static void finishMapEntry(", "static void runMapStorageWork(")
+        self.assertIn("armMapSessionReady();", completion)
+        self.assertIn("mapStorageWork.entering() || mapSessionStartHoldsStatus()", SOURCE)
         # A boundary forgets the message together with the plaintext statuses.
         boundary = between(control, "resetPendingDeviceTransferStatusChunks();", "}")
         self.assertIn("pendingMapSessionReady = false;", boundary)

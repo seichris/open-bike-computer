@@ -248,6 +248,12 @@ bool MapTransferHttpServer::refreshStreamStorageCapability(
   return available;
 }
 
+std::array<uint64_t, 4> MapTransferHttpServer::statusStorageRevision() const {
+  StateGuard guard(*this);
+  return {selectionHealth_.revision, libraryRevision_, streamStorageAvailable_,
+          static_cast<uint64_t>(activationState_.status())};
+}
+
 bool MapTransferHttpServer::streamInstallSupported() const {
   lockState();
   const bool available = streamStorageAvailable_;
