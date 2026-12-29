@@ -1,6 +1,7 @@
 #pragma once
 
 #include "map_activation_status.hpp"
+#include "map_activation_workspace.hpp"
 #include "map_root_state.hpp"
 #include <array>
 #include <cstddef>
@@ -34,6 +35,12 @@ struct MapPresentationRevision {
   uint64_t bytes = 0;
   int64_t modifiedSeconds = 0;
   uint64_t inode = 0;
+  long modifiedNanos = 0;
+
+  bool operator==(const MapPresentationRevision &other) const {
+    return bytes == other.bytes && inode == other.inode &&
+           modifiedSeconds == other.modifiedSeconds && modifiedNanos == other.modifiedNanos;
+  }
 };
 
 struct MapManifest {
@@ -168,6 +175,15 @@ private:
                     0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
 
   void transform(const uint8_t *chunk);
+};
+
+// Own the bytes and hash between storage turns. No open descriptor survives
+// a pause. The caller drops this state on a new operation or installation.
+struct ManifestInput {
+  std::string source, text, digest;
+  MapPresentationRevision revision;
+  Sha256Hasher sha;
+  size_t read = 0;
 };
 
 enum class ActivationBeginResult {
@@ -420,6 +436,13 @@ public:
   std::string stagingRoot(const std::string &sessionId) const;
   std::string stagedArchivePath(const std::string &sessionId) const;
 
+  struct PresentationCursor {
+    std::unique_ptr<ManifestInput, ActivationWorkspaceDeleter> primary, backup;
+  };
+  InstallStatus resumeActiveMapPresentation(
+      const ActiveMapSelection &selection, MapPresentationMetadata &presentation,
+      PresentationCursor &cursor, const InventoryYield &shouldYield) const;
+
 protected:
   virtual int renameStoragePath(const char *from, const char *to) const;
   // Exact mutation boundary seam for crash qualification. Production is a
@@ -451,7 +474,11 @@ private:
   bool preparationBlocksActivation(const ReadyStreamMap &ready) const;
   InstallStatus readStreamMapMetadata(const std::string &sessionId,
                                       ReadyStreamMap &ready, bool prepared,
-                                      std::string *validatedMarker = nullptr) const;
+                                      std::string *validatedMarker = nullptr,
+                                      const std::string *observedDigest = nullptr) const;
+  InstallStatus resumeManifestInput(const std::string &path, ManifestInput &cursor,
+                                    const InventoryYield &shouldYield,
+                                    bool retainText = true) const;
   std::string storageRoot_;
   std::string operationDeviceID_;
   StorageProgressCallback storageProgressCallback_ = nullptr;

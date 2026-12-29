@@ -226,6 +226,9 @@ struct MapPresentationRevision {
   uint64_t bytes = 0;
   int64_t modifiedSeconds = 0;
   uint64_t inode = 0;
+  bool operator==(const MapPresentationRevision &r) const {
+    return bytes == r.bytes && modifiedSeconds == r.modifiedSeconds && inode == r.inode;
+  }
 };
 struct InstallStatus {
   bool ok = false;
@@ -249,8 +252,11 @@ public:
     revision = {1, 2, 3};
     return true;
   }
-  InstallStatus readActiveMapPresentation(const ActiveMapSelection &,
-                                          MapPresentationMetadata &metadata) {
+  struct PresentationCursor {};
+  template<class Yield>
+  InstallStatus resumeActiveMapPresentation(const ActiveMapSelection &,
+                                            MapPresentationMetadata &metadata,
+                                            PresentationCursor &, Yield) {
     metadata.displayName = "Area";
     return {true, "ok", ""};
   }
@@ -260,6 +266,8 @@ private:
 };
 } // namespace map_transfer
 
+static uint32_t millis() { return 100; }
+static struct { bool shouldYieldLibraryScan() { return false; } } mapView;
 Storage *bootStorage = nullptr;
 #define storage (*bootStorage)
 // PRODUCTION_ACTIVE_MAP_STATUS

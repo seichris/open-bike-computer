@@ -46,6 +46,24 @@ int main() {
   assert(work.poll(4, revision, false, submit) == Result::NoCard);
   work.cancel();
 
+  // Continue the same owner across slices, including a busy retry. A version
+  // change or replacement owner must restart with no borrowed input.
+  work.request(Kind::Status, first, 10);
+  assert(poll() == Result::Pending && !work.resuming());
+  work.finish(Result::Paused);
+  assert(work.poll(4100, revision, true, [] { return false; }) == Result::Pending);
+  assert(work.resuming());
+  assert(work.poll(4101, revision, true, submit) == Result::Pending && work.resuming());
+  work.finish(Result::Paused);
+  ++revision[0];
+  assert(poll() == Result::Pending && !work.resuming());
+  work.finish(Result::Paused);
+  work.request(Kind::Status, next, 4200);
+  assert(poll() == Result::Pending && !work.resuming());
+  work.finish(Result::Ready);
+  assert(poll() == Result::Ready);
+  work.cancel();
+
   // A full queue is retried for three seconds, including across millis wrap.
   work.request(Kind::Entry, first, UINT32_MAX - 100);
   auto busy = [] { return false; };

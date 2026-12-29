@@ -40,6 +40,8 @@ static struct {
   bool bindAuthenticatedBleSession(int) { return true; }
 } deviceTransferHttp;
 static struct {
+  bool cameraWaiting = false;
+  bool shouldYieldLibraryScan() { return cameraWaiting; }
   void (*work)(void *) = nullptr;
   bool requestStorageControl(void (*task)(void *), void *context, bool deferrable) {
     assert(!work && !context && deferrable);
@@ -78,27 +80,41 @@ constexpr int NotifyMap = 1, NotifyGeneric = 2;
 static void queueTransferControl(ble_transfer::Action, int) { std::abort(); }
 """
 HARNESS = r"""
-static auto &measure() {
+static auto &measure(bool cameraWaiting = false) {
   using descriptor_file::stats;
   const auto dataReads = [&] { return stats.manifestReads + stats.otherReads; };
+  size_t worker = 0, turns = 0, mostReads = 0;
 #ifdef STORAGE_WORKER
+  mapView.cameraWaiting = cameraWaiting;
   delivered = 0;
   requestMapStatus();
   serviceMapStorageWork();
   assert(mapView.work && !delivered && !dataReads());
-  const auto task = mapView.work;
-  mapView.work = nullptr;
-  task(nullptr);
-  const auto worker = dataReads();
-  assert(!delivered);
-  serviceMapStorageWork();
-  assert(delivered == 1 && !mapStorageWork.pending() && worker == dataReads());
+  while (mapView.work) {
+    assert(++turns < 1024 && !delivered);
+    const auto task = mapView.work;
+    mapView.work = nullptr;
+    const auto before = stats.manifestReads;
+    task(nullptr);
+    mostReads = std::max(mostReads, stats.manifestReads - before);
+    worker = dataReads();
+    assert(!delivered);
+    serviceMapStorageWork();
+    assert(worker == dataReads());
+  }
+  assert(delivered == 1 && !mapStorageWork.pending());
 #else
   readActiveMapStatusSnapshot();
-  const size_t worker = 0;
+  mostReads = stats.manifestReads;
+#endif
+#ifdef WINDOWED_PRESENTATION
+  if (cameraWaiting) assert(mostReads <= 16);
+#else
+  (void)cameraWaiting;
 #endif
   std::cout << "ui_data_reads=" << dataReads() - worker
-            << " worker_data_reads=" << worker << " ";
+            << " worker_data_reads=" << worker << " worker_turns=" << turns
+            << " peak_manifest_reads=" << mostReads << " ";
   return activeMapStatusSnapshotStorage.value;
 }
 
@@ -168,12 +184,37 @@ int main() {
     assert(cold.available && cold.activeMap.sessionId == id);
     report("status_cold");
     const auto coldOther = stats.otherBytes;
-    assert(stats.manifestReads == 2*((size+255)/256) && stats.manifestBytes == 2*size);
+#ifdef WINDOWED_PRESENTATION
+    constexpr unsigned passes = 1;
+#else
+    constexpr unsigned passes = 2;
+#endif
+    assert(stats.manifestReads == passes*((size+255)/256) && stats.manifestBytes == passes*size);
     stats = {};
     auto &warm = measure();
     assert(warm.available && warm.activeMap.sessionId == id);
     report("status_warm");
     assert(stats.manifestBytes == 0 && stats.otherBytes && 2*stats.otherBytes < coldOther);
+    activePresentationCacheStorage.value.clear();
+    stats = {};
+    auto &contended = measure(true);
+    assert(contended.available && contended.activeMap.sessionId == id);
+    assert(stats.manifestBytes == passes * size);
+    report("status_camera_waiting");
+#ifdef WINDOWED_PRESENTATION
+    // A valid backup proves the ready marker only. A changed primary cannot
+    // supply display fields for the original selection.
+    if (count == 512) {
+      std::filesystem::copy_file(manifest, manifest + ".bak");
+      writeFile(manifest, kManifest + " ");
+      activePresentationCacheStorage.value.clear();
+      stats = {};
+      auto &damaged = measure(true);
+      assert(!damaged.available && damaged.errorCode == "installed_manifest_receipt");
+      assert(!damaged.cursor.primary && !damaged.cursor.backup);
+      report("status_changed_primary");
+    }
+#endif
   }
   std::cout << "All storage assertions passed." << std::endl;
 }
@@ -232,7 +273,10 @@ def main():
         if (esp / "lib/ble_navigation/map_status_work.hpp").exists():
             start = ble.index("static void runMapStorageWork(")
             end = ble.index("static void processPendingTransferControl()", start)
-            worker = "#define STORAGE_WORKER\n" + WORKER + ble[start:end]
+            worker = "#define STORAGE_WORKER\n" + WORKER
+            if "resumeActiveMapPresentation" in snapshot:
+                worker += "#define WINDOWED_PRESENTATION\n"
+            snapshot, worker = worker + snapshot, ble[start:end]
         (esp / "review.cpp").write_text(SUPPORT + snapshot + worker + HARNESS)
         checks = json.loads((temp / "tools/development/checks.json").read_text())["checks"]
         cmd = next(c["command"] for c in checks if c["id"]=="esp32-host-map-stream-format-host-tests")

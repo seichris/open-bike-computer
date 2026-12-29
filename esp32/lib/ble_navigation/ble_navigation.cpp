@@ -4118,9 +4118,7 @@ struct ActivePresentationCache {
            sessionId == selection.sessionId && root == selection.root &&
            manifestReceipt == selection.manifestReceipt &&
            signedManifestReceipt == selection.signedManifestReceipt &&
-           revision.bytes == sourceRevision.bytes &&
-           revision.modifiedSeconds == sourceRevision.modifiedSeconds &&
-           revision.inode == sourceRevision.inode;
+           revision == sourceRevision;
   }
 
   void clear() {
@@ -4149,6 +4147,7 @@ struct ActivePresentationCache {
 };
 
 struct ActiveMapStatusSnapshot {
+  map_transfer::MapTransferInstaller::PresentationCursor cursor;
   bool streamSupported = false;
   bool available = false;
   std::string errorCode;
@@ -4201,26 +4200,29 @@ readActiveMapStatusSnapshot() {
     activePresentationStatus = {true, "ok", ""};
   } else {
     activePresentationCache.clear();
-    snapshot.activeMap = activeMap;
-    activePresentationStatus = installer.readActiveMapPresentation(
-        activeMap, activePresentation);
+    const auto started = millis();
+    activePresentationStatus = installer.resumeActiveMapPresentation(
+        activeMap, activePresentation, snapshot.cursor, [started] {
+          return millis() - started >= 250U || mapView.shouldYieldLibraryScan();
+        });
     if (activePresentationStatus.ok) {
+      // Validate both the active pointer and the generation that supplied
+      // the bytes before installing a cache entry or publishing a response.
       map_transfer::MapPresentationRevision presentedRevision;
-      if (installer.readActiveMapPresentationRevision(
-              activeMap, presentedRevision) &&
-          activeMap.mapId == snapshot.activeMap.mapId &&
-          activeMap.sessionId == snapshot.activeMap.sessionId &&
-          activeMap.root == snapshot.activeMap.root &&
-          activeMap.manifestReceipt == snapshot.activeMap.manifestReceipt &&
-          activeMap.signedManifestReceipt ==
-              snapshot.activeMap.signedManifestReceipt &&
-          activePresentationRevision.bytes == presentedRevision.bytes &&
-          activePresentationRevision.modifiedSeconds ==
-              presentedRevision.modifiedSeconds &&
-          activePresentationRevision.inode == presentedRevision.inode) {
-        activePresentationCache.store(activeMap, activePresentation,
-                                      presentedRevision);
+      if (!hasPresentationRevision ||
+          !installer.readActiveMap(snapshot.activeMap).ok ||
+          !installer.readActiveMapPresentationRevision(activeMap, presentedRevision) ||
+          activeMap.mapId != snapshot.activeMap.mapId ||
+          activeMap.sessionId != snapshot.activeMap.sessionId ||
+          activeMap.root != snapshot.activeMap.root ||
+          activeMap.manifestReceipt != snapshot.activeMap.manifestReceipt ||
+          activeMap.signedManifestReceipt != snapshot.activeMap.signedManifestReceipt ||
+          !(activePresentationRevision == presentedRevision)) {
+        snapshot.available = false;
+        snapshot.errorCode = "active_changed";
+        return snapshot;
       }
+      activePresentationCache.store(activeMap, activePresentation, presentedRevision);
     }
   }
 
@@ -5588,10 +5590,14 @@ static void runMapStorageWork(void *) {
     if (mapStorageWork.job() == Kind::Entry) {
       result = probeMapEntry();
     } else {
-      readActiveMapStatusSnapshot();
-      activeMapStatusSnapshotStorage.value.streamSupported =
-          mapTransferHttp.streamInstallSupported();
-      result = Result::Ready;
+      const auto &snapshot = readActiveMapStatusSnapshot();
+      if (snapshot.errorCode == "library_deferred") {
+        result = Result::Paused;
+      } else {
+        activeMapStatusSnapshotStorage.value.streamSupported =
+            mapTransferHttp.streamInstallSupported();
+        result = Result::Ready;
+      }
     }
   } catch (const std::bad_alloc &) {
     activePresentationCacheStorage.value.clear();
@@ -5610,15 +5616,23 @@ static void requestMapStatus() {
 
 static void serviceMapStorageWork() {
   using namespace map_status_work;
-  if (!mapStorageWork.pending()) return;
+  if (!mapStorageWork.pending()) {
+    // A queued retry may have been cancelled before the worker took it.
+    if (activeMapStatusSnapshotStorage.value.cursor.primary)
+      activeMapStatusSnapshotStorage.value.cursor = {};
+    return;
+  }
   const auto recipient = mapStorageWork.owner();
   if (!ownerLink().owns(recipient)) mapStorageWork.cancel();
   const auto result = mapStorageWork.poll(
       millis(), mapTransferHttp.statusStorageRevision(),
       storage.mapStorageAvailable() && storage.getSdLoaded(), [] {
+        // The previous worker has published completion before this callback.
+        if (!mapStorageWork.resuming()) activeMapStatusSnapshotStorage.value.cursor = {};
         return mapView.requestStorageControl(runMapStorageWork, nullptr, true);
       });
   if (result == Result::Pending) return;
+  activeMapStatusSnapshotStorage.value.cursor = {};
 
   // Keep owner admission closed until the entry has been applied or rejected.
   struct Complete {
