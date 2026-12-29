@@ -3902,24 +3902,85 @@ InstallStatus MapTransferInstaller::readActiveMapPresentation(
   return status;
 }
 
+// Keep sub-second timestamps where stat exposes them. POSIX and BSD use
+// different member names. FAT can supply only coarse time, so the storage
+// owner also invalidates parked progress before mutating a root.
+template <typename Stat>
+static auto manifestModifiedNanos(const Stat &s, int) -> decltype(s.st_mtim.tv_nsec) {
+  return s.st_mtim.tv_nsec;
+}
+
+template <typename Stat>
+static auto manifestModifiedNanos(const Stat &s, long) -> decltype(s.st_mtimespec.tv_nsec) {
+  return s.st_mtimespec.tv_nsec;
+}
+
+template <typename Stat>
+static long manifestModifiedNanos(const Stat &, ...) { return 0; }
+
+static bool manifestRevision(const std::string &path, MapPresentationRevision &revision) {
+  struct stat source{};
+  if (::stat(path.c_str(), &source) != 0 || !S_ISREG(source.st_mode) ||
+      source.st_size <= 0 || static_cast<uint64_t>(source.st_size) > kMaxManifestBytes)
+    return false;
+  revision = {static_cast<uint64_t>(source.st_size), source.st_mtime,
+              static_cast<uint64_t>(source.st_ino), manifestModifiedNanos(source, 0)};
+  return true;
+}
+
 bool MapTransferInstaller::readActiveMapPresentationRevision(
     const ActiveMapSelection &selection,
     MapPresentationRevision &revision) const {
-  revision = MapPresentationRevision();
-  if (!safeActiveRoot(selection.root))
-    return false;
-  struct stat info = {};
-  const std::string path = joinPath(
-      joinPath(storageRoot_, selection.root), kInstalledManifestFile);
-  if (::stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode) ||
-      info.st_size <= 0 ||
-      static_cast<uint64_t>(info.st_size) > kMaxManifestBytes) {
-    return false;
+  revision = {};
+  return safeActiveRoot(selection.root) &&
+      manifestRevision(joinPath(joinPath(storageRoot_, selection.root),
+                                kInstalledManifestFile), revision);
+}
+
+// The renderer and metadata readers share the storage owner. Close the file
+// before yielding and never resume an old hash against a different source.
+InstallStatus MapTransferInstaller::resumeManifestInput(
+    const std::string &path, ManifestInput &cursor,
+    const InventoryYield &shouldYield, bool retainText) const {
+  constexpr size_t kSliceBytes = 4096;
+  const auto invalid = [&] { return fail("library_manifest", "installed map metadata is invalid"); };
+  const auto pause = [&] { return shouldYield && shouldYield(); };
+  MapPresentationRevision revision;
+  if (!manifestRevision(path, revision))
+    return cursor.source.empty() ? invalid() : fail("library_changed", "manifest disappeared");
+  const auto size = static_cast<size_t>(revision.bytes);
+  if (cursor.source.empty()) {
+    cursor.source = path;
+    cursor.revision = revision;
+    if (retainText) cursor.text.resize(size);
+  } else if (cursor.source != path || !(cursor.revision == revision)) {
+    return fail("library_changed", "manifest changed during verification");
   }
-  revision.bytes = static_cast<uint64_t>(info.st_size);
-  revision.modifiedSeconds = static_cast<int64_t>(info.st_mtime);
-  revision.inode = static_cast<uint64_t>(info.st_ino);
-  return true;
+
+  auto &text = cursor.text;
+  if (cursor.read < size) {
+    MapReadFile input(path);
+    char scratch[kMapMetadataChunkBytes];
+    if (cursor.read) input.seek(static_cast<off_t>(cursor.read));
+    while (cursor.read < size) {
+      auto *out = retainText ? &text[cursor.read] : scratch;
+      const auto bytes = std::min(kMapMetadataChunkBytes, size - cursor.read);
+      input.read(out, bytes);
+      if (!input) return invalid();
+      cursor.sha.update(reinterpret_cast<const uint8_t *>(out), bytes);
+      cursor.read += bytes;
+      if (cursor.read % kSliceBytes == 0) {
+        if (storageProgressCallback_) storageProgressCallback_(storageProgressContext_);
+        if (cursor.read < size && pause()) return fail("library_deferred", "");
+      }
+    }
+    char trailing;
+    input.read(&trailing, 1);
+    if (!input.eof()) return invalid();
+    cursor.digest = cursor.sha.finalHex();
+    if (size > kSliceBytes && pause()) return fail("library_deferred", "");
+  }
+  return {true, "ok", ""};
 }
 
 bool MapTransferInstaller::pruneStagingSessions(
@@ -3991,72 +4052,16 @@ InstallStatus MapTransferInstaller::readCompleteMap(
   return metadata;
 }
 
-// Keep sub-second timestamps where stat exposes them. POSIX and BSD use
-// different member names. FAT can supply only coarse time, so the storage
-// owner also invalidates parked progress before mutating a root.
-template <typename Stat>
-static auto manifestModifiedNanos(const Stat &s, int) -> decltype(s.st_mtim.tv_nsec) {
-  return s.st_mtim.tv_nsec;
-}
-
-template <typename Stat>
-static auto manifestModifiedNanos(const Stat &s, long) -> decltype(s.st_mtimespec.tv_nsec) {
-  return s.st_mtimespec.tv_nsec;
-}
-
-template <typename Stat>
-static long manifestModifiedNanos(const Stat &, ...) { return 0; }
-
-// The renderer and inventory share the storage owner. Close the file on
-// every pause, retaining only an offset, incremental digest and owned bytes.
-// A new inode, length or modification time invalidates all partial work.
 InstallStatus MapTransferInstaller::resumeManifestRead(
     const std::string &path, MetadataRead &cursor, const InventoryYield &shouldYield) const {
   constexpr size_t kSliceBytes = 4096;
   constexpr size_t kFilesPerBatch = 32;
   const auto invalid = [&] { return fail("library_manifest", "installed map metadata is invalid"); };
   const auto pause = [&] { return shouldYield && shouldYield(); };
-  struct stat source{};
-  if (::stat(path.c_str(), &source) != 0 || !S_ISREG(source.st_mode) ||
-      source.st_size <= 0 || static_cast<uint64_t>(source.st_size) > kMaxManifestBytes)
-    return cursor.source.empty() ? invalid() : fail("library_changed", "manifest disappeared");
-  const auto size = static_cast<size_t>(source.st_size);
-  const long nanos = manifestModifiedNanos(source, 0);
-  if (cursor.source.empty()) {
-    cursor.source = path;
-    cursor.revision = {size, source.st_mtime, static_cast<uint64_t>(source.st_ino)};
-    cursor.modifiedNanos = nanos;
-    cursor.text.resize(size);
-  } else if (cursor.source != path || cursor.revision.bytes != size ||
-             cursor.modifiedNanos != nanos ||
-             cursor.revision.modifiedSeconds != source.st_mtime ||
-             cursor.revision.inode != static_cast<uint64_t>(source.st_ino)) {
-    return fail("library_changed", "manifest changed during verification");
-  }
-
-  auto &text = cursor.text;
-  if (cursor.read < size) {
-    MapReadFile input(path);
-    if (cursor.read) input.seek(static_cast<off_t>(cursor.read));
-    while (cursor.read < size) {
-      auto *out = &text[cursor.read];
-      const auto bytes = std::min(kMapMetadataChunkBytes, size - cursor.read);
-      input.read(out, bytes);
-      if (!input) return invalid();
-      cursor.sha.update(reinterpret_cast<const uint8_t *>(out), bytes);
-      cursor.read += bytes;
-      if (cursor.read % kSliceBytes == 0) {
-        if (storageProgressCallback_) storageProgressCallback_(storageProgressContext_);
-        if (cursor.read < size && pause()) return fail("library_deferred", "");
-      }
-    }
-    char trailing;
-    input.read(&trailing, 1);
-    if (!input.eof()) return invalid();
-    cursor.digest = cursor.sha.finalHex();
-    if (size > kSliceBytes && pause()) return fail("library_deferred", "");
-  }
-
+  const auto input = resumeManifestInput(path, cursor, shouldYield);
+  if (!input.ok) return input;
+  const auto &text = cursor.text;
+  const auto size = text.size();
   // Keep the existing small-manifest path and its field diagnostics. Larger
   // inventories use the same validators, in batches ending between records.
   if (size <= kSliceBytes) {

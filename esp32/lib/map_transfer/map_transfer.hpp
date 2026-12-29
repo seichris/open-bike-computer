@@ -35,6 +35,12 @@ struct MapPresentationRevision {
   uint64_t bytes = 0;
   int64_t modifiedSeconds = 0;
   uint64_t inode = 0;
+  long modifiedNanos = 0;
+
+  bool operator==(const MapPresentationRevision &other) const {
+    return bytes == other.bytes && inode == other.inode &&
+           modifiedSeconds == other.modifiedSeconds && modifiedNanos == other.modifiedNanos;
+  }
 };
 
 struct MapManifest {
@@ -169,6 +175,15 @@ private:
                     0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
 
   void transform(const uint8_t *chunk);
+};
+
+// Own the bytes and hash between storage turns. No open descriptor survives
+// a pause. The caller drops this state on a new operation or installation.
+struct ManifestInput {
+  std::string source, text, digest;
+  MapPresentationRevision revision;
+  Sha256Hasher sha;
+  size_t read = 0;
 };
 
 enum class ActivationBeginResult {
@@ -317,12 +332,8 @@ private:
   // No descriptor, pointers into the filesystem or borrowed JSON survive a
   // pause. These allocations live with the inventory operation and are freed
   // when the operation is invalidated or parked for a transfer.
-  struct MetadataRead {
-    std::string source, text, digest;
-    MapPresentationRevision revision;
-    long modifiedNanos = 0;
-    Sha256Hasher sha;
-    size_t read = 0, scan = 0, start = 0, fileCount = 0, batch = 0;
+  struct MetadataRead : ManifestInput {
+    size_t scan = 0, start = 0, fileCount = 0, batch = 0;
     int depth = 0;
     bool quoted = false, escaped = false, backup = false, stream = false;
     std::vector<uint32_t> boundaries;
@@ -487,6 +498,9 @@ private:
                                       ReadyStreamMap &ready, bool prepared,
                                       std::string *validatedMarker = nullptr,
                                       const std::string *observedDigest = nullptr) const;
+  InstallStatus resumeManifestInput(const std::string &path, ManifestInput &cursor,
+                                    const InventoryYield &shouldYield,
+                                    bool retainText = true) const;
   std::string storageRoot_;
   std::string operationDeviceID_;
   StorageProgressCallback storageProgressCallback_ = nullptr;
