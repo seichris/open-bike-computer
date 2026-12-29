@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cstdlib>
 #include <fstream>
+#include <chrono>
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -2233,6 +2234,16 @@ void testInventoryMetadataCanYield() {
   assert(!installer.resumeInstalledMapCheck(check, nullptr).ok);
   assert(!check.opened && !check.metadata.pending);
   std::filesystem::rename(path + ".saved", path);
+
+  // Same inode, length and whole second. A finer timestamp must invalidate
+  // a partially read generation even if the remaining bytes are unchanged.
+  const auto second = std::chrono::time_point_cast<std::chrono::seconds>(
+      std::filesystem::last_write_time(path));
+  std::filesystem::last_write_time(path, second + std::chrono::milliseconds(100));
+  assert(installer.resumeInstalledMapCheck(check, oneStep()).code == "library_deferred");
+  std::filesystem::last_write_time(path, second + std::chrono::milliseconds(600));
+  assert(!installer.resumeInstalledMapCheck(check, nullptr).ok);
+  assert(!check.opened && !check.metadata.pending);
 
   MapTransferInstaller::ContentsCheck contents;
   contents.sessionId = id;

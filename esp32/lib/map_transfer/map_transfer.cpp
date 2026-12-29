@@ -3991,6 +3991,22 @@ InstallStatus MapTransferInstaller::readCompleteMap(
   return metadata;
 }
 
+// Keep sub-second timestamps where stat exposes them. POSIX and BSD use
+// different member names. FAT can supply only coarse time, so the storage
+// owner also invalidates parked progress before mutating a root.
+template <typename Stat>
+static auto manifestModifiedNanos(const Stat &s, int) -> decltype(s.st_mtim.tv_nsec) {
+  return s.st_mtim.tv_nsec;
+}
+
+template <typename Stat>
+static auto manifestModifiedNanos(const Stat &s, long) -> decltype(s.st_mtimespec.tv_nsec) {
+  return s.st_mtimespec.tv_nsec;
+}
+
+template <typename Stat>
+static long manifestModifiedNanos(const Stat &, ...) { return 0; }
+
 // The renderer and inventory share the storage owner. Close the file on
 // every pause, retaining only an offset, incremental digest and owned bytes.
 // A new inode, length or modification time invalidates all partial work.
@@ -4005,15 +4021,7 @@ InstallStatus MapTransferInstaller::resumeManifestRead(
       source.st_size <= 0 || static_cast<uint64_t>(source.st_size) > kMaxManifestBytes)
     return cursor.source.empty() ? invalid() : fail("library_changed", "manifest disappeared");
   const auto size = static_cast<size_t>(source.st_size);
-#if defined(__APPLE__)
-  const long nanos = source.st_mtimespec.tv_nsec;
-#elif defined(__linux__)
-  const long nanos = source.st_mtim.tv_nsec;
-#else
-  // The card is pinned for the boot. FAT has coarse timestamps, so the
-  // operation owner also drops parked progress before mutating this root.
-  const long nanos = 0;
-#endif
+  const long nanos = manifestModifiedNanos(source, 0);
   if (cursor.source.empty()) {
     cursor.source = path;
     cursor.revision = {size, source.st_mtime, static_cast<uint64_t>(source.st_ino)};
