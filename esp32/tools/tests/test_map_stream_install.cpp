@@ -2181,6 +2181,111 @@ void testFailedReactivationOfSelectedMapKeepsIt() {
   std::filesystem::remove_all(root);
 }
 
+void testInventoryMetadataCanYield() {
+  const auto root = tempRoot();
+  const std::string id = "inventory-slices";
+  const auto begin = kManifest.find('[') + 1;
+  const auto item = kManifest.substr(begin, kManifest.find("},") + 1 - begin);
+  std::string text = kManifest.substr(0, begin);
+  constexpr unsigned count = 97;
+  for (unsigned index = 0; index < count; ++index) {
+    auto entry = item;
+    entry.replace(entry.find("0.fmb"), 1, std::to_string(10000 + index));
+    if (index) text += ',';
+    text += entry;
+  }
+  text += kManifest.substr(kManifest.find(']'));
+  VerifiedMapStreamManifest value;
+  MapStreamHeader header;
+  header.fileCount = count;
+  header.payloadBytes = count * kPayload0.size();
+  assert(map_transfer::parseMapStreamManifest(text, header, value.manifest));
+  value.manifestReceipt = map_transfer::mapStreamManifestReceipt(
+      reinterpret_cast<const uint8_t *>(text.data()), text.size());
+  value.signedManifestReceipt = std::string(64, '2');
+  value.signatureKeyId = "test-key";
+  value.payloadBytes = header.payloadBytes;
+  MapStreamInstallSession session(root, id, {256, 10000});
+  assert(session.onManifest(value, text));
+  for (unsigned i = 0; i < count; ++i) {
+    MapStreamFileView file;
+    assert(map_transfer::mapStreamFileView(value.manifest, text, i, file));
+    assert(session.onFileBegin(file, i) == MapStreamFileAction::VerifyAndConsume);
+    assert(session.onFileData(file, reinterpret_cast<const uint8_t *>(kPayload0.data()),
+                              kPayload0.size()));
+    assert(session.onFileEnd(file, i));
+  }
+  assert(session.onComplete(value));
+  MapTransferInstaller installer(root);
+  assert(installer.activateReadyStreamMap(id).ok);
+  const auto path = root + "/VECTMAP/.maps/" + id + "/.manifest.json";
+  const auto oneStep = [] {
+    return [polls = 0]() mutable { return ++polls > 1; };
+  };
+  using Check = MapTransferInstaller::LibraryFileCheck;
+  Check check;
+  check.sessionId = id;
+  assert(installer.resumeInstalledMapCheck(check, oneStep()).code == "library_deferred");
+  assert(!check.opened && check.metadata.pending->read == 4096);
+  // A different inode of exactly the same size cannot complete an old read.
+  std::filesystem::rename(path, path + ".saved");
+  writeFile(path, text);
+  assert(!installer.resumeInstalledMapCheck(check, nullptr).ok);
+  assert(!check.opened && !check.metadata.pending);
+  std::filesystem::rename(path + ".saved", path);
+
+  MapTransferInstaller::ContentsCheck contents;
+  contents.sessionId = id;
+  assert(installer.resumeContentsCheck(contents, oneStep()).code == "library_deferred");
+  contents.park();
+  assert(!contents.metadata.pending && !contents.opened);
+  assert(installer.resumeContentsCheck(contents, oneStep()).code == "library_deferred");
+  std::filesystem::rename(path, path + ".gone");
+  assert(!installer.resumeContentsCheck(contents, nullptr).ok);
+  assert(!contents.metadata.pending && !contents.opened);
+  std::filesystem::rename(path + ".gone", path);
+
+  // The parsed records must come from the copy matching the ready receipt.
+  // Change a syntactically valid primary while retaining the genuine backup.
+  writeFile(path + ".bak", text);
+  auto other = text;
+  other.replace(other.find("10000.fmb"), 5, "90000");
+  writeFile(path, other);
+  bool pausedInParser = false;
+  unsigned attempts = 0;
+  auto result = installer.resumeInstalledMapCheck(check, oneStep());
+  while (result.code == "library_deferred") {
+    assert(++attempts < 200);
+    if (check.metadata.pending && check.metadata.pending->batch != 0)
+      pausedInParser = true;
+    result = installer.resumeInstalledMapCheck(check, oneStep());
+  }
+  assert(result.ok && pausedInParser && check.map.available && check.map.filesChecked);
+  assert(check.manifest.files.size() == count);
+  assert(check.manifest.files.front().path.find("10000.fmb") != std::string::npos);
+  assert(check.map.manifestReceipt == value.manifestReceipt);
+
+  std::filesystem::remove(path + ".bak");
+  Check invalid;
+  invalid.sessionId = id;
+  assert(!installer.resumeInstalledMapCheck(invalid, nullptr).ok);
+  writeFile(path, text);
+  MapTransferInstaller::LibraryScan scan;
+  attempts = 0;
+  do {
+    assert(++attempts < 40);
+    result = installer.resumeMapLibrary(scan, oneStep());
+  } while (result.code == "library_deferred");
+  assert(result.ok && scan.maps.size() == 1 && scan.maps.front().sessionId == id);
+  attempts = 0;
+  do {
+    assert(++attempts < 150);
+    result = installer.resumeContentsCheck(contents, oneStep());
+  } while (result.code == "library_deferred");
+  assert(result.code == "library_contents_proven");
+  std::filesystem::remove_all(root);
+}
+
 void testDamagedLibraryVersionRepairRequiresRemoval() {
   const auto fixture = readGoldenFixture();
   const auto stream = decodeHex(fixture.at("stream_hex"));
@@ -3370,6 +3475,7 @@ int main() {
   testFreeSpacePreflightBeforePayload();
   testFailedReactivationKeepsAgedOutLibraryVersion();
   testFailedReactivationOfSelectedMapKeepsIt();
+  testInventoryMetadataCanYield();
   testDamagedLibraryVersionRepairRequiresRemoval();
   testDeviceBoundOperationActivationAndReceipt();
   testExplicitOperationPromotionAndTerminalCrashBoundaries();

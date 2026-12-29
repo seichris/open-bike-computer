@@ -1278,6 +1278,17 @@ MapTransferInstaller::validateManifestText(const std::string &manifestText,
   if (manifestText.empty() || manifestText.size() > kMaxManifestBytes)
     return fail("manifest_size", "manifest size is invalid");
 
+  ManifestSummary fields;
+  FileCounts counts;
+  auto status = readManifestFields(manifestText, manifest, fields);
+  if (!status.ok) return status;
+  status = appendManifestFiles(manifestText, manifest, counts);
+  if (!status.ok) return status;
+  return finishManifest(manifestText, manifest, fields, counts);
+}
+
+InstallStatus MapTransferInstaller::readManifestFields(
+    const std::string &manifestText, MapManifest &manifest, ManifestSummary &fields) const {
   manifest.schemaVersion =
       static_cast<uint32_t>(jsonUintValue(manifestText, "schemaVersion"));
   manifest.mapId = jsonStringValue(manifestText, "mapId");
@@ -1376,6 +1387,17 @@ MapTransferInstaller::validateManifestText(const std::string &manifestText,
     return fail("manifest_target", "POI target disabled");
 #endif
 
+  fields.hasTopography = !topographyText.empty();
+  fields.languagesValid = labelLanguagesValid;
+  fields.featuresValid = requestedFeaturesValid;
+  fields.contours = contourLayer;
+  fields.layers = layers;
+  fields.pois = poiSummary;
+  return {true, "ok", ""};
+}
+
+InstallStatus MapTransferInstaller::appendManifestFiles(
+    const std::string &manifestText, MapManifest &manifest, FileCounts &counts) const {
   uint32_t fontAssetCount = 0;
   uint32_t poiIndexCount = 0;
   uint32_t legacyTextBlockCount = 0;
@@ -1437,6 +1459,23 @@ MapTransferInstaller::validateManifestText(const std::string &manifestText,
     if (file.path.rfind(".fmp") == file.path.size() - 4)
       legacyTextBlockCount++;
   }
+  counts.fonts += fontAssetCount;
+  counts.indexes += poiIndexCount;
+  counts.legacy += legacyTextBlockCount;
+  return {true, "ok", ""};
+}
+
+InstallStatus MapTransferInstaller::finishManifest(
+    const std::string &manifestText, MapManifest &manifest, const ManifestSummary &fields,
+    const FileCounts &counts) const {
+  const auto &layers = fields.layers;
+  const auto &contourLayer = fields.contours;
+  const auto &poiSummary = fields.pois;
+  const auto labelLanguagesValid = fields.languagesValid;
+  const auto requestedFeaturesValid = fields.featuresValid;
+  const auto fontAssetCount = counts.fonts;
+  const auto poiIndexCount = counts.indexes;
+  const auto legacyTextBlockCount = counts.legacy;
   if (manifest.files.empty())
     return fail("manifest_files", "manifest contains no map files");
   if (manifest.renderer != "esp32-fmb" ||
@@ -1554,7 +1593,7 @@ MapTransferInstaller::validateManifestText(const std::string &manifestText,
       return fail("manifest_topography", "manifest topography profile is invalid");
   } else if (manifest.topographyProfileVersion != 0 ||
              !manifest.contourQualityMode.empty() ||
-             !topographyText.empty()) {
+             fields.hasTopography) {
     return fail("manifest_topography", "unexpected topography metadata");
   }
   return {true, "ok", ""};
@@ -2141,7 +2180,7 @@ InstallStatus MapTransferInstaller::readPreparedOperation(
 
 InstallStatus MapTransferInstaller::readStreamMapMetadata(
     const std::string &sessionId, ReadyStreamMap &ready, bool prepared,
-    std::string *validatedMarker) const {
+    std::string *validatedMarker, const std::string *observedDigest) const {
   ready = ReadyStreamMap();
   if (validatedMarker) validatedMarker->clear();
   if (!safeId(sessionId))
@@ -2208,16 +2247,20 @@ InstallStatus MapTransferInstaller::readStreamMapMetadata(
   // renamed, and covered by the completion checkpoint. This metadata probe
   // alone cannot authorize selection. Recheck current bytes before the
   // pointer switch, including during transaction replay.
-  bool manifestFound = false;
-  for (const std::string &path :
-       candidates(joinPath(root, kInstalledManifestFile))) {
-    uint64_t manifestBytes = 0;
-    std::string receipt;
-    if (fileSize(path, manifestBytes) && manifestBytes > 0 &&
-        manifestBytes <= kMaxManifestBytes && fileSha256Hex(path, receipt, HashSource::Metadata) &&
-        receipt == ready.manifestReceipt) {
-      manifestFound = true;
-      break;
+  // Inventory already read and hashed the exact input it will parse. Never
+  // authorize one copy using a digest obtained from the other copy.
+  bool manifestFound = observedDigest && *observedDigest == ready.manifestReceipt;
+  if (!observedDigest) {
+    for (const std::string &path :
+         candidates(joinPath(root, kInstalledManifestFile))) {
+      uint64_t manifestBytes = 0;
+      std::string receipt;
+      if (fileSize(path, manifestBytes) && manifestBytes > 0 &&
+          manifestBytes <= kMaxManifestBytes && fileSha256Hex(path, receipt, HashSource::Metadata) &&
+          receipt == ready.manifestReceipt) {
+        manifestFound = true;
+        break;
+      }
     }
   }
   if (!manifestFound) {
@@ -3948,8 +3991,137 @@ InstallStatus MapTransferInstaller::readCompleteMap(
   return metadata;
 }
 
+// The renderer and inventory share the storage owner. Close the file on
+// every pause, retaining only an offset, incremental digest and owned bytes.
+// A new inode, length or modification time invalidates all partial work.
+InstallStatus MapTransferInstaller::resumeManifestRead(
+    const std::string &path, MetadataRead &cursor, const InventoryYield &shouldYield) const {
+  constexpr size_t kSliceBytes = 4096;
+  constexpr size_t kFilesPerBatch = 32;
+  const auto invalid = [&] { return fail("library_manifest", "installed map metadata is invalid"); };
+  const auto pause = [&] { return shouldYield && shouldYield(); };
+  struct stat source{};
+  if (::stat(path.c_str(), &source) != 0 || !S_ISREG(source.st_mode) ||
+      source.st_size <= 0 || static_cast<uint64_t>(source.st_size) > kMaxManifestBytes)
+    return cursor.source.empty() ? invalid() : fail("library_changed", "manifest disappeared");
+  const auto size = static_cast<size_t>(source.st_size);
+#if defined(__APPLE__)
+  const long nanos = source.st_mtimespec.tv_nsec;
+#elif defined(__linux__)
+  const long nanos = source.st_mtim.tv_nsec;
+#else
+  // The card is pinned for the boot. FAT has coarse timestamps, so the
+  // operation owner also drops parked progress before mutating this root.
+  const long nanos = 0;
+#endif
+  if (cursor.source.empty()) {
+    cursor.source = path;
+    cursor.revision = {size, source.st_mtime, static_cast<uint64_t>(source.st_ino)};
+    cursor.modifiedNanos = nanos;
+    cursor.text.resize(size);
+  } else if (cursor.source != path || cursor.revision.bytes != size ||
+             cursor.modifiedNanos != nanos ||
+             cursor.revision.modifiedSeconds != source.st_mtime ||
+             cursor.revision.inode != static_cast<uint64_t>(source.st_ino)) {
+    return fail("library_changed", "manifest changed during verification");
+  }
+
+  auto &text = cursor.text;
+  if (cursor.read < size) {
+    MapReadFile input(path);
+    if (cursor.read) input.seek(static_cast<off_t>(cursor.read));
+    while (cursor.read < size) {
+      auto *out = &text[cursor.read];
+      const auto bytes = std::min(kMapMetadataChunkBytes, size - cursor.read);
+      input.read(out, bytes);
+      if (!input) return invalid();
+      cursor.sha.update(reinterpret_cast<const uint8_t *>(out), bytes);
+      cursor.read += bytes;
+      if (cursor.read % kSliceBytes == 0) {
+        if (storageProgressCallback_) storageProgressCallback_(storageProgressContext_);
+        if (cursor.read < size && pause()) return fail("library_deferred", "");
+      }
+    }
+    char trailing;
+    input.read(&trailing, 1);
+    if (!input.eof()) return invalid();
+    cursor.digest = cursor.sha.finalHex();
+    if (size > kSliceBytes && pause()) return fail("library_deferred", "");
+  }
+
+  // Keep the existing small-manifest path and its field diagnostics. Larger
+  // inventories use the same validators, in batches ending between records.
+  if (size <= kSliceBytes) {
+    if (!validateManifestText(text, cursor.parsed).ok) return invalid();
+    return {true, "ok", ""};
+  }
+  if (!cursor.start) {
+    const auto array = text.find('[', jsonKeyPosition(text, "files"));
+    if (array == std::string::npos) return invalid();
+    cursor.start = cursor.scan = array + 1;
+    cursor.boundaries.push_back(cursor.start);
+  }
+  // Index only batch boundaries. Strings can contain escaped delimiters and
+  // records can contain nested objects or arrays. The envelope retains []
+  // so looking up top-level fields need not repeatedly scan all file bytes.
+  while (cursor.envelope.empty()) {
+    const auto limit = std::min(size, cursor.scan + kSliceBytes);
+    while (cursor.scan < limit) {
+      const auto c = text[cursor.scan++];
+      if (cursor.escaped) cursor.escaped = false;
+      else if (cursor.quoted && c == '\\') cursor.escaped = true;
+      else if (c == '"') cursor.quoted = !cursor.quoted;
+      else if (!cursor.quoted) {
+        if (c == '{' || c == '[') {
+          ++cursor.depth;
+        } else if (c == ']' && cursor.depth == 0) {
+          const auto end = cursor.scan - 1;
+          if (!cursor.fileCount || cursor.fileCount > size / 64) return invalid();
+          if (cursor.fileCount % kFilesPerBatch) cursor.boundaries.push_back(end);
+          cursor.envelope.assign(text, 0, cursor.start);
+          cursor.envelope.append(text, end, std::string::npos);
+          const auto fields = readManifestFields(cursor.envelope, cursor.parsed, cursor.fields);
+          if (!fields.ok) return invalid();
+          cursor.parsed.files.reserve(cursor.fileCount);
+          break;
+        } else if (c == '}' || c == ']') {
+          if (--cursor.depth < 0) return invalid();
+          if (!cursor.depth && c == '}') {
+            if (++cursor.fileCount > size / 64) return invalid();
+            if (cursor.fileCount % kFilesPerBatch == 0)
+              cursor.boundaries.push_back(cursor.scan);
+          }
+        }
+      }
+    }
+    if (cursor.scan == size && cursor.envelope.empty()) return invalid();
+    if (pause()) return fail("library_deferred", "");
+  }
+  while (cursor.batch + 1 < cursor.boundaries.size()) {
+    const auto start = cursor.boundaries[cursor.batch];
+    const auto end = cursor.boundaries[cursor.batch + 1];
+    // Delimit each batch for the common file validator. Its output is shared,
+    // preserving order checks across a block and a sidecar in different batches.
+    std::string files = "{\"files\":[";
+    const auto first = text.find_first_not_of(" \t\r\n,", start);
+    if (first >= end) return invalid();
+    files.append(text, first, end - first);
+    files += "]}";
+    if (!appendManifestFiles(files, cursor.parsed, cursor.counts).ok) return invalid();
+    ++cursor.batch;
+    if (pause()) return fail("library_deferred", "");
+  }
+  if (cursor.parsed.files.size() != cursor.fileCount ||
+      !finishManifest(cursor.envelope, cursor.parsed, cursor.fields, cursor.counts).ok)
+    return invalid();
+  return {true, "ok", ""};
+}
+
 InstallStatus MapTransferInstaller::readInstalledMapMetadata(
-    const std::string &sessionId, InstalledMap &map, MapManifest &manifest) const {
+    const std::string &sessionId, InstalledMap &map, MapManifest &manifest,
+    MetadataCursor *progress, const InventoryYield &shouldYield) const {
+  // Only an explicit deferral keeps state, including on early marker errors.
+  auto cursor = progress ? std::move(progress->pending) : nullptr;
   // Reset in place: an aggregate temporary consumes hundreds of stack bytes
   // with libstdc++ even when the metadata workspace itself lives in PSRAM.
   map.sessionId.clear(); map.mapId.clear(); map.root.clear();
@@ -3980,13 +4152,49 @@ InstallStatus MapTransferInstaller::readInstalledMapMetadata(
   auto rootState = rootMarkers(path);
   if (rootState.has(root_state::Marker::OperationPrepared))
     return fail("library_uncommitted", "map installation is not complete");
-  if (!readInstalledManifest(root, manifest).ok)
-    return fail("library_manifest", "installed map metadata is invalid");
   const bool stream = rootState.uploadFinished();
+  auto &ready = workspace->ready;
+  if (progress) {
+    if (!safeActiveRoot(root) || rootState.unusableActiveRoot())
+      return fail("library_manifest", "installed map metadata is invalid");
+    if (cursor && cursor->stream != stream)
+      return fail("library_manifest", "installation changed during verification");
+    if (!cursor) {
+      cursor = makeActivationWorkspace<MetadataRead>();
+      cursor->stream = stream;
+    }
+    const auto primary = joinPath(path, kInstalledManifestFile);
+    for (;;) {
+      auto result = resumeManifestRead(primary + (cursor->backup ? ".bak" : ""),
+                                       *cursor, shouldYield);
+      if (result.code == "library_deferred") {
+        progress->pending = std::move(cursor);
+        return result;
+      }
+      if (result.ok && stream)
+        result = readStreamMapMetadata(sessionId, ready, false, nullptr, &cursor->digest);
+      if (result.ok) break;
+      // The backup must independently pass the same parser and receipt test.
+      // Never switch sources on a changed generation or a missing marker.
+      if (!stream || cursor->backup ||
+          (result.code != "library_manifest" && result.code != "stream_manifest_receipt") ||
+          !fileExists(primary + ".bak"))
+        return fail("library_manifest", "installed map metadata is invalid");
+      cursor = makeActivationWorkspace<MetadataRead>();
+      cursor->stream = stream;
+      cursor->backup = true;
+      if (shouldYield && shouldYield()) {
+        progress->pending = std::move(cursor);
+        return fail("library_deferred", "");
+      }
+    }
+    manifest = std::move(cursor->parsed);
+  } else if (!readInstalledManifest(root, manifest).ok) {
+    return fail("library_manifest", "installed map metadata is invalid");
+  }
   auto &receipt = workspace->receipt; auto &signedReceipt = workspace->signedReceipt;
   if (stream) {
-    auto &ready = workspace->ready;
-    if (!readReadyStreamMap(sessionId, ready).ok || ready.mapId != manifest.mapId)
+    if ((!progress && !readReadyStreamMap(sessionId, ready).ok) || ready.mapId != manifest.mapId)
       return fail("library_receipt", "installed stream receipt is invalid");
     bool consumed = false;
     for (const auto &suffix : {"", ".bak"}) {
@@ -4044,7 +4252,8 @@ InstallStatus MapTransferInstaller::resumeInstalledMapCheck(
     if (shouldYield && shouldYield())
       return fail("library_deferred", "");
     const auto metadata =
-        readInstalledMapMetadata(check.sessionId, check.map, check.manifest);
+        readInstalledMapMetadata(check.sessionId, check.map, check.manifest,
+                                 &check.metadata, shouldYield);
     if (!metadata.ok)
       return metadata;
     check.nextFile = 0;
@@ -4081,6 +4290,8 @@ bool MapTransferInstaller::clearContentsMarker(const std::string &root) const {
 }
 
 void MapTransferInstaller::ContentsCheck::park() {
+  metadata.pending.reset();
+  confirmingReceipt.clear();
   opened = secondRead = false;
   std::vector<File>().swap(files);
   std::string().swap(text);
@@ -4088,10 +4299,12 @@ void MapTransferInstaller::ContentsCheck::park() {
   sha = {};
 }
 
-InstallStatus MapTransferInstaller::openContentsCheck(ContentsCheck &check) const {
+InstallStatus MapTransferInstaller::openContentsCheck(
+    ContentsCheck &check, const InventoryYield &shouldYield) const {
   struct Workspace { InstalledMap map; MapManifest manifest; };
   const auto w = makeActivationWorkspace<Workspace>();
-  auto status = readInstalledMapMetadata(check.sessionId, w->map, w->manifest);
+  auto status = readInstalledMapMetadata(check.sessionId, w->map, w->manifest,
+                                         &check.metadata, shouldYield);
   if (!status.ok) return status;
   if (check.receipt != w->map.manifestReceipt) check.nextFile = 0;
   check.receipt = w->map.manifestReceipt;
@@ -4150,38 +4363,44 @@ MapTransferInstaller::FileContents MapTransferInstaller::readFileContents(
 
 InstallStatus MapTransferInstaller::resumeContentsCheck(
     ContentsCheck &check, const InventoryYield &shouldYield) const {
-  if (!check.opened) {
-    if (shouldYield && shouldYield()) return fail("library_deferred", "");
-    const auto opened = openContentsCheck(check);
-    if (!opened.ok) return opened;
-  }
-  while (check.nextFile < check.files.size()) {
-    // Asks shouldYield once before every read, so each call can get further.
-    const auto contents = readFileContents(check, shouldYield);
-    if (contents == FileContents::Deferred) return fail("library_deferred", "");
-    check.offset = 0;
-    check.sha = {};
-    if (contents == FileContents::Match) {
-      ++check.nextFile;
-      check.secondRead = false;
-      continue;
+  do {
+    if (!check.opened) {
+      if (shouldYield && shouldYield()) return fail("library_deferred", "");
+      const auto opened = openContentsCheck(check, shouldYield);
+      if (opened.code == "library_deferred") return opened;
+      if (!check.confirmingReceipt.empty()) {
+        // A repeated mismatch is a verdict only if the same installed map is
+        // still readable. This second metadata check must yield as well.
+        if (!opened.ok || check.receipt != check.confirmingReceipt) {
+          check.park();
+          return fail("library_contents_read", "map contents could not be read");
+        }
+        check.confirmingReceipt.clear();
+        (void)writeContentsMarker(check.root, root_state::kContentsDamaged);
+        return {true, "library_contents_damaged", ""};
+      }
+      if (!opened.ok) return opened;
     }
-    if (!check.secondRead) {
-      check.secondRead = true;
-      continue;
-    }
-    // A card that answers nothing at all says nothing about this file.
-    const std::string receipt = check.receipt;
-    check.park();
-    if (!openContentsCheck(check).ok || check.receipt != receipt) {
+    while (check.nextFile < check.files.size()) {
+      // Asks shouldYield once before every read, so each call can get further.
+      const auto contents = readFileContents(check, shouldYield);
+      if (contents == FileContents::Deferred) return fail("library_deferred", "");
+      check.offset = 0;
+      check.sha = {};
+      if (contents == FileContents::Match) {
+        ++check.nextFile;
+        check.secondRead = false;
+        continue;
+      }
+      if (!check.secondRead) {
+        check.secondRead = true;
+        continue;
+      }
       check.park();
-      return fail("library_contents_read", "map contents could not be read");
+      check.confirmingReceipt = check.receipt;
+      break; // Reopen for confirmation, without nesting another stack frame.
     }
-    // Without its marker the verdict holds for this boot, and the pending
-    // marker has the map read again after a restart.
-    (void)writeContentsMarker(check.root, root_state::kContentsDamaged);
-    return {true, "library_contents_damaged", ""};
-  }
+  } while (!check.opened);
   (void)clearContentsMarker(check.root);
   return {true, "library_contents_proven", ""};
 }
@@ -4228,8 +4447,10 @@ InstallStatus MapTransferInstaller::resumeMapLibrary(
       return fail("library_deferred", "");
     scan.maps.emplace_back();
     const auto metadata = readInstalledMapMetadata(
-        scan.pendingSession, scan.maps.back(), scan.manifest);
+        scan.pendingSession, scan.maps.back(), scan.manifest, &scan.metadata, shouldYield);
     if (!metadata.ok) scan.maps.pop_back();
+    if (metadata.code == "library_deferred") return metadata;
+    scan.metadata.pending.reset();
     scan.pendingSession.clear();
     if (storageProgressCallback_) storageProgressCallback_(storageProgressContext_);
   }
