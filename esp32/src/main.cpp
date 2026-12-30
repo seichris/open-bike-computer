@@ -111,8 +111,7 @@ static void queueDeviceTransferStatusNotification() {
 }
 
 static bool diagnosticsStorageRecoveryAllowed() {
-  const device_transfer::HttpTransferStatus status =
-      deviceTransferHttp.status();
+  const auto status = deviceTransferHttp.activity();
   return status.mode != "map" && status.mode != "diagnostics" &&
          !mapTransferHttp.activationSnapshot().running;
 }
@@ -787,8 +786,7 @@ static bool processTransferInactivityTimeout(uint32_t nowMs) {
   }
   lastCheckMs = nowMs;
 
-  const device_transfer::HttpTransferStatus transferStatus =
-      deviceTransferHttp.status();
+  const auto transferStatus = deviceTransferHttp.activity();
   if (!transferStatus.enabled ||
       !display_inactivity::transferInactivityElapsed(
           nowMs, transferStatus.lastUsefulTrafficMs,
@@ -920,8 +918,7 @@ static display_inactivity::Update updateDisplayInactivityPolicy(
     signals.maneuverInstruction = maneuverText(maneuver);
     signals.pairing = bleNavServer.hasOwnershipPairingCode();
     signals.lastPairingPollMs = nowMs;
-    const device_transfer::HttpTransferStatus transferStatus =
-        deviceTransferHttp.status();
+    const auto transferStatus = deviceTransferHttp.activity();
     signals.transferEnabled = transferStatus.enabled;
     signals.transferMode = transferStatus.mode;
     signals.transferErrorSequence = transferStatus.errorSequence;
@@ -989,15 +986,14 @@ static display_inactivity::Update updateDisplayInactivityPolicy(
     constexpr uint32_t kTransferPollPeriodMs = 250;
     if (nowMs - signals.lastTransferPollMs >= kTransferPollPeriodMs) {
       signals.lastTransferPollMs = nowMs;
-      const device_transfer::HttpTransferStatus transferStatus =
-          deviceTransferHttp.status();
+      const auto transferStatus = deviceTransferHttp.activity();
       const map_transfer::MapActivationSnapshot activation =
           mapTransferHttp.activationSnapshot();
       meaningfulActivity =
           meaningfulActivity ||
           transferStatus.enabled != signals.transferEnabled ||
           transferStatus.mode != signals.transferMode ||
-          (!transferStatus.lastErrorCode.empty() &&
+          (transferStatus.hasError &&
            transferStatus.errorSequence != signals.transferErrorSequence) ||
           activation.sequence != signals.activationSequence ||
           (activation.running &&
@@ -2480,7 +2476,7 @@ void loop() {
     const BLEDebugStats rendererSessionBleStats =
         bleNavServer.getDebugStats();
     const bool rendererTransferBecameActive =
-        deviceTransferHttp.status().enabled;
+        deviceTransferHttp.isSessionEnabled();
     if (!rendererSessionBleStats.connected ||
         !rendererSessionBleStats.authenticated ||
         rendererTransferBecameActive) {
