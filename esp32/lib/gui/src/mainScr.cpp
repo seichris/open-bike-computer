@@ -688,29 +688,17 @@ static int16_t mapInteractionAnchorY() {
 }
 
 static bool currentCourseUpHeading(uint16_t &headingDegrees) {
-  uint16_t routeHeading = 0;
-  const bool routeHeadingValid = routeOverlay.headingNear(
-      gps.gpsData.latitude, gps.gpsData.longitude, routeHeading);
-
-  // Client protocol versions before explicit-invalid-heading support encoded
-  // an unavailable Core Location course as 0 degrees. Prefer the route for
-  // those sessions so both normal and test navigation cannot be pinned north
-  // by an ambiguous legacy value. New clients preserve invalidity with the BLE
-  // sentinel, so a real measured course remains authoritative.
-  if (!bleNavServer.supportsExplicitInvalidGpsHeading() &&
-      routeHeadingValid) {
-    headingDegrees = routeHeading;
+  // Legacy clients encode missing course as zero and prefer a route when
+  // possible. Explicit-invalid clients can use any valid measurement first,
+  // including true north. Keep the scheduler's modulo normalization.
+  const bool preferRoute = !bleNavServer.supportsExplicitInvalidGpsHeading();
+  if ((preferRoute || !gps.gpsData.headingValid) &&
+      routeOverlay.headingNear(gps.gpsData.latitude, gps.gpsData.longitude,
+                               headingDegrees))
     return true;
-  }
-  if (gps.gpsData.headingValid) {
-    headingDegrees = gps.gpsData.heading % 360U;
-    return true;
-  }
-  if (routeHeadingValid) {
-    headingDegrees = routeHeading;
-    return true;
-  }
-  return false;
+  if (!gps.gpsData.headingValid) return false;
+  headingDegrees = gps.gpsData.heading % 360U;
+  return true;
 }
 
 static bool isMapBackedTile(uint8_t tile) {
