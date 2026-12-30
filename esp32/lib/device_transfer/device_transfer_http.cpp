@@ -410,6 +410,13 @@ bool HttpTransferServer::isSessionEnabled() const {
   return enabled;
 }
 
+TransferActivity HttpTransferServer::activity() const {
+  lockState();
+  SnapshotLock stateLock([this] { unlockState(); });
+  return {enabled_, mode_, !lastErrorCode_.empty(), errorSequence_,
+          lastUsefulTrafficMs_, requestInProgress_ && currentRequestAuthorized_};
+}
+
 SessionStart HttpTransferServer::sessionStart(SessionReady &ready) const {
   lockState();
   const bool enabled = enabled_;

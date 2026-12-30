@@ -17,6 +17,8 @@ def between(source, start, end):
 
 class MapSessionReadyTests(unittest.TestCase):
     def test_schedule(self):
+        map_command = between(SOURCE, 'if (command == "enter|map")',
+                              'if (command == "enter|firmware")')
         fixture = r'''
 #include <cassert>
 #include <cstdint>
@@ -29,6 +31,7 @@ static uint32_t now = 0;
 static uint32_t millis() { return now; }
 static std::string logged;
 struct SerialStub {
+  void println(const char *) {}
   template <class... Args> void printf(const char *format, Args...) { logged += format; }
 } Serial;
 struct NimBLECharacteristic {} characteristic;
@@ -60,6 +63,8 @@ static void queueTransferControl(ble_transfer::Action action, uint8_t notificati
   pendingTransferControl.merge(action, notifications);
 }
 struct Server {
+  std::string error;
+  void setLastError(const char *code, const char *) { error = code; }
   device_transfer::SessionStart start = device_transfer::SessionStart::Starting;
   device_transfer::SessionReady session;
   unsigned reads = 0;
@@ -72,6 +77,13 @@ struct Server {
 static bool pendingMapSessionReady = false;
 static Recipient pendingMapSessionReadyRecipient{};
 static uint32_t pendingMapSessionReadySinceMs = 0;
+namespace firmware_maintenance {
+  static bool maintenance = false;
+  bool active() { return maintenance; }
+}
+static void enterMap(const std::string &command) {
+  ''' + map_command + r'''
+}
 ''' + BLOCK + r'''
 using device_transfer::SessionStart;
 static void begin(uint32_t at) {
@@ -92,6 +104,20 @@ static bool bothStatusesDue() {
          (ble_transfer::NotifyMap | ble_transfer::NotifyGeneric);
 }
 int main() {
+  using namespace ble_transfer;
+  firmware_maintenance::maintenance = true;
+  enterMap("enter|map");
+  assert(deviceTransferHttp.error == "firmware_maintenance_active");
+  const auto rejected = pendingTransferControl.take();
+  assert(rejected.action == Action::None && rejected.notifications == NotifyGeneric);
+  queueTransferControl(Action::None, NotifyGeneric);  // subsequent DSTS
+  assert(pendingTransferControl.take().notifications == NotifyGeneric);
+  firmware_maintenance::maintenance = false;
+  enterMap("enter|map");
+  const auto accepted = pendingTransferControl.take();
+  assert(accepted.action == Action::EnableMap);
+  assert(accepted.notifications == (NotifyMap | NotifyGeneric));
+
   pumpPendingMapSessionReady();
   assert(sent.empty() && !mapSessionStartHoldsStatus());
 
@@ -154,12 +180,25 @@ int main() {
                             str(path), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
 
+    def test_storage_mailbox(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / "map-status-work"
+            subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                            "-I" + str(ROOT / "lib/ble_navigation"),
+                            str(ROOT / "tools/tests/test_map_status_work.cpp"),
+                            "-o", str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
     def test_only_map_entry_arms_the_message(self):
         control = between(SOURCE, "static void processPendingTransferControl() {",
                           "// pumpPendingMapSessionReady answers statuses held here.")
         self.assertEqual(SOURCE.count("armMapSessionReady();"), 2)
         entry = between(control, "case ble_transfer::Action::EnableMap", "break;")
-        self.assertEqual(entry.count("armMapSessionReady();"), 2)
+        self.assertEqual(entry.count("armMapSessionReady();"), 1)
+        self.assertIn("mapStorageWork.request(map_status_work::Kind::Entry", entry)
+        completion = between(SOURCE, "static void finishMapEntry(", "static void runMapStorageWork(")
+        self.assertIn("armMapSessionReady();", completion)
+        self.assertIn("mapStorageWork.entering() || mapSessionStartHoldsStatus()", SOURCE)
         # A boundary forgets the message together with the plaintext statuses.
         boundary = between(control, "resetPendingDeviceTransferStatusChunks();", "}")
         self.assertIn("pendingMapSessionReady = false;", boundary)

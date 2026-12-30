@@ -248,6 +248,12 @@ bool MapTransferHttpServer::refreshStreamStorageCapability(
   return available;
 }
 
+std::array<uint64_t, 4> MapTransferHttpServer::statusStorageRevision() const {
+  StateGuard guard(*this);
+  return {selectionHealth_.revision, libraryRevision_, streamStorageAvailable_,
+          static_cast<uint64_t>(activationState_.status())};
+}
+
 bool MapTransferHttpServer::streamInstallSupported() const {
   lockState();
   const bool available = streamStorageAvailable_;
@@ -368,7 +374,7 @@ bool MapTransferHttpServer::requestMapLibrary(const std::string &action,
       action != "auto" && action != "manual") return false;
   if ((action == "select" || action == "remove") &&
       (session.empty() || session.size() > 80 || receipt.size() != 64)) return false;
-  const bool transferEnabled = transferServer_->status().enabled;
+  const bool transferEnabled = transferServer_->isSessionEnabled();
   StateGuard guard(*this);
   const bool replacingPausedRefresh = action != "refresh" &&
       libraryAction_ == "refresh" && libraryNeedsNextSlice_;
@@ -590,7 +596,7 @@ bool MapTransferHttpServer::libraryWorkQueuedLocked() const {
 }
 
 void MapTransferHttpServer::submitLibraryTask() {
-  if (transferServer_->status().enabled) {
+  if (transferServer_->isSessionEnabled()) {
     // Any transfer needs the memory, a firmware update too. The check starts
     // that map again later.
     StateGuard guard(*this);
@@ -2658,7 +2664,7 @@ std::string MapTransferHttpServer::selectionHealthJson() const {
 
 bool MapTransferHttpServer::requestRuntimeRollback() {
   // UI owns mode changes; do not race a live upload or an enabled listener.
-  if (transferServer_->status().enabled)
+  if (transferServer_->isSessionEnabled())
     return false;
   lockState();
   if (rollbackKind_ != RollbackKind::None ||
