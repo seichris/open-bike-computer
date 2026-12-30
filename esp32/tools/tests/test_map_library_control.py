@@ -13,6 +13,11 @@ def between(source, start, end):
 
 
 class MapLibraryControlTests(unittest.TestCase):
+    def test_idle_transfer_activity_and_explicit_status(self):
+        import sys
+        replay = ROOT / "tools/benchmarks/transfer_activity.py"
+        subprocess.run([sys.executable, str(replay)], check=True)
+
     def test_library_selection_busy_coverage_and_allocation_recovery(self):
         source = (ROOT / "lib/map_transfer_http/map_transfer_http.cpp").read_text()
         core = (ROOT / "lib/map_transfer/map_transfer.cpp").read_text()
@@ -201,7 +206,7 @@ struct Activation {
   void finish(ActivationStatus,std::string,std::string,std::string){running=false;}
   void begin(const std::string&,int){running=true;if(throwBegin){throwBegin=false;throw std::bad_alloc();}}
 };
-struct Server {bool enabled=false;Server status(){return *this;}
+struct Server {bool enabled=false;bool isSessionEnabled() const{return enabled;}
   bool setEnabled(bool next,const char*){enabled=next;return true;}
 };
 // Production dispatch runs the callback on the owner before returning ESP_OK.
