@@ -4786,6 +4786,10 @@ static void notifyMapTransferStatus(NimBLECharacteristic *pChar, Recipient recip
   if (pChar == nullptr) {
     return;
   }
+  if (deviceTransferHttp.workerRetiring()) {
+    queueTransferControl(ble_transfer::Action::None, ble_transfer::NotifyMap);
+    return;
+  }
   if (pendingMapTransferStatusChunks.active()) {
     pendingMapTransferStatusRefresh = true;
     pumpPendingMapTransferStatusChunks();
@@ -4838,9 +4842,14 @@ static void pumpPendingMapTransferStatusChunks() {
                                                std::memory_order_release);
     return;
   }
-  if (!bleSessionAuthenticated ||
-      !ownerLink().owns(pendingMapTransferStatusRecipient) ||
-      mapTransferStatusCharacteristic == nullptr) {
+  const bool canReply = bleSessionAuthenticated &&
+      ownerLink().owns(pendingMapTransferStatusRecipient) &&
+      mapTransferStatusCharacteristic != nullptr;
+  if (!canReply || deviceTransferHttp.workerRetiring()) {
+    // Drop the stale body, but keep the same owner's request for a fresh
+    // snapshot once the retiring worker has released its resources.
+    if (canReply)
+      queueTransferControl(ble_transfer::Action::None, ble_transfer::NotifyMap);
     pendingMapTransferStatusRefresh = false;
     pendingMapTransferStatusChunks.reset();
     pendingMapTransferStatusContinuation.store(false,
@@ -4879,6 +4888,10 @@ static void pumpPendingMapTransferStatusChunks() {
 }
 
 static void sendGenericTransferStatus(NimBLECharacteristic *pChar) {
+  if (deviceTransferHttp.workerRetiring()) {
+    queueTransferControl(ble_transfer::Action::None, ble_transfer::NotifyGeneric);
+    return;
+  }
   const auto recipient = ownerLink().recipient();
   if (!recipient.session) return;
   if (pChar == nullptr) {
@@ -4955,7 +4968,7 @@ static void sendPendingDeviceTransferStatusChunks() {
                                                   std::memory_order_release);
     return;
   }
-  if (!bleSessionAuthenticated ||
+  if (!bleSessionAuthenticated || deviceTransferHttp.workerRetiring() ||
       !ownerLink().owns(pendingDeviceTransferStatusRecipient) ||
       mapTransferStatusCharacteristic == nullptr) {
     pendingDeviceTransferStatusChunks.discardStable();
@@ -5671,6 +5684,10 @@ static void serviceMapStorageWork() {
 
 static void processPendingTransferControl() {
   if (pendingTransferControl.empty()) return;
+  // Leave the latest command in the atomic mailbox. Disconnect cleanup still
+  // runs immediately and can discard work from a previous owner.
+  if (!pendingTransferControl.disconnectPending() && deviceTransferHttp.workerRetiring())
+    return;
   struct Applying {
     Applying() { transferControlApplying.store(true); }
     ~Applying() { transferControlApplying.store(false); }
@@ -5710,6 +5727,10 @@ static void processPendingTransferControl() {
                   mode.c_str(), disabled);
   }
 
+  if (deviceTransferHttp.workerRetiring()) {
+    pendingTransferControl.defer(request);
+    return;
+  }
   const bool requiresAuthenticatedTransferBinding =
       request.action == ble_transfer::Action::EnableMap ||
       request.action == ble_transfer::Action::EnableFirmware ||
@@ -5816,11 +5837,6 @@ static void processPendingTransferControl() {
           "activation_busy", "map activation is still using map storage");
       Serial.println(
           "BLE Map Transfer: enter rejected, activation is still running");
-    } else if (!deviceTransferHttp.waitUntilStopped(2000)) {
-      mapTransferHttp.setLastError(
-          "transfer_stopping", "previous transfer work is still stopping");
-      Serial.println(
-          "BLE Map Transfer: enter rejected, transfer worker is stopping");
     } else {
       mapStorageWork.request(map_status_work::Kind::Entry, ownerLink().recipient(), millis());
     }
@@ -5976,6 +5992,12 @@ static void processPendingTransferControl() {
   }
   case ble_transfer::Action::None:
     break;
+  }
+
+  // A disable is applied once. Only its response is owed after retirement.
+  if (deviceTransferHttp.workerRetiring()) {
+    pendingTransferControl.defer({ble_transfer::Action::None, request.notifications});
+    return;
   }
 
   // pumpPendingMapSessionReady answers statuses held here.

@@ -49,6 +49,20 @@ class FirmwareMaintenanceBleContractTests(unittest.TestCase):
         self.assertIn("bool processFirmwareMaintenance() { return false; }", epaper)
         self.assertIn('"firmware_maintenance_unsupported"', self.ble_cpp)
 
+    def test_maintenance_drains_exit_status_on_normal_ticks_after_reap(self):
+        loop = self.startup_cpp.split("void processFirmwareMaintenanceMode() {", 1)[1]
+        loop = loop.split("\n}", 1)[0]
+        self.assertLess(loop.index("deviceTransferHttp.process();"),
+                        loop.index("bleNavServer.process();"))
+        exit_path = loop.split("if (disabled && deviceTransferHttp.pollWorkerStopped())", 1)[1]
+        self.assertLess(exit_path.index("drainStartedMs = millis()"),
+                        exit_path.index("millis() - drainStartedMs >= 250U"))
+        self.assertLess(exit_path.index("millis() - drainStartedMs >= 250U"),
+                        exit_path.index("::power.deviceRestart()"))
+        self.assertNotIn("delay(250)", exit_path)
+        http = (REPO_ROOT / "esp32/lib/device_transfer/device_transfer_http.cpp").read_text()
+        self.assertIn("enabled && firmware_maintenance::active() && firmware_maintenance::exitRequested()", http)
+
     def test_maintenance_button_requires_a_fresh_release_and_records_exit(self):
         self.assertIn("bootButtonExitRequested(", self.startup_cpp)
         self.assertIn("exit_boot_button", self.startup_cpp)

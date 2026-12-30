@@ -558,7 +558,7 @@ bool startRemoteDeviceDebugSession() {
   const device_transfer::HttpTransferStatus status = deviceTransferHttp.status();
   if (status.enabled)
     return status.mode == "debug";
-  if (!deviceTransferHttp.waitUntilStopped(2000)) {
+  if (!deviceTransferHttp.pollWorkerStopped()) {
     deviceTransferHttp.clearPreferredNetwork();
     deviceTransferHttp.setLastError("transfer_stopping",
                                     "previous transfer worker is still stopping");
@@ -604,13 +604,9 @@ bool stopActiveDeviceTransfer() {
   const device_transfer::HttpTransferStatus status = deviceTransferHttp.status();
   if (status.mode == "diagnostics") {
     ride_diagnostics::endTransferSnapshotLease();
-    deviceTransferHttp.setEnabled(false);
-    // DTRN exit is also the sequencing boundary before iOS requests the
-    // endpoint-unreachable hotspot fallback. Do not acknowledge an empty
-    // diagnostics status while the old LAN worker is still unwinding: a
-    // replacement session can otherwise observe the stale worker handle and
-    // fail without ever publishing a fresh DSTS response.
-    return deviceTransferHttp.waitUntilStopped(5500);
+    // Revoke and interrupt now. BLE holds the empty status and hotspot
+    // replacement until normal housekeeping retires the LAN worker.
+    return deviceTransferHttp.setEnabled(false);
   }
   if (status.mode == "map")
     return mapTransferHttp.setEnabled(false);
@@ -627,18 +623,9 @@ bool stopActiveDeviceTransfer() {
 #if FIRMWARE_DIAGNOSTICS
     ordinaryRendererSessionActive = false;
 #endif
-    const bool stopped = deviceTransferHttp.waitUntilStopped(5500);
-    if (stopped) {
-      // A handler that passed authorization immediately before revocation can
-      // publish a request after the first clear. Once the worker has stopped,
-      // clear session-scoped input again before reclaiming the frame store.
-      deviceDebugHttp.cancelSession();
-      deviceDebugHttp.finishSessionTeardown();
-    } else
-      deviceTransferHttp.setLastError(
-          "remote_debug_worker_stopping",
-          "remote debug HTTP worker did not stop before cleanup deadline");
-    return revoked && stopped;
+    // A handler may still own the frame store. The owner loop clears
+    // input again and releases the store after reclamation.
+    return revoked;
   }
   return deviceTransferHttp.setEnabled(false);
 }
@@ -727,6 +714,12 @@ static bool rendererRequestMatchesActiveMap(
 
 // UI task. Preserve brief actions across the slower shutdown poll.
 static bool riderInputPending = false;
+
+#if DEVICE_REMOTE_DEBUG
+bool appRemoteDebugPointerEnabled() {
+  return device_debug::pointerInput().active() && deviceTransferHttp.isSessionEnabled();
+}
+#endif
 
 void appRemoteDebugPointerActivity() {
   riderInputPending = true;
@@ -2357,14 +2350,6 @@ void loop() {
       Serial.printf("REMOTE_DEBUG_HTTP: automatic exit applied disabled=%d\n",
                     disabled);
     }
-    // A slow browser can outlive the synchronous teardown deadline. Reclaim
-    // the session as soon as the single HTTP worker has actually stopped.
-    if (device_debug::frameStore().active() &&
-        deviceTransferHttp.status().mode.empty() &&
-        deviceTransferHttp.waitUntilStopped(0)) {
-      deviceDebugHttp.cancelSession();
-      deviceDebugHttp.finishSessionTeardown();
-    }
     if (device_debug::frameStore().uiRefreshDue(now) &&
         displayPowerManager.state() != display_power::State::Off &&
         lv_screen_active() != nullptr) {
@@ -2377,6 +2362,17 @@ void loop() {
     processTransferInactivityTimeout(now);
     updateMapActivationProgressOverlay();
     deviceTransferHttp.process();
+#if DEVICE_REMOTE_DEBUG
+    // Run after the regular reap and before BLE can enter a new mode.
+    // A browser can finish an already admitted request after revocation.
+    // Clear session input again before releasing its store, only after reaping.
+    if (device_debug::frameStore().active() &&
+        !deviceTransferHttp.isSessionEnabled() &&
+        deviceTransferHttp.pollWorkerStopped()) {
+      deviceDebugHttp.cancelSession();
+      deviceDebugHttp.finishSessionTeardown();
+    }
+#endif
     mapTransferHttp.submitPendingRollback();
     mapTransferHttp.submitPendingOperationTask();
     static uint32_t lastLibraryLocationMs = 0;
