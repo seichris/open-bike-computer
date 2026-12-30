@@ -225,6 +225,23 @@ uint64_t workoutSignature(uint32_t nowMs) {
   hashOptionalMetric(hash, state.currentHeartRateZone);
   hashOptionalMetric(hash, state.altitudeMeters);
   hashOptionalMetric(hash, state.heartRateZoneCount);
+  // Origin and zone frames can arrive after the core/extended pair. A live
+  // zone can also expire in the snapshot without receiving another frame.
+  hashScalar(hash, state.originReceived);
+  hashOptionalMetric(hash, state.wallElapsedSeconds);
+  hashScalar(hash, state.pauseOrigin);
+  hashScalar(hash, state.cadenceSumTenthsRpm);
+  hashScalar(hash, state.cadenceSampleCount);
+  if constexpr (workout_zones::ENABLED) {
+    const auto hashZone = [&](const workout_zones::Metric &zone) {
+      hashScalar(hash, zone.received);
+      hashScalar(hash, zone.sequence);
+      hashScalar(hash, zone.receivedAtMs);
+      hashScalar(hash, zone.current);
+    };
+    hashZone(state.zones.heartRate);
+    hashZone(state.zones.power);
+  }
   hashScalar(hash, snapshot.stale);
   hashScalar(hash, snapshot.sensorsStale);
   const ride_automation_runtime::UiSnapshot automation =
@@ -1232,10 +1249,12 @@ void updateMainScreen(lv_timer_t *t) {
       constexpr uint32_t rideSources =
           ui_update_policy::sourceMask(ui_update_policy::Source::Gps) |
           ui_update_policy::sourceMask(ui_update_policy::Source::Workout);
-      if ((uiChangeTracker.pending() & rideSources) != 0 &&
-          ui_update_policy::cadenceDue(
+      const bool dataChanged = (uiChangeTracker.pending() & rideSources) != 0;
+      if (!dataChanged && activeTile != RIDESTATS) break;
+      if (ui_update_policy::cadenceDue(
               nowMs, lastRideStatsUpdateMs,
-              ui_update_policy::kRideStatsPeriodMs)) {
+              ui_update_policy::kRideStatsPeriodMs) &&
+          (dataChanged || rideStartWorkoutNeedsUpdate(nowMs))) {
         (void)uiChangeTracker.take(rideSources);
         updateRidePage(static_cast<tileName>(activeTile), true);
       }

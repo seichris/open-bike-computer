@@ -83,6 +83,15 @@ int8_t displayedMetricLayout = -1;
 bool rideStartWorkoutRequestPending = false;
 uint32_t rideStartWorkoutRequestStartedAtMs = 0;
 constexpr uint32_t START_WORKOUT_REQUEST_TIMEOUT_MS = 20000;
+WorkoutStartRequestPresentation displayedStartWorkoutPresentation =
+    WorkoutStartRequestPresentation::Unavailable;
+
+bool startWorkoutRequestExpired(uint32_t nowMs) {
+  return rideStartWorkoutRequestPending &&
+         static_cast<uint32_t>(nowMs - rideStartWorkoutRequestStartedAtMs) >=
+             START_WORKOUT_REQUEST_TIMEOUT_MS;
+}
+
 using ConfigurableSlotViews =
     std::array<ConfigurableSlotView,
                screen_configuration_protocol::RIDE_STATS_SLOT_COUNT>;
@@ -997,6 +1006,15 @@ void updateBottomMetric(
 
 } // namespace
 
+bool rideStartWorkoutNeedsUpdate(uint32_t nowMs) {
+  // Neither an unanswered request nor a change of controller role needs
+  // a new GPS sample or workout frame to change the visible control.
+  return rideMetricPlacement.showStartWorkoutButton &&
+         (startWorkoutRequestExpired(nowMs) ||
+          displayedStartWorkoutPresentation !=
+              bleNavServer.workoutStartRequestPresentation());
+}
+
 ride_telemetry_presenter::ViewModel currentRideViewModel() {
   const workout_telemetry::Snapshot workout =
       workout_telemetry_runtime::snapshot(millis());
@@ -1138,13 +1156,10 @@ void updateRideTelemetryEvent(lv_event_t *) {
   updateMetricLayout(model);
   const WorkoutStartRequestPresentation startWorkoutPresentation =
       bleNavServer.workoutStartRequestPresentation();
-  const uint32_t nowMs = millis();
-  if (rideStartWorkoutRequestPending &&
-      (model.usesWorkout ||
-       startWorkoutPresentation !=
-           WorkoutStartRequestPresentation::StartOnIPhone ||
-       static_cast<uint32_t>(nowMs - rideStartWorkoutRequestStartedAtMs) >=
-           START_WORKOUT_REQUEST_TIMEOUT_MS)) {
+  displayedStartWorkoutPresentation = startWorkoutPresentation;
+  if (model.usesWorkout ||
+      startWorkoutPresentation != WorkoutStartRequestPresentation::StartOnIPhone ||
+      startWorkoutRequestExpired(millis())) {
     rideStartWorkoutRequestPending = false;
   }
   setStartWorkoutLoading(rideStartWorkoutRequestPending);

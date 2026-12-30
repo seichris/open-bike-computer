@@ -91,6 +91,11 @@ static void classification() {
   quality[22] = 0;
   assert(classify(C::Gps, quality, false).kind == K::RidePosition);
   assert(!classify(C::Gps, "invalid", false).valid);
+  for (bool watch : {false, true}) {
+    const std::string partial(29, '\0');
+    assert(!classify(C::Gps, partial, watch).valid);
+    assert(!classify(C::Navigation, "GPSP" + partial, watch).valid);
+  }
   assert(!classify(C::Settings, "MSET", true).valid);
   for (const char *prefix : {"DTRN", "MTRN"}) {
     for (auto channel : {C::Settings, C::Navigation}) {

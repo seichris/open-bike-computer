@@ -55,14 +55,21 @@ inline uint32_t readUInt32LE(const uint8_t *bytes, std::size_t offset) {
 }
 
 inline bool decode(const uint8_t *bytes, std::size_t length, Packet &packet) {
-  if (bytes == nullptr || length < 8) {
-    return false;
-  }
-  // The quality extension is an atomic negotiated schema. Treat truncated or
-  // oversized extensions as malformed instead of silently downgrading them to
-  // a legacy map packet.
-  if (length > LEGACY_PACKET_LENGTH &&
-      length != QUALITY_V1_PACKET_LENGTH) {
+  if (bytes == nullptr) return false;
+  // Legacy senders can omit whole trailing fields. A partial field must
+  // never replace a complete fix or renew its arrival timestamp.
+  switch (length) {
+  case 8:  // coordinates
+  case 10: // heading
+  case 14: // Unix time
+  case 16: // speed
+  case 18: // altitude
+  case 22: // distance
+  case 26: // elapsed
+  case LEGACY_PACKET_LENGTH: // route remaining
+  case QUALITY_V1_PACKET_LENGTH:
+    break;
+  default:
     return false;
   }
 

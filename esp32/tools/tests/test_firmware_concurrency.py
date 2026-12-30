@@ -665,7 +665,7 @@ unsigned routeCalls=0, gpsCalls=0;
 void handleRouteGeometryPayload(const uint8_t *,size_t,const char *) { ++routeCalls; }
 void handleGpsPayload(const uint8_t *,size_t,const char *,unsigned,unsigned,const ble_link_snapshot::Recipient &) { ++gpsCalls; }
 std::vector<unsigned> applied;
-bool refill=true;
+bool refill=true,refillScreens=false;
 void enqueue(unsigned id, bool fallback=false) {
   auto &slot=slots[id];
   if (!slot.pending) ++pendingMapInputCount;
@@ -678,6 +678,7 @@ void handleMapSettingPayload(const uint8_t *data,size_t,const char *) {
   applied.push_back(data[0]);
   if (applied.size()>32) { std::fputs("settings drain did not yield\n",stderr); std::exit(42); }
   if (refill) enqueue(1); // Producer replenishes the lowest ID during application.
+  if (refillScreens && data[0]==13) { enqueue(13); enqueue(14); }
 }
 ''' + drain + r'''
 int main() {
@@ -704,6 +705,27 @@ int main() {
   for (unsigned tick=0; tick<256 && pendingMapInputCount; ++tick) {
     applied.clear(); processPendingMapInputs(); assert(applied.size()<=4);
   }
+  // A mask-only write leaves the cursor on the default ID. At the next
+  // sync, the default may be valid only in the newly enabled screen mask.
+  enqueue(13);
+  processPendingMapInputs();
+  applied.clear();
+  enqueue(13); enqueue(14,true);
+  processPendingMapInputs();
+  assert((applied==std::vector<unsigned>{13,14}));
+  assert(pendingMapInputCount==0);
+  // A busy screen mask cannot starve the paired default or unrelated IDs.
+  enqueue(13);
+  processPendingMapInputs();
+  applied.clear();
+  refillScreens=true;
+  enqueue(13); enqueue(14); enqueue(250);
+  processPendingMapInputs();
+  assert(applied.size()>=3 && applied.size()<=4);
+  assert(applied[0]==13 && applied[1]==14 && applied[2]==250);
+  refillScreens=false;
+  processPendingMapInputs();
+  assert(pendingMapInputCount==0);
   // A replacement session on the same physical link cannot inherit settings.
   applied.clear();
   enqueue(42);

@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <sys/stat.h>
 #include <vector>
 
 #include "../maps/src/mapNearbyCoverage.hpp"
@@ -412,9 +413,12 @@ public:
   // file sizes. The contents are owed to resumeContentsCheck() from then on,
   // unless this boot has proven them. Only without an intact map to go back to
   // are they read here, before the pointer moves.
+  // On success, return the verified pointer for renderer handoff, including
+  // a retry that finds the target already selected.
   InstallStatus selectInstalledMap(const std::string &sessionId,
                                    const std::string &receipt,
-                                   bool contentsProven = false) const;
+                                   bool contentsProven = false,
+                                   ActiveMapSelection *selected = nullptr) const;
   // Leaves the selected map after its contents turned out damaged. The map
   // before it is selected again if its files are complete and not known to be
   // damaged; otherwise library_no_fallback, and the selection stays. `shown` is
@@ -473,6 +477,7 @@ public:
       PresentationCursor &cursor, const InventoryYield &shouldYield) const;
 
 protected:
+  virtual int statStoragePath(const char *path, struct stat *info) const;
   virtual int renameStoragePath(const char *from, const char *to) const;
   // Exact mutation boundary seam for crash qualification. Production is a
   // no-op; host faults can interrupt before or after the real IO operation.
@@ -572,7 +577,7 @@ private:
   bool canReturnTo(const ActiveMapSelection &selection) const;
   __attribute__((noinline)) InstallStatus switchToInstalledMap(
       const InstalledMap &map, const MapManifest &manifest,
-      const ActiveMapSelection &previous) const;
+      ActiveMapSelection &selection) const;
   InstallStatus readCompleteMap(const std::string &sessionId, InstalledMap &map,
                                 MapManifest &manifest) const;
   bool installedMapReceiptMatches(const std::string &root,
@@ -581,6 +586,7 @@ private:
                                  const MapManifest &manifest) const;
   __attribute__((noinline)) bool writeActiveMap(const ActiveMapSelection &selection) const;
   __attribute__((noinline)) bool writeCanonicalActiveMap(const ActiveMapSelection &selection) const;
+  __attribute__((noinline)) bool clearActiveMapSelection() const;
   InstallStatus parseActiveMapText(const std::string &text, ActiveMapSelection &selection) const;
   __attribute__((noinline)) bool persistPredecessorAnchor(const ActiveMapSelection &incoming) const;
   struct AnchorSlots;
@@ -597,9 +603,35 @@ private:
   // skips reading the payload and rejects only maps that are known to be
   // damaged. Recovery itself always reads the contents.
   enum class AnchorPayload { Contents, Sizes };
+  enum class TextRead : uint8_t { Complete, Missing, Oversized, Error };
+  enum class PathProbe : uint8_t { Present, Missing, WrongType, IoError };
+  enum class MarkerProbe : uint8_t { Present, Missing, IoError };
+  enum class RootCheck : uint8_t { Ready, MissingOrInvalid, IoError };
+  enum class FileHash : uint8_t { Ok, Missing, IoError };
+  __attribute__((noinline)) RootCheck checkAnchorSelection(
+      const ActiveMapSelection &selection,
+      AnchorPayload payload = AnchorPayload::Contents) const;
   __attribute__((noinline)) bool anchorSelectionVerified(
       const ActiveMapSelection &selection,
       AnchorPayload payload = AnchorPayload::Contents) const;
+  RootCheck checkStreamPayload(
+      const std::string &root, const MapManifest &manifest,
+      const ActivationProgressCallback &onProgress = {}) const;
+  RootCheck checkInstalledMapReceipt(const std::string &root,
+                                     const MapManifest &manifest,
+                                     bool verifyInstalledManifest = true) const;
+  RootCheck checkInstalledMapContents(const std::string &root,
+                                      const MapManifest &manifest,
+                                      bool verifyInstalledManifest = true) const;
+  RootCheck checkActiveRoot(const std::string &root) const;
+  RootCheck checkRollbackRoot(const std::string &root, const std::string &mapId,
+                              const std::string &manifestReceipt,
+                              const std::string &signedManifestReceipt) const;
+  __attribute__((noinline)) RootCheck checkBackupSelection(
+      const ActiveMapSelection &candidate, bool requireFullStreamPayload) const;
+  __attribute__((noinline)) InstallStatus restoreActiveMapBackup(
+      const std::string &activePath, const std::string &activeBackup,
+      const std::string &backup) const;
   __attribute__((noinline)) InstallStatus
   recoverStreamActivationTransaction(const std::string &transaction) const;
   __attribute__((noinline)) InstallStatus recoverLegacyActivationTransaction(
@@ -625,7 +657,16 @@ private:
   }
   bool dirExists(const std::string &path) const;
   bool fileSize(const std::string &path, uint64_t &size) const;
+  PathProbe probePath(const std::string &path, bool wantDir,
+                      struct stat *out = nullptr) const;
+  MarkerProbe probeMarker(const std::string &root,
+                          root_state::Marker marker) const;
+  bool selectionFileMissing(const std::string &path) const;
+  TextRead readBoundedText(const std::string &path, std::string &text,
+                           size_t maxBytes) const;
   enum class HashSource { Metadata, Payload };
+  FileHash hashFileSha256(const std::string &path, std::string &hex,
+                          HashSource source) const;
   bool fileSha256Hex(const std::string &path, std::string &hex,
                      HashSource source) const;
   bool writeTextFile(const std::string &path, const std::string &text) const;

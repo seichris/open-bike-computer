@@ -68,6 +68,22 @@ int main() {
   assert(gps_position_protocol::capturedAtMs(500U, 1'000U) ==
          std::numeric_limits<uint32_t>::max() - 499U);
 
+  // A dropped suffix is valid only at a complete legacy field boundary.
+  // Reject partial fields before replacing a pending fix or its route totals.
+  uint8_t legacy[30]{};
+  gps_position_protocol::Packet previous{};
+  assert(gps_position_protocol::decode(legacy, sizeof(legacy), previous));
+  assert(previous.hasRouteRemaining);
+  for (size_t length = 0; length <= sizeof(legacy); ++length) {
+    const bool complete = length == 8 || length == 10 || length == 14 ||
+                          length == 16 || length == 18 || length == 22 ||
+                          length == 26 || length == 30;
+    auto decoded = previous;
+    assert(gps_input_freshness::acceptsPayload(legacy, length) == complete);
+    assert(gps_position_protocol::decode(legacy, length, decoded) == complete);
+    if (!complete) assert(decoded.hasRouteRemaining);
+  }
+
   std::vector<uint8_t> qualityPacket(36, 0);
   qualityPacket[14] = 0x64;
   qualityPacket[30] = 1;

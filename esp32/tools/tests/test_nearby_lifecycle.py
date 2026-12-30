@@ -42,11 +42,38 @@ class NearbyLifecycleTests(unittest.TestCase):
                  "-I", str(ROOT / "lib/ble_navigation"),
                  "-I", str(ROOT / "lib/i18n"),
                  "-I", str(ROOT / "lib/maps/src"),
+                 "-I", str(ROOT / "tools/tests/host_stubs"),
                  str(fixture), "-o", str(binary)],
                 [str(binary), str(candidate)],
             ):
                 result = subprocess.run(command, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_legacy_nearby_default_survives_migration_and_reboot(self):
+        self.run_fixture(r'''
+#include "screen_configuration.cpp"
+#include <cassert>
+MapRenderSettings mapRenderSettings;
+int main() {
+  using namespace screen_configuration;
+  using namespace screen_configuration_protocol;
+  mapRenderSettings.enabledScreensMask = screenTypeBit(ScreenType::Nearby);
+  mapRenderSettings.defaultScreen = static_cast<uint8_t>(ScreenType::Nearby);
+  for (int boot = 0; boot < 2; ++boot) {
+    assert(initialize(mapRenderSettings));
+    const auto &document = activeSnapshot().document;
+    const auto *nearby = primaryInstance(document, ScreenType::Nearby);
+    assert(nearby && nearby->enabled && nearby->id == document.defaultInstanceID);
+    assert(nearby->mapProfile.routeLineWidth ==
+           defaultMapProfile(ScreenType::Nearby).routeLineWidth);
+    MapRenderSettings projected{};
+    projectDocument(document, projected);
+    assert(projected.enabledScreensMask == screenTypeBit(ScreenType::Nearby));
+    assert(projected.defaultScreen == static_cast<uint8_t>(ScreenType::Nearby));
+    ready = false;
+  }
+}
+''')
 
     def test_both_hardware_short_presses_return_to_picker_before_cycling(self):
         source = MAIN_SCREEN.read_text()

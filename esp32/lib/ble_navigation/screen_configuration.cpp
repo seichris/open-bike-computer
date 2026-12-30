@@ -548,8 +548,6 @@ Document makeMigratedDocument(const MapRenderSettings &legacy) {
     elevation.enabled = true;
     (void)screen_configuration_protocol::setName(elevation, "Elevation", 9);
   }
-  // These types have no bit in the legacy mask. Seed only when creating
-  // a document, never when reopening a rider's saved layout.
   auto enableNewScreen = [&](ScreenType type, const char *name) {
     if (!screen_configuration_protocol::isSupportedScreenType(type))
       return;
@@ -557,8 +555,13 @@ Document makeMigratedDocument(const MapRenderSettings &legacy) {
     instance.id = static_cast<uint32_t>(type) + 1;
     instance.type = type;
     instance.enabled = true;
+    instance.mapProfile = screen_configuration_protocol::defaultMapProfile(type);
     (void)screen_configuration_protocol::setName(instance, name, std::strlen(name));
   };
+  if (legacy.enabledScreensMask & screen_configuration_protocol::screenTypeBit(ScreenType::Nearby))
+    enableNewScreen(ScreenType::Nearby, "Nearby");
+  // Clock and Music have no bit in the legacy mask. Seed only when creating
+  // a document, never when reopening a rider's saved layout.
   enableNewScreen(ScreenType::Clock, "Clock");
   enableNewScreen(ScreenType::Music, "Music");
   const ScreenType requestedDefault =
