@@ -546,6 +546,10 @@ bool HttpTransferServer::cancelTlsIdentityRotation() {
 }
 
 bool HttpTransferServer::setEnabled(bool enabled, std::string mode) {
+  // Exit drains the last BLE response. Do not start a replacement worker
+  // during that window, even if another enter command arrives.
+  if (enabled && firmware_maintenance::active() && firmware_maintenance::exitRequested())
+    return false;
   lockState();
   const bool configured = configured_;
   const bool wasEnabled = enabled_;
@@ -641,6 +645,7 @@ bool HttpTransferServer::setEnabled(bool enabled, std::string mode) {
     apPassphrase_.clear();
     hotspotFallback_ = false;
     hotspotFallbackReason_.clear();
+    preferredNetwork_ = {};
     requestedHotspotFallbackReason_.clear();
     sessionToken_.clear();
     transferGeneration_ = nextHttpTransferGeneration(transferGeneration_);
@@ -693,8 +698,7 @@ bool HttpTransferServer::setEnabled(bool enabled, std::string mode) {
     } else {
       apPassphrase_.clear();
       sessionToken_.clear();
-      preferredNetwork_ = {};
-      requestedHotspotFallbackReason_.clear();
+      // Already disabled. Any staged network belongs to the next entry.
     }
     if (transferBoundary) {
       transferGeneration_ = nextHttpTransferGeneration(transferGeneration_);
@@ -848,7 +852,12 @@ bool HttpTransferServer::startNetwork() {
   acceptedClients_ = tlsSucceeded_ = tlsFailed_ = 0;
   listenerReady_ = false;
   lockState();
-  const bool enabled = enabled_;
+  // Revocation can beat the worker's first timeslice. Only an enabled
+  // worker owns the staged credentials and endpoint fallback reason.
+  if (!enabled_) {
+    unlockState();
+    return false;
+  }
   readinessGeneration_ = transferGeneration_;
   NetworkOperationOwner *networkOwner = networkOperationOwner_;
   const LanCredentials preferredNetwork = preferredNetwork_;
@@ -860,8 +869,6 @@ bool HttpTransferServer::startNetwork() {
   const std::string apPassphrase = apPassphrase_;
   const std::string mode = mode_;
   unlockState();
-  if (!enabled)
-    return false;
   if (networkOwner == nullptr) {
     setLastError("network_owner_unavailable",
                  "internal network operation owner is unavailable");
@@ -1058,8 +1065,6 @@ void HttpTransferServer::stopNetwork() {
   networkTransport_.clear();
   networkSsid_.clear();
   apPassphrase_.clear();
-  preferredNetwork_ = {};
-  requestedHotspotFallbackReason_.clear();
   unlockState();
 
   server_.stop();

@@ -48,6 +48,7 @@
 
 extern void appDisplayFlushCompleted();
 extern void appRemoteDebugPointerActivity();
+extern bool appRemoteDebugPointerEnabled();
 #if DEVICE_REMOTE_DEBUG
 extern bool appMapGuidanceMarkerArea(lv_area_t &area);
 #endif
@@ -1306,7 +1307,8 @@ void my_touchpad_read(lv_indev_t *indev_driver, lv_indev_data_t *data) {
 
   device_debug::PointerSample remotePointer{};
 #if DEVICE_REMOTE_DEBUG
-  remotePointer = device_debug::pointerInput().sample(touchPressed, millis());
+  if (appRemoteDebugPointerEnabled())
+    remotePointer = device_debug::pointerInput().sample(touchPressed, millis());
   if (remotePointer.changed)
     appRemoteDebugPointerActivity();
 #endif

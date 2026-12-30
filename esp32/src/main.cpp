@@ -716,6 +716,12 @@ static bool rendererRequestMatchesActiveMap(
 // UI task. Preserve brief actions across the slower shutdown poll.
 static bool riderInputPending = false;
 
+#if DEVICE_REMOTE_DEBUG
+bool appRemoteDebugPointerEnabled() {
+  return device_debug::pointerInput().active() && deviceTransferHttp.isSessionEnabled();
+}
+#endif
+
 void appRemoteDebugPointerActivity() {
   riderInputPending = true;
   displayInactivityPolicy.noteMeaningfulActivity(millis());

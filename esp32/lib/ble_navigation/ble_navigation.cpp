@@ -4782,16 +4782,16 @@ static void notifyMapTransferStatus(NimBLECharacteristic *pChar) {
   if (pChar == nullptr) {
     return;
   }
+  if (deviceTransferHttp.workerRetiring()) {
+    queueTransferControl(ble_transfer::Action::None, ble_transfer::NotifyMap);
+    return;
+  }
   if (pendingMapTransferStatusChunks.active()) {
     pendingMapTransferStatusRefresh = true;
     pumpPendingMapTransferStatusChunks();
     return;
   }
 
-  if (deviceTransferHttp.workerRetiring()) {
-    queueTransferControl(ble_transfer::Action::None, ble_transfer::NotifyMap);
-    return;
-  }
   static map_transfer_status_protocol::ChunkSession chunkSession;
   const std::string body = mapTransferStatusJson();
   const uint16_t peerMtu = ownerLink().mtu;
@@ -4838,9 +4838,14 @@ static void pumpPendingMapTransferStatusChunks() {
                                                std::memory_order_release);
     return;
   }
-  if (!bleSessionAuthenticated || deviceTransferHttp.workerRetiring() ||
-      !ownerLink().owns(pendingMapTransferStatusRecipient) ||
-      mapTransferStatusCharacteristic == nullptr) {
+  const bool canReply = bleSessionAuthenticated &&
+      ownerLink().owns(pendingMapTransferStatusRecipient) &&
+      mapTransferStatusCharacteristic != nullptr;
+  if (!canReply || deviceTransferHttp.workerRetiring()) {
+    // Drop the stale body, but keep the same owner's request for a fresh
+    // snapshot once the retiring worker has released its resources.
+    if (canReply)
+      queueTransferControl(ble_transfer::Action::None, ble_transfer::NotifyMap);
     pendingMapTransferStatusRefresh = false;
     pendingMapTransferStatusChunks.reset();
     pendingMapTransferStatusContinuation.store(false,

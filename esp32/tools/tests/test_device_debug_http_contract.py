@@ -518,6 +518,15 @@ class DeviceDebugHttpContractTests(unittest.TestCase):
         self.assertIn("boot_press_pending", boot)
         self.assertIn("bootPressRequested_.clear()", HTTP)
 
+    def test_revoked_debug_input_is_ignored_before_the_worker_parks(self):
+        for name in ("takeWakeRequest", "bootPressRequested", "takeBootPressRequest",
+                     "takeAutomaticExitRequest"):
+            body = HTTP.split(f"bool DeviceDebugHttp::{name}()", 1)[1].split("}", 1)[0]
+            self.assertIn("server_->isSessionEnabled()", body)
+        self.assertIn("pointerInput().active() && deviceTransferHttp.isSessionEnabled()", MAIN)
+        self.assertRegex(PANEL, r"if \(appRemoteDebugPointerEnabled\(\)\)\s+"
+                                r"remotePointer = device_debug::pointerInput\(\).sample")
+
     def test_teardown_clears_late_session_actions_after_worker_stops(self):
         cancel = HTTP[
             HTTP.index("void DeviceDebugHttp::cancelSession()") :

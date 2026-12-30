@@ -108,8 +108,8 @@ void setupFirmwareMaintenanceMode() {
 }
 
 void processFirmwareMaintenanceMode() {
-  bleNavServer.process();
   deviceTransferHttp.process();
+  bleNavServer.process();
   const device_transfer::HttpTransferStatus transferStatus =
       deviceTransferHttp.status();
   const uint32_t now = millis();
@@ -167,9 +167,17 @@ void processFirmwareMaintenanceMode() {
     // boundary above always takes precedence over exit and reboot.
     const bool disabled = !transferStatus.enabled || firmwareUpdateHttp.setEnabled(false);
     if (disabled && deviceTransferHttp.pollWorkerStopped()) {
-      Serial.println("FIRMWARE_MAINTENANCE: returning to normal boot");
-      delay(250);
-      ::power.deviceRestart();
+      // Keep pumping deferred DSTS chunks on normal ticks during the
+      // existing reboot grace period. Start the deadline only after reap.
+      static bool draining = false;
+      static uint32_t drainStartedMs = 0;
+      if (!draining) {
+        draining = true;
+        drainStartedMs = millis();
+      } else if (millis() - drainStartedMs >= 250U) {
+        Serial.println("FIRMWARE_MAINTENANCE: returning to normal boot");
+        ::power.deviceRestart();
+      }
     }
   }
   delay(5);
