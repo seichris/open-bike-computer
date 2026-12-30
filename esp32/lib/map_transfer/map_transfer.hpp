@@ -321,12 +321,39 @@ public:
   InstallStatus readActiveMapId(std::string &mapId) const;
   // Card readers that can pause before the next read and resume later.
   using InventoryYield = std::function<bool()>;
+private:
+  struct ManifestSummary {
+    bool languagesValid = false, featuresValid = false, hasTopography = false;
+    std::string layers, contours, pois;
+  };
+  struct FileCounts {
+    uint32_t fonts = 0, indexes = 0, legacy = 0;
+  };
+  // No descriptor, pointers into the filesystem or borrowed JSON survive a
+  // pause. These allocations live with the inventory operation and are freed
+  // when the operation is invalidated or parked for a transfer.
+  struct MetadataRead : ManifestInput {
+    size_t scan = 0, start = 0, fileCount = 0, batch = 0;
+    int depth = 0;
+    bool quoted = false, escaped = false, stream = false;
+    std::vector<uint32_t> boundaries;
+    std::string envelope;
+    MapManifest parsed;
+    ManifestSummary fields;
+    FileCounts counts;
+  };
+  struct MetadataCursor {
+    std::unique_ptr<MetadataRead, ActivationWorkspaceDeleter> pending;
+  };
+
+public:
   // Lists the completed maps. A directory whose metadata is already in `known`
   // (this boot's list, or the saved index after a restart) costs no further
   // reads; any other one has its metadata read. So the list is a hint about
   // the card: resumeInstalledMapCheck() re-reads every map afterwards, and
   // selection and removal always re-read the map they act on.
   struct LibraryScan {
+    MetadataCursor metadata;
     // One read-only directory cursor, closed before a map root can change.
     std::unique_ptr<DIR, int (*)(DIR *)> directory{nullptr, ::closedir};
     bool opened = false;
@@ -341,6 +368,7 @@ public:
   // Re-reads one listed map and compares its payload files with its manifest.
   // An error other than library_deferred means it is no installed map.
   struct LibraryFileCheck {
+    MetadataCursor metadata;
     std::string sessionId;
     bool opened = false;
     InstalledMap map;
@@ -353,11 +381,12 @@ public:
   // settles the map's contents marker: library_contents_proven removes it,
   // library_contents_damaged makes it say so. Any other result is no verdict.
   struct ContentsCheck {
+    MetadataCursor metadata;
     std::string sessionId;
     // Frees the file list. The files read so far stay proven for this receipt.
     void park();
     bool opened = false;
-    std::string root, receipt;
+    std::string root, receipt, confirmingReceipt;
     // What the check needs of the manifest, in two blocks instead of several
     // small strings per file: it lives for minutes beside a map that is drawn.
     struct File { uint32_t text; uint64_t bytes; };
@@ -518,11 +547,22 @@ private:
   __attribute__((noinline)) bool streamPayloadMatches(
       const std::string &root, const MapManifest &manifest,
       const ActivationProgressCallback &onProgress = {}) const;
+  InstallStatus appendManifestFiles(const std::string &text, MapManifest &manifest,
+                                    FileCounts &counts) const;
+  InstallStatus readManifestFields(const std::string &text, MapManifest &manifest,
+                                   ManifestSummary &fields) const;
+  InstallStatus finishManifest(const std::string &text, MapManifest &manifest,
+                               const ManifestSummary &fields, const FileCounts &counts) const;
+  InstallStatus resumeManifestRead(const std::string &path, MetadataRead &cursor,
+                                   const InventoryYield &shouldYield) const;
   InstallStatus readInstalledMapMetadata(const std::string &sessionId,
-                                         InstalledMap &map, MapManifest &manifest) const;
+                                         InstalledMap &map, MapManifest &manifest,
+                                         MetadataCursor *progress = nullptr,
+                                         const InventoryYield &shouldYield = {}) const;
   bool finishInstalledMapAvailability(InstalledMap &map, const MapManifest &manifest,
                                       size_t &nextFile, const InventoryYield &shouldYield) const;
-  __attribute__((noinline)) InstallStatus openContentsCheck(ContentsCheck &check) const;
+  __attribute__((noinline)) InstallStatus openContentsCheck(ContentsCheck &check,
+      const InventoryYield &shouldYield = {}) const;
   enum class FileContents { Deferred, Match, Differs };
   FileContents readFileContents(ContentsCheck &check, const InventoryYield &shouldYield) const;
   bool writeContentsMarker(const std::string &root, const char *text) const;
