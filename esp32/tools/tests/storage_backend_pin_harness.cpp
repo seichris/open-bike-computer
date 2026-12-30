@@ -1,3 +1,4 @@
+#include "map_status_work.hpp"
 // The production Storage header and its mount, pin, map-root and diagnostics
 // methods are inserted by test_sd_only_map_storage.py, followed by the BLE
 // map-download entry and active-map status read that use them. The card, FFat
@@ -189,16 +190,6 @@ esp_err_t Storage::mountRemovableStorage() {
 
 // Collaborators of the BLE map entry. The transfer server records what the
 // entry asked of it; the installer stands in for reads of the active pointer.
-namespace device_transfer {
-struct HttpTransferStatus {
-  bool enabled = false;
-  std::string mode;
-};
-} // namespace device_transfer
-struct FakeDeviceTransfer {
-  device_transfer::HttpTransferStatus status() const { return {}; }
-  bool waitUntilStopped(uint32_t) { return true; }
-} deviceTransferHttp;
 struct FakeMapTransfer {
   struct Activation {
     bool running = false;
@@ -224,9 +215,6 @@ namespace ride_diagnostics {
 enum class Level { Info, Warning };
 bool record(Level, const char *, const char *, const char *) { return true; }
 } // namespace ride_diagnostics
-namespace ble_transfer {
-enum class Action { EnableMap, EnableFirmware };
-} // namespace ble_transfer
 namespace map_transfer {
 struct ActiveMapSelection {
   std::string mapId, sessionId, root, manifestReceipt, signedManifestReceipt;
@@ -238,6 +226,9 @@ struct MapPresentationRevision {
   uint64_t bytes = 0;
   int64_t modifiedSeconds = 0;
   uint64_t inode = 0;
+  bool operator==(const MapPresentationRevision &r) const {
+    return bytes == r.bytes && modifiedSeconds == r.modifiedSeconds && inode == r.inode;
+  }
 };
 struct InstallStatus {
   bool ok = false;
@@ -261,8 +252,11 @@ public:
     revision = {1, 2, 3};
     return true;
   }
-  InstallStatus readActiveMapPresentation(const ActiveMapSelection &,
-                                          MapPresentationMetadata &metadata) {
+  struct PresentationCursor {};
+  template<class Yield>
+  InstallStatus resumeActiveMapPresentation(const ActiveMapSelection &,
+                                            MapPresentationMetadata &metadata,
+                                            PresentationCursor &, Yield) {
     metadata.displayName = "Area";
     return {true, "ok", ""};
   }
@@ -272,16 +266,12 @@ private:
 };
 } // namespace map_transfer
 
+static uint32_t millis() { return 100; }
+static struct { bool shouldYieldLibraryScan() { return false; } } mapView;
 Storage *bootStorage = nullptr;
 #define storage (*bootStorage)
 // PRODUCTION_ACTIVE_MAP_STATUS
-void handleTransferAction(ble_transfer::Action action) {
-  switch (action) {
-  // PRODUCTION_ENABLE_MAP
-  default:
-    break;
-  }
-}
+// PRODUCTION_ENABLE_MAP
 #undef storage
 
 void requestMapDownload(Storage &bootStorageForRequest) {
@@ -290,7 +280,7 @@ void requestMapDownload(Storage &bootStorageForRequest) {
   mapTransferHttp.errorMessage.clear();
   mapTransferHttp.enabled = false;
   sessionReadyArmed = false;
-  handleTransferAction(ble_transfer::Action::EnableMap);
+  finishMapEntry(probeMapEntry());
 }
 
 void resetHardware() {

@@ -4,6 +4,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
+#include <array>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -53,6 +54,7 @@ public:
   void setStreamStorageSpaceProbe(MapStreamFreeSpaceProbe probe) { streamStorageSpaceProbe_ = std::move(probe); }
   bool refreshStreamStorageCapability(bool requireWritable = true);
   bool streamInstallSupported() const;
+  std::array<uint64_t, 4> statusStorageRevision() const;
   bool setEnabled(bool enabled);
   void setLastError(const std::string &code, const std::string &message);
   void process();

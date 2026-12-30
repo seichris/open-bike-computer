@@ -2150,7 +2150,7 @@ InstallStatus MapTransferInstaller::readPreparedOperation(
 
 InstallStatus MapTransferInstaller::readStreamMapMetadata(
     const std::string &sessionId, ReadyStreamMap &ready, bool prepared,
-    std::string *validatedMarker) const {
+    std::string *validatedMarker, const std::string *observedDigest) const {
   ready = ReadyStreamMap();
   if (validatedMarker) validatedMarker->clear();
   if (!safeId(sessionId))
@@ -2217,16 +2217,20 @@ InstallStatus MapTransferInstaller::readStreamMapMetadata(
   // renamed, and covered by the completion checkpoint. This metadata probe
   // alone cannot authorize selection. Recheck current bytes before the
   // pointer switch, including during transaction replay.
-  bool manifestFound = false;
-  for (const std::string &path :
-       candidates(joinPath(root, kInstalledManifestFile))) {
-    uint64_t manifestBytes = 0;
-    std::string receipt;
-    if (fileSize(path, manifestBytes) && manifestBytes > 0 &&
-        manifestBytes <= kMaxManifestBytes && fileSha256Hex(path, receipt, HashSource::Metadata) &&
-        receipt == ready.manifestReceipt) {
-      manifestFound = true;
-      break;
+  // Inventory already read and hashed the exact input it will parse. Never
+  // authorize one copy using a digest obtained from the other copy.
+  bool manifestFound = observedDigest && *observedDigest == ready.manifestReceipt;
+  if (!observedDigest) {
+    for (const std::string &path :
+         candidates(joinPath(root, kInstalledManifestFile))) {
+      uint64_t manifestBytes = 0;
+      std::string receipt;
+      if (fileSize(path, manifestBytes) && manifestBytes > 0 &&
+          manifestBytes <= kMaxManifestBytes && fileSha256Hex(path, receipt, HashSource::Metadata) &&
+          receipt == ready.manifestReceipt) {
+        manifestFound = true;
+        break;
+      }
     }
   }
   if (!manifestFound) {
@@ -3824,22 +3828,56 @@ InstallStatus MapTransferInstaller::readActiveMapPresentation(
   const InstallStatus active = readActiveMap(selection);
   if (!active.ok)
     return active;
-  if (!safeActiveRoot(selection.root) || !activeRootExists(selection.root))
+  PresentationCursor cursor;
+  return resumeActiveMapPresentation(selection, presentation, cursor, nullptr);
+}
+
+InstallStatus MapTransferInstaller::resumeActiveMapPresentation(
+    const ActiveMapSelection &selection, MapPresentationMetadata &presentation,
+    PresentationCursor &cursor, const InventoryYield &shouldYield) const {
+  if (!safeActiveRoot(selection.root))
     return fail("installed_root", "installed map root is missing");
-  std::string manifestText;
-  if (!readTextFile(joinPath(joinPath(storageRoot_, selection.root),
-                             kInstalledManifestFile),
-                    manifestText, kMaxManifestBytes)) {
+  const auto root = joinPath(storageRoot_, selection.root);
+  if (!dirExists(root)) return fail("installed_root", "installed map root is missing");
+  const bool versioned = selection.root != "/VECTMAP";
+  auto markers = rootMarkers(root);
+  if (versioned && markers.unusableActiveRoot())
+    return fail("installed_root", "installed map root is missing");
+
+  const auto path = joinPath(root, kInstalledManifestFile);
+  if (!cursor.primary) cursor.primary = makeActivationWorkspace<ManifestInput>();
+  const auto read = resumeManifestInput(path, *cursor.primary, shouldYield);
+  if (read.code == "library_deferred") return read;
+  if (!read.ok)
     return fail("installed_manifest", "installed map manifest is missing");
+
+  if (versioned && markers.uploadFinished()) {
+    // Match activeRootExists: a backup can prove the ready marker. Only the
+    // primary can supply presentation fields, and it must independently
+    // match the active selection's receipt below.
+    const auto session = selection.root.substr(std::strlen("/VECTMAP/.maps/"));
+    const auto ready = makeActivationWorkspace<ReadyStreamMap>();
+    auto verified = readStreamMapMetadata(session, *ready, false, nullptr,
+                                          &cursor.primary->digest);
+    if (verified.code == "stream_manifest_receipt" && fileExists(path + ".bak")) {
+      if (!cursor.backup) cursor.backup = makeActivationWorkspace<ManifestInput>();
+      const auto backup = resumeManifestInput(path + ".bak", *cursor.backup,
+                                               shouldYield, false);
+      if (backup.code == "library_deferred") return backup;
+      if (backup.ok)
+        verified = readStreamMapMetadata(session, *ready, false, nullptr,
+                                         &cursor.backup->digest);
+    }
+    if (!verified.ok)
+      return fail("installed_root", "installed map root is missing");
   }
+  const auto &manifestText = cursor.primary->text;
   if (jsonStringValue(manifestText, "mapId") != selection.mapId) {
     return fail("installed_manifest_identity",
                 "installed map manifest does not match active map ID");
   }
   if (!selection.manifestReceipt.empty()) {
-    const std::string receipt = sha256Hex(
-        reinterpret_cast<const uint8_t *>(manifestText.data()),
-        manifestText.size());
+    const auto &receipt = cursor.primary->digest;
     std::string expectedReceipt = selection.manifestReceipt;
     std::transform(expectedReceipt.begin(), expectedReceipt.end(),
                    expectedReceipt.begin(), ::tolower);
@@ -3868,24 +3906,85 @@ InstallStatus MapTransferInstaller::readActiveMapPresentation(
   return status;
 }
 
+// Keep sub-second timestamps where stat exposes them. POSIX and BSD use
+// different member names. FAT can supply only coarse time, so the storage
+// owner also invalidates parked progress before mutating a root.
+template <typename Stat>
+static auto manifestModifiedNanos(const Stat &s, int) -> decltype(s.st_mtim.tv_nsec) {
+  return s.st_mtim.tv_nsec;
+}
+
+template <typename Stat>
+static auto manifestModifiedNanos(const Stat &s, long) -> decltype(s.st_mtimespec.tv_nsec) {
+  return s.st_mtimespec.tv_nsec;
+}
+
+template <typename Stat>
+static long manifestModifiedNanos(const Stat &, ...) { return 0; }
+
+static bool manifestRevision(const std::string &path, MapPresentationRevision &revision) {
+  struct stat source{};
+  if (::stat(path.c_str(), &source) != 0 || !S_ISREG(source.st_mode) ||
+      source.st_size <= 0 || static_cast<uint64_t>(source.st_size) > kMaxManifestBytes)
+    return false;
+  revision = {static_cast<uint64_t>(source.st_size), source.st_mtime,
+              static_cast<uint64_t>(source.st_ino), manifestModifiedNanos(source, 0)};
+  return true;
+}
+
 bool MapTransferInstaller::readActiveMapPresentationRevision(
     const ActiveMapSelection &selection,
     MapPresentationRevision &revision) const {
-  revision = MapPresentationRevision();
-  if (!safeActiveRoot(selection.root))
-    return false;
-  struct stat info = {};
-  const std::string path = joinPath(
-      joinPath(storageRoot_, selection.root), kInstalledManifestFile);
-  if (::stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode) ||
-      info.st_size <= 0 ||
-      static_cast<uint64_t>(info.st_size) > kMaxManifestBytes) {
-    return false;
+  revision = {};
+  return safeActiveRoot(selection.root) &&
+      manifestRevision(joinPath(joinPath(storageRoot_, selection.root),
+                                kInstalledManifestFile), revision);
+}
+
+// The renderer and metadata readers share the storage owner. Close the file
+// before yielding and never resume an old hash against a different source.
+InstallStatus MapTransferInstaller::resumeManifestInput(
+    const std::string &path, ManifestInput &cursor,
+    const InventoryYield &shouldYield, bool retainText) const {
+  constexpr size_t kSliceBytes = 4096;
+  const auto invalid = [&] { return fail("library_manifest", "installed map metadata is invalid"); };
+  const auto pause = [&] { return shouldYield && shouldYield(); };
+  MapPresentationRevision revision;
+  if (!manifestRevision(path, revision))
+    return cursor.source.empty() ? invalid() : fail("library_changed", "manifest disappeared");
+  const auto size = static_cast<size_t>(revision.bytes);
+  if (cursor.source.empty()) {
+    cursor.source = path;
+    cursor.revision = revision;
+    if (retainText) cursor.text.resize(size);
+  } else if (cursor.source != path || !(cursor.revision == revision)) {
+    return fail("library_changed", "manifest changed during verification");
   }
-  revision.bytes = static_cast<uint64_t>(info.st_size);
-  revision.modifiedSeconds = static_cast<int64_t>(info.st_mtime);
-  revision.inode = static_cast<uint64_t>(info.st_ino);
-  return true;
+
+  auto &text = cursor.text;
+  if (cursor.read < size) {
+    MapReadFile input(path);
+    char scratch[kMapMetadataChunkBytes];
+    if (cursor.read) input.seek(static_cast<off_t>(cursor.read));
+    while (cursor.read < size) {
+      auto *out = retainText ? &text[cursor.read] : scratch;
+      const auto bytes = std::min(kMapMetadataChunkBytes, size - cursor.read);
+      input.read(out, bytes);
+      if (!input) return invalid();
+      cursor.sha.update(reinterpret_cast<const uint8_t *>(out), bytes);
+      cursor.read += bytes;
+      if (cursor.read % kSliceBytes == 0) {
+        if (storageProgressCallback_) storageProgressCallback_(storageProgressContext_);
+        if (cursor.read < size && pause()) return fail("library_deferred", "");
+      }
+    }
+    char trailing;
+    input.read(&trailing, 1);
+    if (!input.eof()) return invalid();
+    cursor.digest = cursor.sha.finalHex();
+    if (size > kSliceBytes && pause()) return fail("library_deferred", "");
+  }
+  return {true, "ok", ""};
 }
 
 bool MapTransferInstaller::pruneStagingSessions(
