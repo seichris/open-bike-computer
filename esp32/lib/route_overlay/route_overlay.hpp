@@ -64,6 +64,35 @@ struct RoutePresentationTransform {
   double elevationGridStep = 0.0;
 };
 
+// UI-owned. The world points survive camera changes. Raster reuse additionally
+// requires the previous canvas and the exact same ordered pixel commands.
+class LiveRouteCache {
+public:
+  enum class Action { Direct, Paint, Reuse };
+  Action prepare(const RouteSnapshot &route, const map_projection::Projection &projection,
+               uint8_t width, map_transform::WorldPoint rider,
+               const RoutePresentationTransform &presentation,
+               uint64_t scene, bool canvasValid, bool hasReferenceTrack = false);
+  void draw(map_surface::Rgb565A8Surface surface);
+  void invalidate() { painted_ = false; }
+
+private:
+  struct Stroke {
+    int16_t x1, y1, x2, y2;
+    uint8_t width;
+    bool operator==(const Stroke &other) const {
+      return x1 == other.x1 && y1 == other.y1 && x2 == other.x2 &&
+             y2 == other.y2 && width == other.width;
+    }
+  };
+  std::array<map_transform::WorldPoint, ROUTE_SNAPSHOT_MAX_POINTS> world_{};
+  std::array<Stroke, ROUTE_SNAPSHOT_MAX_POINTS> strokes_{};
+  uint64_t scene_ = 0;
+  uint32_t revision_ = 0;
+  uint16_t points_ = 0, count_ = 0;
+  bool painted_ = false;
+};
+
 struct BakedRoute {
   struct Pixel {
     uint32_t offset;
@@ -215,8 +244,12 @@ public:
   bool apply(const route_reference_track_protocol::Frame &frame);
   /** Returns true when a track was removed. */
   bool clear();
-  bool hasTrack() const;
-  uint32_t revision() const;
+  struct State {
+    uint32_t revision;
+    bool hasTrack;
+  };
+  State state() const;
+  bool hasTrack() const { return state().hasTrack; }
   RouteReferenceTrackSnapshot snapshot() const;
 
   /** Muted line width derived from the guidance line width. */

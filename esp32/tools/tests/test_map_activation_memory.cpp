@@ -63,6 +63,46 @@ using map_transfer::InstallStatus;
 using map_transfer::MapManifest;
 using map_transfer::MapTransferInstaller;
 
+// Measure the parser separately from activation. Once the output is built,
+// only a small amount of temporary storage should have been needed above it.
+void testManifestPeak() {
+  const MapTransferInstaller installer(".");
+  size_t previous = 0;
+  for (size_t count : {2047, 2048, 2049}) {
+    std::string text = R"({"schemaVersion":1,"mapId":"multi","files":[)";
+    for (size_t i = 0; i < count; ++i) {
+      if (i) text += ',';
+      text += R"({"extra":[{"key":"escaped \" }]"}],"bytes":8,"path":"VECTMAP/multi/+0000+0000/)";
+      text += std::to_string(10000 + i);
+      text += R"(.fmb","sha256":")" + std::string(64, 'a') + R"("})";
+    }
+    text += "]}";
+    const auto before = liveBytes;
+    peakBytes = before;
+    {
+      MapManifest manifest;
+      CHECK(installer.validateManifestText(text, manifest).ok);
+      const auto retained = liveBytes - before;
+      CHECK(manifest.files.size() == count);
+      CHECK(peakBytes - before <= retained + 4096);
+      if (previous != 0) CHECK(retained <= previous + 1024);
+      previous = retained;
+      CHECK(manifest.files.back().bytes == 8);
+    }
+    CHECK(liveBytes == before);
+  }
+  // An array of empty objects cannot drive an unbounded allocation before
+  // the first file is rejected. Include a delimiter inside a quoted field.
+  std::string text = R"({"schemaVersion":1,"mapId":"multi","files":[)";
+  for (size_t i = 0; i < 20000; ++i) text += "{},";
+  text += R"({"extra":"]"}]})";
+  MapManifest manifest;
+  const auto before = liveBytes;
+  peakBytes = before;
+  CHECK(installer.validateManifestText(text, manifest).code == "manifest_path");
+  CHECK(peakBytes - before < 4096);
+}
+
 constexpr size_t kActivationBudget = 96U * 1024U;
 // Two activations differ only by a few short strings such as file paths.
 constexpr size_t kStringSlack = 512;
@@ -385,6 +425,7 @@ void testMemoryDoesNotDependOnBuildingPages() {
 } // namespace
 
 int main() {
+  testManifestPeak();
   testMemoryDoesNotDependOnTheMap();
   testBrokenContractsAreStillRefused();
 #if MAP_BUILDING_PAGES_RUNTIME_ENABLED

@@ -970,58 +970,54 @@ static __attribute__((noinline)) std::string streamActivationTransaction(
   return body;
 }
 
-static std::vector<std::string> fileObjects(const std::string &json) {
-  std::vector<std::string> objects;
-  size_t filesPos = json.find("\"files\"");
-  if (filesPos == std::string::npos)
-    return objects;
-  size_t arrayStart = json.find('[', filesPos);
-  if (arrayStart == std::string::npos)
-    return objects;
+// Each successful step ends between top-level objects in the files array.
+// Retain a position into the input, never a second copy of the entire array.
+class FileObjectCursor {
+public:
+  explicit FileObjectCursor(const std::string &json) : json_(json) {
+    const auto files = json.find("\"files\"");
+    const auto array = json.find('[', files);
+    if (array != std::string::npos) position_ = array + 1;
+  }
 
-  int arrayDepth = 0;
-  int objectDepth = 0;
-  bool inString = false;
-  bool escaped = false;
-  size_t objectStart = std::string::npos;
-
-  for (size_t i = arrayStart; i < json.size(); i++) {
-    char c = json[i];
-    if (escaped) {
-      escaped = false;
-      continue;
-    }
-    if (c == '\\' && inString) {
-      escaped = true;
-      continue;
-    }
-    if (c == '"') {
-      inString = !inString;
-      continue;
-    }
-    if (inString)
-      continue;
-    if (c == '[')
-      arrayDepth++;
-    else if (c == ']') {
-      arrayDepth--;
-      if (arrayDepth == 0)
-        break;
-    } else if (c == '{') {
-      if (arrayDepth == 1 && objectDepth == 0)
-        objectStart = i;
-      objectDepth++;
-    } else if (c == '}') {
-      objectDepth--;
-      if (arrayDepth == 1 && objectDepth == 0 &&
-          objectStart != std::string::npos) {
-        objects.push_back(json.substr(objectStart, i - objectStart + 1));
-        objectStart = std::string::npos;
+  bool next(size_t &offset, size_t &bytes) {
+    int arrayDepth = 1, objectDepth = 0;
+    bool inString = false, escaped = false;
+    offset = std::string::npos;
+    while (position_ < json_.size()) {
+      const auto i = position_++;
+      const char c = json_[i];
+      if (escaped) {
+        escaped = false;
+      } else if (inString && c == '\\') {
+        escaped = true;
+      } else if (c == '"') {
+        inString = !inString;
+      } else if (!inString) {
+        if (c == '[') {
+          ++arrayDepth;
+        } else if (c == ']') {
+          if (--arrayDepth == 0) break;
+        } else if (c == '{') {
+          if (arrayDepth == 1 && objectDepth == 0) offset = i;
+          ++objectDepth;
+        } else if (c == '}') {
+          --objectDepth;
+          if (arrayDepth == 1 && objectDepth == 0 && offset != std::string::npos) {
+            bytes = position_ - offset;
+            return true;
+          }
+        }
       }
     }
+    position_ = std::string::npos;
+    return false;
   }
-  return objects;
-}
+
+private:
+  const std::string &json_;
+  size_t position_ = std::string::npos;
+};
 
 static std::string publishPathFor(const std::string &manifestPath,
                                   const std::string &mapId) {
@@ -1379,7 +1375,19 @@ MapTransferInstaller::validateManifestText(const std::string &manifestText,
   uint32_t fontAssetCount = 0;
   uint32_t poiIndexCount = 0;
   uint32_t legacyTextBlockCount = 0;
-  for (const std::string &object : fileObjects(manifestText)) {
+  FileObjectCursor files(manifestText);
+  auto counter = files;
+  size_t offset = 0, bytes = 0, count = 0;
+  while (counter.next(offset, bytes)) {
+    // Every valid entry must contain at least its 64 hex digest characters.
+    // Tiny, malformed objects must not amplify a 2 MiB input into a huge
+    // reserve. Let normal validation below report the first field error.
+    if (bytes < 64) break;
+    ++count;
+  }
+  manifest.files.reserve(count);
+  while (files.next(offset, bytes)) {
+    const auto object = manifestText.substr(offset, bytes);
     ManifestFile file;
     file.path = jsonStringValue(object, "path");
     file.sha256 = jsonStringValue(object, "sha256");
@@ -1429,6 +1437,7 @@ MapTransferInstaller::validateManifestText(const std::string &manifestText,
       return fail("manifest_bytes", "map file byte count is invalid");
     if (!isHexSha256(file.sha256))
       return fail("manifest_sha256", "map file sha256 is invalid");
+    // Copy to retain only the used string lengths, not parser growth capacity.
     manifest.files.push_back(file);
     if (isFontAsset)
       fontAssetCount++;

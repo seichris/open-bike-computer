@@ -74,6 +74,7 @@ const char *TAG PROGMEM = "Maps";
 
 #include "../../gui/src/mainScr.hpp"
 #include "../../route_overlay/route_overlay.hpp"
+#include "../../utils/src/task_data_placement.hpp"
 #include <algorithm>
 #include <atomic>
 #include <esp_heap_caps.h>
@@ -5798,21 +5799,22 @@ void Maps::updatePresentedPoseForScreen(uint32_t nowMs, bool mapVisible) {
       (rotationMode == ROT_COURSE_UP || routeActive || maneuverActive);
   headingResolver.setNavigationSession(sessionActive, headingSessionEpoch);
 
-  double routeDegrees = 0.0;
-  uint16_t routeHeading = 0;
-  const bool routeValid =
-      routeActive &&
-      routeOverlay.headingNear(gps.gpsData.latitude, gps.gpsData.longitude,
-                               routeHeading);
-  if (routeValid)
-    routeDegrees = routeHeading;
-
-  double resolvedHeading = 0.0;
   const bool measuredValid = gps.gpsData.headingValid &&
                              gps.gpsData.heading < 360U;
+  const bool preferRoute = !bleNavServer.supportsExplicitInvalidGpsHeading();
+  // Looking up a course copies the route and scans every segment. An
+  // inactive session ignores both inputs. Modern clients also distinguish
+  // measured north from an invalid fix, so the route cannot win that case.
+  uint16_t routeHeading = 0;
+  const bool routeValid = sessionActive && routeActive &&
+      (preferRoute || !measuredValid) &&
+      routeOverlay.headingNear(gps.gpsData.latitude, gps.gpsData.longitude,
+                               routeHeading);
+
+  double resolvedHeading = 0.0;
   const bool headingValid = headingResolver.resolve(
-      measuredValid, gps.gpsData.heading, routeValid, routeDegrees,
-      resolvedHeading, !bleNavServer.supportsExplicitInvalidGpsHeading());
+      measuredValid, gps.gpsData.heading, routeValid, routeHeading,
+      resolvedHeading, preferRoute);
   const BLEDebugStats bleStats = bleNavServer.getDebugStats();
   const auto sourceSample = gps_input_freshness::presentationSample(
       gps.presentationSample, bleStats.gpsSource);
@@ -7878,6 +7880,11 @@ void Maps::renderLiveForeground() {
       lv_obj_add_flag(canvasForeground, LV_OBJ_FLAG_HIDDEN);
   };
   const RouteSnapshot route = routeOverlay.snapshot();
+  // Use one RTK1 revision and presence decision throughout this frame.
+  // A BLE update after this read invalidates the next presentation.
+  RouteReferenceTrack::State reference{};
+  if constexpr (RouteReferenceTrack::ENABLED)
+    reference = routeReferenceTrack.state();
   if (visibleRenderResult.bakedRoute) {
     if (isMapGuidanceScreenActive() && movesMapWithRider() &&
         route.hasRoute() &&
@@ -7885,7 +7892,7 @@ void Maps::renderLiveForeground() {
         visibleRenderResult.bakedRoute->width ==
             currentMapStyleSettings().routeLineWidth &&
         isRouteOverlayVisible(mapRenderSettings) &&
-        (!RouteReferenceTrack::ENABLED || !routeReferenceTrack.hasTrack())) {
+        !reference.hasTrack) {
       hideForeground();
       return;
     }
@@ -7954,17 +7961,11 @@ void Maps::renderLiveForeground() {
   uint64_t presentationSignature = 1469598103934665603ULL;
   presentationSignature =
       fnvMix64(presentationSignature, route.revision);
-  // The saved route under a detour (RTK1) shares this foreground. Only its
-  // small revision is read here; the points are copied just before drawing.
   if constexpr (RouteReferenceTrack::ENABLED)
     presentationSignature =
-        fnvMix64(presentationSignature, routeReferenceTrack.revision());
+        fnvMix64(presentationSignature, reference.revision);
   presentationSignature = fnvMix64(
       presentationSignature, visibleRenderResult.version.sequence);
-  presentationSignature =
-      fnvMix64(presentationSignature, doubleBits(presented.x));
-  presentationSignature =
-      fnvMix64(presentationSignature, doubleBits(presented.y));
   presentationSignature =
       fnvMix64(presentationSignature, doubleBits(projectedPivot.x));
   presentationSignature =
@@ -7987,29 +7988,15 @@ void Maps::renderLiveForeground() {
     presentationSignature =
         fnvMix64(presentationSignature, doubleBits(view.placement.offset.y));
   }
+  const uint64_t scene = presentationSignature;
+  presentationSignature =
+      fnvMix64(presentationSignature, doubleBits(presented.x));
+  presentationSignature =
+      fnvMix64(presentationSignature, doubleBits(presented.y));
   if (presentationSignature == lastForegroundPresentationSignature &&
       !lv_obj_has_flag(canvasForeground, LV_OBJ_FLAG_HIDDEN)) {
     return;
   }
-
-  bindMapForegroundCanvas(canvasForeground, width, height);
-  lv_obj_center(canvasForeground);
-  lv_img_set_angle(canvasForeground, 0);
-  lv_image_set_scale(canvasForeground, LV_SCALE_NONE);
-
-  lv_draw_buf_t *drawBuffer = lv_canvas_get_draw_buf(canvasForeground);
-  if (drawBuffer == nullptr || drawBuffer->data == nullptr) {
-    hideForeground();
-    return;
-  }
-  const size_t colorStridePixels =
-      static_cast<size_t>(drawBuffer->header.stride / sizeof(uint16_t));
-  auto *alpha = static_cast<uint8_t *>(drawBuffer->data) +
-                static_cast<size_t>(drawBuffer->header.stride) * height;
-  map_surface::Rgb565A8Surface surface{
-      reinterpret_cast<uint16_t *>(drawBuffer->data), alpha, width, height,
-      colorStridePixels, colorStridePixels};
-  surface.clearAlpha();
 
   // This is the exact transform used by updatePresentedFrameTransform(): the
   // immutable base projection supplies source pixels, the presented rider is
@@ -8045,11 +8032,52 @@ void Maps::renderLiveForeground() {
     };
     presentation.elevationGridStep = double(map_terrain::STEP);
   }
+  // The framebuffer and this bounded external-BSS workspace belong to the
+  // UI task. Terrain may subdivide a segment. Preserve its direct drawing
+  // path, as well as composited reference tracks, gestures and smooth edges.
+  static BICINO_TASK_DATA LiveRouteCache cache;
+  const bool smooth = !board::display::monochrome &&
+      renderer_tuning::isDesignReplay(visibleRenderResult.tuningProfile);
+  auto action = LiveRouteCache::Action::Direct;
+  if (!board::display::monochrome && !smooth && !viewOwnsPlacement) {
+    const bool canvasValid = lastForegroundPresentationSignature != 0 &&
+        !lv_obj_has_flag(canvasForeground, LV_OBJ_FLAG_HIDDEN);
+    action = cache.prepare(route, visibleProjection, routeLineWidth, presented,
+                           presentation, scene, canvasValid, reference.hasTrack);
+    if (action == LiveRouteCache::Action::Reuse) {
+      lastForegroundPresentationSignature = presentationSignature;
+      return;
+    }
+  } else {
+    cache.invalidate();
+  }
+
+  bindMapForegroundCanvas(canvasForeground, width, height);
+  lv_obj_center(canvasForeground);
+  lv_img_set_angle(canvasForeground, 0);
+  lv_image_set_scale(canvasForeground, LV_SCALE_NONE);
+
+  lv_draw_buf_t *drawBuffer = lv_canvas_get_draw_buf(canvasForeground);
+  if (drawBuffer == nullptr || drawBuffer->data == nullptr) {
+    hideForeground();
+    return;
+  }
+  const size_t colorStridePixels =
+      static_cast<size_t>(drawBuffer->header.stride / sizeof(uint16_t));
+  auto *alpha = static_cast<uint8_t *>(drawBuffer->data) +
+                static_cast<size_t>(drawBuffer->header.stride) * height;
+  map_surface::Rgb565A8Surface surface{
+      reinterpret_cast<uint16_t *>(drawBuffer->data), alpha, width, height,
+      colorStridePixels, colorStridePixels};
+  surface.clearAlpha();
+
   // Unanchored and muted, under the anchored guidance line.
-  if constexpr (RouteReferenceTrack::ENABLED)
-    RouteReferenceTrack::drawSnapshot(routeReferenceTrack.snapshot(), surface,
-                                      visibleProjection, routeLineWidth,
-                                      &presentation);
+  if constexpr (RouteReferenceTrack::ENABLED) {
+    if (reference.hasTrack)
+      RouteReferenceTrack::drawSnapshot(routeReferenceTrack.snapshot(), surface,
+                                        visibleProjection, routeLineWidth,
+                                        &presentation);
+  }
   map_building_coverage::RouteOcclusion occlusion;
   if (visibleRenderResult.buildingCoverage) {
     occlusion = {visibleRenderResult.buildingCoverage->view(),
@@ -8057,11 +8085,11 @@ void Maps::renderLiveForeground() {
                  static_cast<int>(stableViewportShift.x),
                  static_cast<int>(stableViewportShift.y)};
   }
-  RouteOverlay::drawSnapshot(route, surface, visibleProjection, routeLineWidth,
-                             &presented, &presentation,
-                             !board::display::monochrome &&
-                                 renderer_tuning::isDesignReplay(visibleRenderResult.tuningProfile),
-                             occlusion);
+  if (action == LiveRouteCache::Action::Paint)
+    cache.draw(surface);
+  else
+    RouteOverlay::drawSnapshot(route, surface, visibleProjection, routeLineWidth,
+                               &presented, &presentation, smooth, occlusion);
 
   lv_obj_clear_flag(canvasForeground, LV_OBJ_FLAG_HIDDEN);
   lv_obj_invalidate(canvasForeground);
