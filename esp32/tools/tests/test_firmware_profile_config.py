@@ -296,13 +296,19 @@ assert "-DAUTOMATIC_LIGHT_SLEEP_EXPERIMENT=1" not in waveshare_flags
 assert "-DMAP_STREAM_DEVELOPMENT_TRUST=1" not in waveshare_flags
 # The variant's RGB_BUILTIN digitalWrite hook would link the RMT driver.
 assert "-DESP32_ARDUINO_NO_RGB_BUILTIN" in waveshare_flag_lines
-waveshare_dependencies = config.get("waveshare_common", "lib_deps")
+waveshare_dependencies = inherited_option("waveshare_common", "lib_deps")
 assert waveshare_dependencies.count("https://github.com/jgauchia/NeoGPS.git") == 1
 assert (
     "https://github.com/jgauchia/NeoGPS.git#"
     "43c47665f3f8a1b809d809d9f685b376edd40238"
 ) in waveshare_dependencies
-assert "moononournation/GFX Library for Arduino @ 1.6.7" in waveshare_dependencies
+gfx_pin = (
+    "https://github.com/moononournation/Arduino_GFX.git#"
+    "00dcd6842c4fe10026468dee83511a4e8bfff50a"
+)
+for section in ("waveshare_common", "env:WAVESHARE_AMOLED_206_VENDOR_HELLO"):
+    specs = inherited_option(section, "lib_deps").splitlines()
+    assert [s.strip() for s in specs if "moononournation/" in s] == [gfx_pin], section
 assert "h2zero/NimBLE-Arduino@1.4.3" in waveshare_dependencies
 assert "bblanchon/ArduinoJson@7.4.3" in waveshare_dependencies
 assert "^" not in waveshare_dependencies
