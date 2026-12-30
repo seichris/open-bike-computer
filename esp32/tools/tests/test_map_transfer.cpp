@@ -973,7 +973,7 @@ static void testBindsActivePresentationToManifestReceipt() {
   assert(::system((std::string("mkdir -p ") + installedRoot).c_str()) == 0);
   const std::string manifestText = presentationManifest(
       "\"displayName\":\"Signed Map\","
-      "\"boundsE7\":[1209000000,307000000,1219500000,315500000],");
+      "\"boundsE7\":[1209000000,307000000,1219500000,315500000],") + std::string(8192, ' ');
   writeFile(installedRoot + "/.manifest.json", manifestText);
   writeFile(
       root + "/VECTMAP/active-map.json",
@@ -994,6 +994,31 @@ static void testBindsActivePresentationToManifestReceipt() {
   map_transfer::MapPresentationRevision revision;
   assert(installer.readActiveMapPresentationRevision(selection, revision));
   assert(revision.bytes == manifestText.size());
+
+  // Pause twice while a camera request is waiting, then verify the exact
+  // signed bytes once. Neither a slow card nor a replacement may publish a
+  // partly parsed selection.
+  MapTransferInstaller::PresentationCursor cursor;
+  const auto pause = [] { return true; };
+  map_transfer::MapPresentationMetadata resumed;
+  for (size_t offset : {4096U, 8192U}) {
+    const auto part = installer.resumeActiveMapPresentation(selection, resumed, cursor, pause);
+    assert(part.code == "library_deferred" && cursor.primary->read == offset);
+    assert(resumed.displayName.empty());
+  }
+  assert(installer.resumeActiveMapPresentation(selection, resumed, cursor, nullptr).ok);
+  assert(resumed.displayName == "Signed Map" && resumed.boundsE7 == presentation.boundsE7);
+
+  cursor = {};
+  resumed = {};
+  assert(installer.resumeActiveMapPresentation(selection, resumed, cursor, pause).code ==
+         "library_deferred");
+  const auto path = installedRoot + "/.manifest.json";
+  assert(::rename(path.c_str(), (path + ".bak").c_str()) == 0);
+  writeFile(path, manifestText);
+  assert(!installer.resumeActiveMapPresentation(selection, resumed, cursor, nullptr).ok);
+  assert(resumed.displayName.empty());
+  assert(::unlink((path + ".bak").c_str()) == 0);
 
   const std::string modifiedManifest = presentationManifest(
       "\"displayName\":\"Modified Map\","

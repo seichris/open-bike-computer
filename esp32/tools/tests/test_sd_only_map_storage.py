@@ -36,7 +36,7 @@ def run_harness(text, name, extra_args=(), flags=(), sources=()):
         unit.write_text(text, encoding="utf-8")
         subprocess.run(
             ["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", *flags,
-             "-I", str(TESTS), str(unit),
+             "-I", str(TESTS), "-I", str(ROOT / "lib/ble_navigation"), str(unit),
              *(str(ROOT / extra) for extra in sources), "-o", str(binary)],
             check=True)
         return subprocess.run([str(binary), *extra_args], capture_output=True,
@@ -139,8 +139,8 @@ def map_entry():
     start = ble.index("struct ActivePresentationCache {")
     reader = ble.index("readActiveMapStatusSnapshot() {", start)
     status = ble[start:matching_brace(ble, ble.index("{", reader)) + 1] + "\n"
-    entry = between(ble, "  case ble_transfer::Action::EnableMap: {",
-                    "  case ble_transfer::Action::EnableFirmware: {")
+    entry = (definition(ble, "static map_status_work::Result probeMapEntry()") +
+             definition(ble, "static void finishMapEntry("))
     return status, entry
 
 
@@ -479,6 +479,10 @@ class SdOnlyMapCallerContractTests(unittest.TestCase):
         ble = source("lib/ble_navigation/ble_navigation.cpp")
         entry = ble[ble.index("case ble_transfer::Action::EnableMap: {"):
                     ble.index("case ble_transfer::Action::EnableFirmware: {")]
+        self.assertIn("mapStorageWork.request(map_status_work::Kind::Entry", entry)
+        self.assertNotIn("storage.", entry)
+        self.assertNotIn("refreshStreamStorageCapability", entry)
+        _, entry = map_entry()
         self.assertIn("storage.ensureSdMounted()", entry)
         self.assertNotIn("beginStorageTransition", entry)
         self.assertNotIn("initSD", entry)

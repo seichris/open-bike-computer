@@ -970,58 +970,54 @@ static __attribute__((noinline)) std::string streamActivationTransaction(
   return body;
 }
 
-static std::vector<std::string> fileObjects(const std::string &json) {
-  std::vector<std::string> objects;
-  size_t filesPos = json.find("\"files\"");
-  if (filesPos == std::string::npos)
-    return objects;
-  size_t arrayStart = json.find('[', filesPos);
-  if (arrayStart == std::string::npos)
-    return objects;
+// Each successful step ends between top-level objects in the files array.
+// Retain a position into the input, never a second copy of the entire array.
+class FileObjectCursor {
+public:
+  explicit FileObjectCursor(const std::string &json) : json_(json) {
+    const auto files = json.find("\"files\"");
+    const auto array = json.find('[', files);
+    if (array != std::string::npos) position_ = array + 1;
+  }
 
-  int arrayDepth = 0;
-  int objectDepth = 0;
-  bool inString = false;
-  bool escaped = false;
-  size_t objectStart = std::string::npos;
-
-  for (size_t i = arrayStart; i < json.size(); i++) {
-    char c = json[i];
-    if (escaped) {
-      escaped = false;
-      continue;
-    }
-    if (c == '\\' && inString) {
-      escaped = true;
-      continue;
-    }
-    if (c == '"') {
-      inString = !inString;
-      continue;
-    }
-    if (inString)
-      continue;
-    if (c == '[')
-      arrayDepth++;
-    else if (c == ']') {
-      arrayDepth--;
-      if (arrayDepth == 0)
-        break;
-    } else if (c == '{') {
-      if (arrayDepth == 1 && objectDepth == 0)
-        objectStart = i;
-      objectDepth++;
-    } else if (c == '}') {
-      objectDepth--;
-      if (arrayDepth == 1 && objectDepth == 0 &&
-          objectStart != std::string::npos) {
-        objects.push_back(json.substr(objectStart, i - objectStart + 1));
-        objectStart = std::string::npos;
+  bool next(size_t &offset, size_t &bytes) {
+    int arrayDepth = 1, objectDepth = 0;
+    bool inString = false, escaped = false;
+    offset = std::string::npos;
+    while (position_ < json_.size()) {
+      const auto i = position_++;
+      const char c = json_[i];
+      if (escaped) {
+        escaped = false;
+      } else if (inString && c == '\\') {
+        escaped = true;
+      } else if (c == '"') {
+        inString = !inString;
+      } else if (!inString) {
+        if (c == '[') {
+          ++arrayDepth;
+        } else if (c == ']') {
+          if (--arrayDepth == 0) break;
+        } else if (c == '{') {
+          if (arrayDepth == 1 && objectDepth == 0) offset = i;
+          ++objectDepth;
+        } else if (c == '}') {
+          --objectDepth;
+          if (arrayDepth == 1 && objectDepth == 0 && offset != std::string::npos) {
+            bytes = position_ - offset;
+            return true;
+          }
+        }
       }
     }
+    position_ = std::string::npos;
+    return false;
   }
-  return objects;
-}
+
+private:
+  const std::string &json_;
+  size_t position_ = std::string::npos;
+};
 
 static std::string publishPathFor(const std::string &manifestPath,
                                   const std::string &mapId) {
@@ -1401,7 +1397,19 @@ InstallStatus MapTransferInstaller::appendManifestFiles(
   uint32_t fontAssetCount = 0;
   uint32_t poiIndexCount = 0;
   uint32_t legacyTextBlockCount = 0;
-  for (const std::string &object : fileObjects(manifestText)) {
+  FileObjectCursor files(manifestText);
+  auto counter = files;
+  size_t offset = 0, bytes = 0, count = 0;
+  while (counter.next(offset, bytes)) {
+    // Every valid entry must contain at least its 64 hex digest characters.
+    // Tiny, malformed objects must not amplify a 2 MiB input into a huge
+    // reserve. Let normal validation below report the first field error.
+    if (bytes < 64) break;
+    ++count;
+  }
+  manifest.files.reserve(count);
+  while (files.next(offset, bytes)) {
+    const auto object = manifestText.substr(offset, bytes);
     ManifestFile file;
     file.path = jsonStringValue(object, "path");
     file.sha256 = jsonStringValue(object, "sha256");
@@ -1451,6 +1459,7 @@ InstallStatus MapTransferInstaller::appendManifestFiles(
       return fail("manifest_bytes", "map file byte count is invalid");
     if (!isHexSha256(file.sha256))
       return fail("manifest_sha256", "map file sha256 is invalid");
+    // Copy to retain only the used string lengths, not parser growth capacity.
     manifest.files.push_back(file);
     if (isFontAsset)
       fontAssetCount++;
@@ -3858,22 +3867,56 @@ InstallStatus MapTransferInstaller::readActiveMapPresentation(
   const InstallStatus active = readActiveMap(selection);
   if (!active.ok)
     return active;
-  if (!safeActiveRoot(selection.root) || !activeRootExists(selection.root))
+  PresentationCursor cursor;
+  return resumeActiveMapPresentation(selection, presentation, cursor, nullptr);
+}
+
+InstallStatus MapTransferInstaller::resumeActiveMapPresentation(
+    const ActiveMapSelection &selection, MapPresentationMetadata &presentation,
+    PresentationCursor &cursor, const InventoryYield &shouldYield) const {
+  if (!safeActiveRoot(selection.root))
     return fail("installed_root", "installed map root is missing");
-  std::string manifestText;
-  if (!readTextFile(joinPath(joinPath(storageRoot_, selection.root),
-                             kInstalledManifestFile),
-                    manifestText, kMaxManifestBytes)) {
+  const auto root = joinPath(storageRoot_, selection.root);
+  if (!dirExists(root)) return fail("installed_root", "installed map root is missing");
+  const bool versioned = selection.root != "/VECTMAP";
+  auto markers = rootMarkers(root);
+  if (versioned && markers.unusableActiveRoot())
+    return fail("installed_root", "installed map root is missing");
+
+  const auto path = joinPath(root, kInstalledManifestFile);
+  if (!cursor.primary) cursor.primary = makeActivationWorkspace<ManifestInput>();
+  const auto read = resumeManifestInput(path, *cursor.primary, shouldYield);
+  if (read.code == "library_deferred") return read;
+  if (!read.ok)
     return fail("installed_manifest", "installed map manifest is missing");
+
+  if (versioned && markers.uploadFinished()) {
+    // Match activeRootExists: a backup can prove the ready marker. Only the
+    // primary can supply presentation fields, and it must independently
+    // match the active selection's receipt below.
+    const auto session = selection.root.substr(std::strlen("/VECTMAP/.maps/"));
+    const auto ready = makeActivationWorkspace<ReadyStreamMap>();
+    auto verified = readStreamMapMetadata(session, *ready, false, nullptr,
+                                          &cursor.primary->digest);
+    if (verified.code == "stream_manifest_receipt" && fileExists(path + ".bak")) {
+      if (!cursor.backup) cursor.backup = makeActivationWorkspace<ManifestInput>();
+      const auto backup = resumeManifestInput(path + ".bak", *cursor.backup,
+                                               shouldYield, false);
+      if (backup.code == "library_deferred") return backup;
+      if (backup.ok)
+        verified = readStreamMapMetadata(session, *ready, false, nullptr,
+                                         &cursor.backup->digest);
+    }
+    if (!verified.ok)
+      return fail("installed_root", "installed map root is missing");
   }
+  const auto &manifestText = cursor.primary->text;
   if (jsonStringValue(manifestText, "mapId") != selection.mapId) {
     return fail("installed_manifest_identity",
                 "installed map manifest does not match active map ID");
   }
   if (!selection.manifestReceipt.empty()) {
-    const std::string receipt = sha256Hex(
-        reinterpret_cast<const uint8_t *>(manifestText.data()),
-        manifestText.size());
+    const auto &receipt = cursor.primary->digest;
     std::string expectedReceipt = selection.manifestReceipt;
     std::transform(expectedReceipt.begin(), expectedReceipt.end(),
                    expectedReceipt.begin(), ::tolower);

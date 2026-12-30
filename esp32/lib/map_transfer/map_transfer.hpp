@@ -465,6 +465,13 @@ public:
   std::string stagingRoot(const std::string &sessionId) const;
   std::string stagedArchivePath(const std::string &sessionId) const;
 
+  struct PresentationCursor {
+    std::unique_ptr<ManifestInput, ActivationWorkspaceDeleter> primary, backup;
+  };
+  InstallStatus resumeActiveMapPresentation(
+      const ActiveMapSelection &selection, MapPresentationMetadata &presentation,
+      PresentationCursor &cursor, const InventoryYield &shouldYield) const;
+
 protected:
   virtual int renameStoragePath(const char *from, const char *to) const;
   // Exact mutation boundary seam for crash qualification. Production is a
