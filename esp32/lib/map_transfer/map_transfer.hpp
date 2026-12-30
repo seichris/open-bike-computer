@@ -335,7 +335,7 @@ private:
   struct MetadataRead : ManifestInput {
     size_t scan = 0, start = 0, fileCount = 0, batch = 0;
     int depth = 0;
-    bool quoted = false, escaped = false, backup = false, stream = false;
+    bool quoted = false, escaped = false, stream = false;
     std::vector<uint32_t> boundaries;
     std::string envelope;
     MapManifest parsed;

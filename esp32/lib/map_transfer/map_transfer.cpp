@@ -4167,47 +4167,31 @@ InstallStatus MapTransferInstaller::readInstalledMapMetadata(
     return fail("library_uncommitted", "map installation is not complete");
   const bool stream = rootState.uploadFinished();
   auto &ready = workspace->ready;
-  if (progress) {
-    if (!safeActiveRoot(root) || rootState.unusableActiveRoot())
-      return fail("library_manifest", "installed map metadata is invalid");
-    if (cursor && cursor->stream != stream)
-      return fail("library_manifest", "installation changed during verification");
-    if (!cursor) {
-      cursor = makeActivationWorkspace<MetadataRead>();
-      cursor->stream = stream;
-    }
-    const auto primary = joinPath(path, kInstalledManifestFile);
-    for (;;) {
-      auto result = resumeManifestRead(primary + (cursor->backup ? ".bak" : ""),
-                                       *cursor, shouldYield);
-      if (result.code == "library_deferred") {
-        progress->pending = std::move(cursor);
-        return result;
-      }
-      if (result.ok && stream)
-        result = readStreamMapMetadata(sessionId, ready, false, nullptr, &cursor->digest);
-      if (result.ok) break;
-      // The backup must independently pass the same parser and receipt test.
-      // Never switch sources on a changed generation or a missing marker.
-      if (!stream || cursor->backup ||
-          (result.code != "library_manifest" && result.code != "stream_manifest_receipt") ||
-          !fileExists(primary + ".bak"))
-        return fail("library_manifest", "installed map metadata is invalid");
-      cursor = makeActivationWorkspace<MetadataRead>();
-      cursor->stream = stream;
-      cursor->backup = true;
-      if (shouldYield && shouldYield()) {
-        progress->pending = std::move(cursor);
-        return fail("library_deferred", "");
-      }
-    }
-    manifest = std::move(cursor->parsed);
-  } else if (!readInstalledManifest(root, manifest).ok) {
+  // Selection and active-map readers use the primary manifest. Inventory,
+  // verification and removal must bind the same bytes to the ready receipt.
+  // Leave .bak to recovery even if it matches a damaged primary's receipt.
+  if (!safeActiveRoot(root) || rootState.unusableActiveRoot())
     return fail("library_manifest", "installed map metadata is invalid");
+  if (cursor && cursor->stream != stream)
+    return fail("library_manifest", "installation changed during verification");
+  if (!cursor) {
+    cursor = makeActivationWorkspace<MetadataRead>();
+    cursor->stream = stream;
   }
+  const auto result = resumeManifestRead(joinPath(path, kInstalledManifestFile),
+                                         *cursor, shouldYield);
+  if (progress && result.code == "library_deferred") {
+    progress->pending = std::move(cursor);
+    return result;
+  }
+  if (!result.ok || (stream && !readStreamMapMetadata(
+          sessionId, ready, false, nullptr, &cursor->digest).ok))
+    return fail("library_manifest", "installed map metadata is invalid");
+  manifest = std::move(cursor->parsed);
+  cursor.reset();
   auto &receipt = workspace->receipt; auto &signedReceipt = workspace->signedReceipt;
   if (stream) {
-    if ((!progress && !readReadyStreamMap(sessionId, ready).ok) || ready.mapId != manifest.mapId)
+    if (ready.mapId != manifest.mapId)
       return fail("library_receipt", "installed stream receipt is invalid");
     bool consumed = false;
     for (const auto &suffix : {"", ".bak"}) {

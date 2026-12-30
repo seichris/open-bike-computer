@@ -2256,12 +2256,40 @@ void testInventoryMetadataCanYield() {
   assert(!contents.metadata.pending && !contents.opened);
   std::filesystem::rename(path + ".gone", path);
 
-  // The parsed records must come from the copy matching the ready receipt.
-  // Change a syntactically valid primary while retaining the genuine backup.
+  // A recoverable backup cannot make a broken primary selectable. Exercise
+  // both the sliced inventory and the synchronous selection/removal paths.
   writeFile(path + ".bak", text);
+  const auto rejectPrimary = [&] {
+    std::vector<map_transfer::InstalledMap> listed;
+    assert(installer.readMapLibrary(listed).ok && listed.empty());
+    Check rejected;
+    rejected.sessionId = id;
+    auto status = installer.resumeInstalledMapCheck(rejected, oneStep());
+    unsigned turns = 0;
+    while (status.code == "library_deferred") {
+      assert(++turns < 200);
+      status = installer.resumeInstalledMapCheck(rejected, oneStep());
+    }
+    assert(!status.ok && !rejected.opened && !rejected.metadata.pending);
+    assert(installer.selectInstalledMap(id, value.manifestReceipt).code == "library_manifest");
+    assert(installer.removeInstalledMap(id, value.manifestReceipt).code == "library_manifest");
+    ActiveMapSelection selected;
+    map_transfer::MapPresentationMetadata presentation;
+    assert(!installer.readActiveMapPresentation(selected, presentation).ok);
+    assert(readFile(path + ".bak") == text);
+  };
+  std::filesystem::remove(path);
+  rejectPrimary();
+  writeFile(path, "{");
+  rejectPrimary();
   auto other = text;
   other.replace(other.find("10000.fmb"), 5, "90000");
   writeFile(path, other);
+  rejectPrimary();
+
+  writeFile(path, text);
+  assert(installer.selectInstalledMap(id, value.manifestReceipt).ok);
+  assert(installer.removeInstalledMap(id, value.manifestReceipt).code == "library_in_use");
   bool pausedInParser = false;
   unsigned attempts = 0;
   auto result = installer.resumeInstalledMapCheck(check, oneStep());
@@ -2277,6 +2305,7 @@ void testInventoryMetadataCanYield() {
   assert(check.map.manifestReceipt == value.manifestReceipt);
 
   std::filesystem::remove(path + ".bak");
+  writeFile(path, other);
   Check invalid;
   invalid.sessionId = id;
   assert(!installer.resumeInstalledMapCheck(invalid, nullptr).ok);
