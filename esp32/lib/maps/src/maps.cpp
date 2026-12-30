@@ -7879,6 +7879,11 @@ void Maps::renderLiveForeground() {
       lv_obj_add_flag(canvasForeground, LV_OBJ_FLAG_HIDDEN);
   };
   const RouteSnapshot route = routeOverlay.snapshot();
+  // Use one RTK1 revision and presence decision throughout this frame.
+  // A BLE update after this read invalidates the next presentation.
+  RouteReferenceTrack::State reference{};
+  if constexpr (RouteReferenceTrack::ENABLED)
+    reference = routeReferenceTrack.state();
   if (visibleRenderResult.bakedRoute) {
     if (isMapGuidanceScreenActive() && movesMapWithRider() &&
         route.hasRoute() &&
@@ -7886,7 +7891,7 @@ void Maps::renderLiveForeground() {
         visibleRenderResult.bakedRoute->width ==
             currentMapStyleSettings().routeLineWidth &&
         isRouteOverlayVisible(mapRenderSettings) &&
-        (!RouteReferenceTrack::ENABLED || !routeReferenceTrack.hasTrack())) {
+        !reference.hasTrack) {
       hideForeground();
       return;
     }
@@ -7955,11 +7960,9 @@ void Maps::renderLiveForeground() {
   uint64_t presentationSignature = 1469598103934665603ULL;
   presentationSignature =
       fnvMix64(presentationSignature, route.revision);
-  // The saved route under a detour (RTK1) shares this foreground. Only its
-  // small revision is read here; the points are copied just before drawing.
   if constexpr (RouteReferenceTrack::ENABLED)
     presentationSignature =
-        fnvMix64(presentationSignature, routeReferenceTrack.revision());
+        fnvMix64(presentationSignature, reference.revision);
   presentationSignature = fnvMix64(
       presentationSignature, visibleRenderResult.version.sequence);
   presentationSignature =
@@ -8035,12 +8038,11 @@ void Maps::renderLiveForeground() {
   const bool smooth = !board::display::monochrome &&
       renderer_tuning::isDesignReplay(visibleRenderResult.tuningProfile);
   auto action = LiveRouteCache::Action::Direct;
-  if (!board::display::monochrome && !smooth && !viewOwnsPlacement &&
-      !RouteReferenceTrack::ENABLED) {
+  if (!board::display::monochrome && !smooth && !viewOwnsPlacement) {
     const bool canvasValid = lastForegroundPresentationSignature != 0 &&
         !lv_obj_has_flag(canvasForeground, LV_OBJ_FLAG_HIDDEN);
     action = cache.prepare(route, visibleProjection, routeLineWidth, presented,
-                           presentation, scene, canvasValid);
+                           presentation, scene, canvasValid, reference.hasTrack);
     if (action == LiveRouteCache::Action::Reuse) {
       lastForegroundPresentationSignature = presentationSignature;
       return;
@@ -8069,10 +8071,12 @@ void Maps::renderLiveForeground() {
   surface.clearAlpha();
 
   // Unanchored and muted, under the anchored guidance line.
-  if constexpr (RouteReferenceTrack::ENABLED)
-    RouteReferenceTrack::drawSnapshot(routeReferenceTrack.snapshot(), surface,
-                                      visibleProjection, routeLineWidth,
-                                      &presentation);
+  if constexpr (RouteReferenceTrack::ENABLED) {
+    if (reference.hasTrack)
+      RouteReferenceTrack::drawSnapshot(routeReferenceTrack.snapshot(), surface,
+                                        visibleProjection, routeLineWidth,
+                                        &presentation);
+  }
   map_building_coverage::RouteOcclusion occlusion;
   if (visibleRenderResult.buildingCoverage) {
     occlusion = {visibleRenderResult.buildingCoverage->view(),

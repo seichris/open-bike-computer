@@ -170,15 +170,20 @@ void checkInvalidation() {
   std::array<uint8_t, 128 * 128> alpha{};
   map_surface::Rgb565A8Surface layer{rgb.data(), alpha.data(), 128,
                                      128,        128,          128};
-  const auto update = [&](uint64_t scene, bool valid) {
+  const auto update = [&](uint64_t scene, bool valid, bool hasTrack = false) {
     const auto action =
-        cache.prepare(route, projection, 15, rider, transform, scene, valid);
+        cache.prepare(route, projection, 15, rider, transform, scene, valid, hasTrack);
     if (action == Action::Paint) {
       layer.clearAlpha();
       cache.draw(layer);
     }
     return action;
   };
+  assert(update(1, true) == Action::Paint);
+  assert(update(1, true) == Action::Reuse);
+  // An RTK1 detour must invalidate even an otherwise identical scene. After
+  // clearing the track the first paint erases it before reuse can resume.
+  assert(update(1, true, true) == Action::Direct);
   assert(update(1, true) == Action::Paint);
   assert(update(1, true) == Action::Reuse);
   assert(update(1, false) == Action::Paint);

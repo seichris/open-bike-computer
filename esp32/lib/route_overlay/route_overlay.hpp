@@ -72,7 +72,7 @@ public:
   Action prepare(const RouteSnapshot &route, const map_projection::Projection &projection,
                uint8_t width, map_transform::WorldPoint rider,
                const RoutePresentationTransform &presentation,
-               uint64_t scene, bool canvasValid);
+               uint64_t scene, bool canvasValid, bool hasReferenceTrack = false);
   void draw(map_surface::Rgb565A8Surface surface);
   void invalidate() { painted_ = false; }
 
@@ -244,8 +244,12 @@ public:
   bool apply(const route_reference_track_protocol::Frame &frame);
   /** Returns true when a track was removed. */
   bool clear();
-  bool hasTrack() const;
-  uint32_t revision() const;
+  struct State {
+    uint32_t revision;
+    bool hasTrack;
+  };
+  State state() const;
+  bool hasTrack() const { return state().hasTrack; }
   RouteReferenceTrackSnapshot snapshot() const;
 
   /** Muted line width derived from the guidance line width. */

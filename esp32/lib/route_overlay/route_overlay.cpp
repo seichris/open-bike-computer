@@ -431,8 +431,9 @@ void RouteOverlay::drawSnapshot(
 LiveRouteCache::Action LiveRouteCache::prepare(
     const RouteSnapshot &route, const map_projection::Projection &projection,
     uint8_t width, map_transform::WorldPoint rider,
-    const RoutePresentationTransform &presentation, uint64_t scene, bool canvasValid) {
-  if (presentation.raiseForElevation || route.count > world_.size()) {
+    const RoutePresentationTransform &presentation, uint64_t scene, bool canvasValid,
+    bool hasReferenceTrack) {
+  if (hasReferenceTrack || presentation.raiseForElevation || route.count > world_.size()) {
     invalidate();
     return Action::Direct;
   }
@@ -547,16 +548,9 @@ bool RouteReferenceTrack::clear() {
   return changed;
 }
 
-bool RouteReferenceTrack::hasTrack() const {
+RouteReferenceTrack::State RouteReferenceTrack::state() const {
   portENTER_CRITICAL(&trackMutex);
-  const bool result = count >= 2;
-  portEXIT_CRITICAL(&trackMutex);
-  return result;
-}
-
-uint32_t RouteReferenceTrack::revision() const {
-  portENTER_CRITICAL(&trackMutex);
-  const uint32_t result = revisionCounter;
+  const State result{revisionCounter, count >= 2};
   portEXIT_CRITICAL(&trackMutex);
   return result;
 }

@@ -482,6 +482,16 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
             check=True,
         )
 
+    def test_live_route_reuse_depends_on_loaded_reference_track(self):
+        foreground = function_body(MAP_RENDERER_SOURCE, "void Maps::renderLiveForeground")
+        self.assertEqual(foreground.count("routeReferenceTrack.state()"), 1)
+        self.assertIn("fnvMix64(presentationSignature, reference.revision)", foreground)
+        policy = foreground[foreground.index("auto action ="):foreground.index("if (action == LiveRouteCache::Action::Reuse")]
+        self.assertIn("canvasValid, reference.hasTrack", policy)
+        self.assertNotIn("RouteReferenceTrack::ENABLED", policy)
+        self.assertRegex(foreground, r"if \(reference.hasTrack\)\s+RouteReferenceTrack::drawSnapshot")
+        self.assertIn("cache.invalidate();", foreground)
+
     def test_live_route_and_marker_share_presented_frame_transform(self):
         foreground = function_body(MAP_RENDERER_SOURCE, "void Maps::renderLiveForeground")
         marker = function_body(MAP_RENDERER_SOURCE, "void Maps::updatePositionOverlay")
