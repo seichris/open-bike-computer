@@ -6766,6 +6766,16 @@ static void handleGenericTransferControlPayload(const uint8_t *data, size_t len,
   }
 
   if (command == "enter|map") {
+    // Maintenance boots service DSTS but have no map storage worker.
+    // Never arm the entry latch that holds replies for that worker.
+    if (firmware_maintenance::active()) {
+      deviceTransferHttp.setLastError(
+          "firmware_maintenance_active",
+          "leave firmware maintenance before entering map transfer");
+      queueTransferControl(ble_transfer::Action::None,
+                           ble_transfer::NotifyGeneric);
+      return;
+    }
     queueTransferControl(ble_transfer::Action::EnableMap,
                          ble_transfer::NotifyMap |
                              ble_transfer::NotifyGeneric);
