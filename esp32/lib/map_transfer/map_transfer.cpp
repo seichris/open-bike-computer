@@ -4144,13 +4144,18 @@ InstallStatus MapTransferInstaller::readInstalledMapMetadata(
   map.available = true; map.filesChecked = false;
   map.contents = root_state::ContentsState::Settled;
   if (!safeId(sessionId)) return fail("library_identity", "invalid map session");
-  const auto root = std::string("/VECTMAP/.maps/") + sessionId;
-  const auto path = joinPath(storageRoot_, root);
+  // The reader is nested under readCompleteMap. Keep both paths off the
+  // worker stack with the rest of the per-call metadata scratch space.
   struct Workspace {
     struct stat entry{}; ReadyStreamMap ready;
-    std::string receipt, signedReceipt, marker;
+    std::string root, path, receipt, signedReceipt, marker;
   };
   const auto workspace = makeActivationWorkspace<Workspace>();
+  auto &root = workspace->root;
+  root = "/VECTMAP/.maps/";
+  root += sessionId;
+  workspace->path = joinPath(storageRoot_, root);
+  const auto &path = workspace->path;
   auto &entry = workspace->entry;
 #if defined(ARDUINO)
   // ESP-IDF's FAT VFS has no symlinks and does not provide lstat.
@@ -4178,14 +4183,15 @@ InstallStatus MapTransferInstaller::readInstalledMapMetadata(
     cursor = makeActivationWorkspace<MetadataRead>();
     cursor->stream = stream;
   }
-  const auto result = resumeManifestRead(joinPath(path, kInstalledManifestFile),
-                                         *cursor, shouldYield);
-  if (progress && result.code == "library_deferred") {
-    progress->pending = std::move(cursor);
-    return result;
+  if (auto result = resumeManifestRead(joinPath(path, kInstalledManifestFile),
+                                       *cursor, shouldYield); !result.ok) {
+    if (progress && result.code == "library_deferred") {
+      progress->pending = std::move(cursor);
+      return result;
+    }
+    return fail("library_manifest", "installed map metadata is invalid");
   }
-  if (!result.ok || (stream && !readStreamMapMetadata(
-          sessionId, ready, false, nullptr, &cursor->digest).ok))
+  if (stream && !readStreamMapMetadata(sessionId, ready, false, nullptr, &cursor->digest).ok)
     return fail("library_manifest", "installed map metadata is invalid");
   manifest = std::move(cursor->parsed);
   cursor.reset();
