@@ -1,6 +1,6 @@
 name: Free runner disk for firmware builds
 description: >-
-  Remove the hosted Linux runner image's unused SDKs before a firmware build.
+  When headroom is low, remove the hosted Linux runner image's unused SDKs before a firmware build.
   A cold custom-core build keeps the verified 6.4 GB PlatformIO store below
   esp32/.pio/open-bike-build, publishes a 5.8 GB core cache entry next to it
   and gzips a 1.9 GB transport copy, and the image's default free space has
@@ -22,6 +22,11 @@ runs:
           exit 0
         fi
         before=$(df --output=avail -B1 / | tail -1 | tr -d ' ')
+        # Leave more than twice the measured 14.1 GB cold-build peak.
+        if (( before >= 32 * 1024 * 1024 * 1024 )); then
+          echo "FIRMWARE_RUNNER_DISK schema=1 status=skipped freeBeforeBytes=${before}"
+          exit 0
+        fi
         for tree in \
           /usr/share/dotnet \
           /usr/local/lib/android \

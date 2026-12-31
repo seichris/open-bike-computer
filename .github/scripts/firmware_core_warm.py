@@ -1,0 +1,71 @@
+"""Plan main-only core builds before allocating firmware runners."""
+import datetime as dt
+import json
+import os
+import subprocess
+
+from changed_components import FIRMWARE_TARGETS, changed_paths, select_firmware_targets
+from ci_scopes import firmware_targets
+from diagnostic_changes import changed
+from firmware_core_artifact import list_artifacts, select_artifact
+
+
+def plan(event, hardware, paths, weekly_changed, fresh):
+    primary = FIRMWARE_TARGETS['175']
+    supported = select_firmware_targets('all')
+    every = tuple(t for group in FIRMWARE_TARGETS.values() for t in group)
+    if event == 'workflow_dispatch':
+        # Explicit backfill also repairs a corrupt but recent transport.
+        return every if hardware == 'every' else FIRMWARE_TARGETS[hardware]
+    if event == 'schedule':
+        if weekly_changed:
+            # Both shipping families, even if the core was already fresh.
+            return supported
+        candidates = primary
+    elif event == 'push':
+        affected = firmware_targets(paths, primary)
+        candidates = [t for t in every if t in primary or t in affected]
+    else:
+        raise ValueError(f'Unexpected warm event: {event}')
+    return tuple(t for t in candidates if not fresh(t))
+
+
+def previous_schedule(repo):
+    try:
+        return subprocess.check_output([
+            'gh', 'api', f'repos/{repo}/actions/workflows/firmware-core-warm.yml/runs'
+            '?event=schedule&branch=main&status=success&per_page=1',
+            '--jq', '.workflow_runs[0].head_sha // empty',
+        ], text=True).strip()
+    except subprocess.CalledProcessError:
+        return ''  # Unknown baseline requires qualification.
+
+
+def main():
+    env = os.environ
+    event = env['GITHUB_EVENT_NAME']
+    repo = env['GITHUB_REPOSITORY']
+    if env['GITHUB_REF'] != 'refs/heads/main' or not env['CORE_HASH']:
+        raise SystemExit('Expected main and a core input hash')
+    paths = None
+    if event == 'push':
+        paths = changed_paths(event, env['BEFORE'], env['GITHUB_SHA'])
+        paths = [p for p in paths if p.startswith(('esp32/', '.github/'))]
+    weekly = event == 'schedule' and changed(previous_schedule(repo))
+
+    def fresh(target):
+        name = f"firmware-core-{env['RUNNER_OS']}-{env['RUNNER_ARCH']}-{target}-{env['CORE_HASH']}"
+        try:
+            artifact = select_artifact(list_artifacts(repo, name), name=name,
+                repository_id=int(env['REPOSITORY_ID']), branch='main',
+                now=dt.datetime.now(dt.timezone.utc), max_age=dt.timedelta(days=6))
+        except (subprocess.CalledProcessError, json.JSONDecodeError):
+            return False  # A lookup failure only costs a build.
+        return bool(artifact and artifact['fresh'])
+
+    targets = plan(event, env['HARDWARE'], paths, weekly, fresh)
+    print('targets=' + json.dumps(targets, separators=(',', ':')))
+
+
+if __name__ == '__main__':
+    main()

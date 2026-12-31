@@ -543,6 +543,11 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertIn("- ios-fast", gate)
         self.assertIn("HEAVY_CI", gate)
         self.assertIn("IOS_FAST_RESULT", gate)
+        self.assertIn("fromJSON(needs.changes.outputs.ios_shards)", ios_fast)
+        self.assertIn("fail-fast: false", ios_fast)
+        self.assertIn("toJSON(matrix.shard.checks)", ios_fast)
+        self.assertIn("ios-fast-evidence-${{ matrix.shard.id }}", ios_fast)
+        self.assertIn("--reuse-local", ios_fast)
         self.assertIn(
             'test "$FIRMWARE_BUILD_CHANGED" = true && test "$HEAVY_CI" = true',
             gate,
@@ -1238,7 +1243,7 @@ jobs:
 
 
 class FirmwareCoreWarmPolicyTests(unittest.TestCase):
-    def test_main_pushes_warm_cores_through_the_partial_firmware_scope(self) -> None:
+    def test_main_pushes_plan_one_build_only_warm_matrix(self) -> None:
         warm = workflow_source("firmware-core-warm.yml")
         trigger = mapping_block(warm, "on", indent=0)
         self.assertEqual(["  push:", "  schedule:", "  workflow_dispatch:"], re.findall(r"(?m)^  [a-z_]+:$", trigger))
@@ -1246,37 +1251,24 @@ class FirmwareCoreWarmPolicyTests(unittest.TestCase):
         self.assertIn("      - main\n", push)
         self.assertIn('      - "esp32/**"\n', push)
         self.assertIn('      - ".github/actions/firmware-build-cache/**"\n', push)
-        self.assertIn("uses: ./.github/workflows/ci.yml", warm)
-        self.assertIn("scope: firmware\n", warm)
-        # Every family is warmed, not only the 1.75: "all" is the AMOLED pair.
-        self.assertIn("firmware_hardware: ${{ matrix.hardware }}", warm)
-        self.assertIn("'[\"all\",\"175_gnss\",\"397\"]'", warm)
-        self.assertIn("format('[\"{0}\"]', inputs.firmware_hardware)", warm)
-        self.assertIn("max-parallel: 2", warm)
+        self.assertNotIn("uses: ./.github/workflows/", warm)
+        self.assertIn("firmware_core_warm.py", warm)
+        self.assertIn("if: github.ref == 'refs/heads/main' && needs.plan.outputs.targets != '[]'", warm)
+        self.assertIn("target: ${{ fromJSON(needs.plan.outputs.targets) }}", warm)
+        self.assertIn("max-parallel: 4", warm)
         self.assertIn("fail-fast: false", warm)
+        action = (REPO_ROOT / ".github/actions/firmware-build-cache/action.yml").read_text()
+        self.assertEqual(re.search(r"CORE_HASH: (.+)", action)[1], re.search(r"CORE_HASH: (.+)", warm)[1])
         dispatch = mapping_block(warm, "workflow_dispatch", indent=2)
         for family in ("every", '"175"', '"206"', '"397"', '"175_gnss"'):
             self.assertIn(f"          - {family}\n", dispatch)
-        # Each warm leg must be a selector that CI routing accepts, so a leg can
-        # never finish green while it builds and publishes nothing.
-        import changed_components
-        selectors = set(changed_components.FIRMWARE_TARGETS) | {"all"}
-        legs = json.loads(re.search(r"'(\[\"all\"[^']*\])'", warm).group(1))
-        self.assertTrue(set(legs) <= selectors, legs)
-        self.assertEqual(set(changed_components.FIRMWARE_TARGETS) - {"175", "206"}, set(legs) - {"all"})
-        # The legs share one run, so each leg's host evidence needs its own name.
-        self.assertIn(
-            "name: firmware-host-evidence${{ inputs.firmware_hardware && format('-{0}', inputs.firmware_hardware) || '' }}",
-            workflow_source("ci.yml"),
-        )
         permissions = mapping_block(warm, "permissions", indent=0)
         self.assertIn("  actions: read", permissions)
         self.assertIn("  contents: read", permissions)
         self.assertNotIn("write", permissions)
         self.assertNotIn("secrets.", warm)
-        self.assertIn("cancel-in-progress: true", warm)
-        # The general workflow itself still never runs on push; only the caller
-        # selects the firmware scope, so iOS and map lanes stay pull-request only.
+        self.assertIn("cancel-in-progress: false", warm)
+        # The protected workflow remains independent of main cache publication.
         self.assertNotRegex(workflow_source("ci.yml"), r"(?m)^  push:")
         import changed_components
         selected = changed_components.classify_paths([".github/workflows/firmware-core-warm.yml"])
@@ -1298,6 +1290,7 @@ class FirmwareCoreWarmPolicyTests(unittest.TestCase):
         # removes the image's unused SDKs before it restores anything.
         for workflow, job in (
             ("ci.yml", "esp32"),
+            ("firmware-core-warm.yml", "warm"),
             ("firmware-diagnostics.yml", "esp32-diagnostics"),
             ("speaker-firmware.yml", "esp32-speaker"),
             ("firmware-runtime-refresh.yml", "firmware-build-validation"),
@@ -1315,6 +1308,15 @@ class FirmwareCoreWarmPolicyTests(unittest.TestCase):
         self.assertIn("FIRMWARE_RUNNER_DISK schema=1 status=freed", action)
         self.assertIn('if [[ "${RUNNER_OS:-}" != "Linux" ]]', action)
 
+    def test_runner_disk_cleanup_only_when_headroom_is_low(self):
+        action = (REPO_ROOT / ".github/actions/free-runner-disk/action.yml").read_text()
+        # Run the actual shell guard, replacing all filesystem operations with stubs.
+        script = textwrap.dedent(action.split("      run: |\n", 1)[1])
+        for free, status in ((32, "skipped"), (31, "freed")):
+            stubs = f'RUNNER_OS=Linux\ndf() {{ echo {free * 1024**3}; }}\nsudo() {{ :; }}\n'
+            result = subprocess.run(["bash", "-c", stubs + script], check=True, text=True, capture_output=True)
+            self.assertIn("status=" + status, result.stdout)
+
     def test_core_entries_publish_only_from_main_and_restore_read_only(self) -> None:
         esp32 = mapping_block(workflow_source("ci.yml"), "esp32", indent=2)
         self.assertIn("    permissions:\n      actions: read\n      contents: read\n", esp32)
@@ -1323,9 +1325,13 @@ class FirmwareCoreWarmPolicyTests(unittest.TestCase):
         self.assertEqual(1, len(restore))
         self.assertIn("id: cache", restore[0])
         self.assertIn("github-token: ${{ github.token }}", restore[0])
+        self.assertNotIn("firmware_core_artifact.py pack", esp32)
+        warm = mapping_block(workflow_source("firmware-core-warm.yml"), "warm", indent=2)
+        self.assertIn("github-token: ${{ github.token }}", warm)
+        steps = sequence_mapping_blocks(warm, "steps", indent=4)
         publish = [step for step in steps if "name: ${{ steps.cache.outputs.core-artifact-name }}" in step]
         self.assertEqual(1, len(publish))
-        main_only = "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.core-artifact-fresh != 'true'"
+        main_only = "if: github.ref == 'refs/heads/main'"
         self.assertIn(main_only, publish[0])
         self.assertIn("compression-level: 0", publish[0])
         self.assertIn("retention-days: 14", publish[0])

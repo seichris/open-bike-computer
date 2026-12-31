@@ -18,8 +18,8 @@ OUT="${TMPDIR:-/tmp}/open-bike-navigation-tests"
 cd "${REPO_DIR}"
 
 group="${1:-all}"
-case "$group" in all|map|sensors|workout|radio) ;; *) echo "Unknown navigation group: $group" >&2; exit 64 ;; esac
-if [[ "$group" == all || "$group" == map ]]; then
+case "$group" in all|map|map-core|presentation|sensors|workout|radio) ;; *) echo "Unknown navigation group: $group" >&2; exit 64 ;; esac
+if [[ "$group" == all || "$group" == map || "$group" == map-core ]]; then
   bash "$SCRIPT_DIR/run-online-poi-tests.sh"
   bash "$SCRIPT_DIR/run-device-map-operation-tests.sh"
 python3 "${SCRIPT_DIR}/run-durable-map-attempt-tests.py"
@@ -65,6 +65,8 @@ bash "${SCRIPT_DIR}/run-bluetooth-restoration-tests.sh"
 bash "${SCRIPT_DIR}/run-route-elevation-tests.sh"
 bash "${SCRIPT_DIR}/run-saved-route-detour-tests.sh"
 
+fi
+if [[ "$group" == all || "$group" == map || "$group" == presentation ]]; then
 CATALYST_OUT="${TMPDIR:-/tmp}/open-bike-destination-callout-tests"
 MACOS_SDK="$(xcrun --sdk macosx --show-sdk-path)"
 IOS_SUPPORT="${MACOS_SDK}/System/iOSSupport"

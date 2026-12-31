@@ -7,6 +7,7 @@
   ],
   "checks": [
     "ios-navigation-map",
+    "ios-navigation-presentation",
     "ios-navigation-sensors",
     "ios-navigation-workout",
     "ios-navigation-radio",

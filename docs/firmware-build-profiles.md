@@ -107,7 +107,7 @@ Production is a compile/size qualification profile, not a publishable release.
 Factory/release allowlists deliberately exclude this board.
 
 Automatic pull-request and merge-group CI builds the ordinary and production
-profiles whenever a firmware, build or CI change can reach this image, and all
+profiles for shared hardware, build and CI changes, and all
 six when e-paper-named sources change. Manual CI hardware selector `397` builds
 all six on demand; `all` and release CI remain AMOLED-only. See
 [e-paper board notes](../hardware/waveshare-epaper-397.md) for diagnostic
@@ -124,7 +124,7 @@ retains `WAVESHARE_AMOLED_175_GNSS` as its canonical target and OTA identity.
 The ordinary and remote-debug profiles use the 8 MiB developer layout; the
 production profile is a compile and size qualification on the dual 4 MiB
 slots and is never packaged. Automatic CI builds the ordinary and production
-profiles whenever a firmware, build or CI change can reach the image, and all
-three when the variant's board file changes; manual selector `175_gnss` builds
-all three on demand; `all`, release and core-warm requests stay AMOLED-only.
+profiles for shared hardware, build and CI changes. Receiver or GNSS board
+edits and the manual `175_gnss` selector build all three. The `all` selector
+and release CI cover the two supported AMOLED families.
 See [the variant's board notes](../hardware/waveshare-amoled-175-gnss.md).

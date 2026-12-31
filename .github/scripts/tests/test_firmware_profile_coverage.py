@@ -295,6 +295,9 @@ class FirmwareProfileCoverageTests(unittest.TestCase):
     def test_guard_detects_a_new_ordinary_or_lifecycle_only_branch(self):
         profiles = changed_components.select_firmware_targets('175')
         selected = ci_scopes.firmware_targets(['esp32/lib/ble_navigation/ble_navigation.cpp'], profiles)
+        # Simulate the omission of ordinary that the coverage guard should catch.
+        self.assertIn(profiles[0], selected)
+        selected = set(selected) - {profiles[0]}
         for expression in ('FIRMWARE_DIAGNOSTICS && !DEVICE_REMOTE_DEBUG',
                            'BICINO_TWO_LINK && FIRMWARE_DIAGNOSTICS && !DEVICE_REMOTE_DEBUG',
                            'FIRMWARE_OPERATIONS_V1_ENABLED && !MAP_POIS_RUNTIME_ENABLED'):
@@ -329,9 +332,9 @@ class FirmwareProfileCoverageTests(unittest.TestCase):
         for board in ('175', '206'):
             profiles = changed_components.select_firmware_targets(board)
             self.assert_board_coverage(profiles, profiles)
-        # Automatic runs request 175 and add e-paper builds to shared changes.
+        # Exercise the reduced experimental pair used on shared hardware changes.
         self.assert_board_coverage(changed_components.select_firmware_targets('397'),
-                                   changed_components.select_firmware_targets('175'))
+                                   changed_components.select_firmware_targets('175'), ['esp32/platformio.ini'])
 
     def test_epaper_named_sources_never_reach_amoled_images(self):
         # The router lets e-paper-named sources select only the e-paper board.
@@ -355,7 +358,7 @@ class FirmwareProfileCoverageTests(unittest.TestCase):
                 self.assertFalse(outside, f'{path.relative_to(ROOT)}: e-paper translation unit compiles elsewhere')
             # E-paper-named headers are reachable only through the includes checked above.
 
-    def assert_board_coverage(self, profiles, requested):
+    def assert_board_coverage(self, profiles, requested, extra=()):
         profile_set = set(profiles)
         for library in ('ble_navigation', 'map_transfer'):
             for path in sorted((ROOT / 'esp32/lib' / library).glob('*')):
@@ -364,7 +367,7 @@ class FirmwareProfileCoverageTests(unittest.TestCase):
                 source = path.read_text()
                 if not re.search(r'^\s*#\s*(?:if|elif)', source, re.M):
                     continue
-                selected = [p for p in ci_scopes.firmware_targets([str(path.relative_to(ROOT))], requested)
+                selected = [p for p in ci_scopes.firmware_targets([str(path.relative_to(ROOT)), *extra], requested)
                             if p in profile_set]
                 try:
                     coverage = {p: active_lines(source, p) for p in profiles}

@@ -1,10 +1,5 @@
 name: Firmware core warm
 
-# Pull requests can only restore Actions caches that their base branch created,
-# and main never ran CI after a merge. This run builds the regular profiles of
-# every board family through the normal firmware scope, so main publishes the
-# verified core entries that every later pull request restores. Without it the
-# 2.06, e-paper and GNSS builds of every pull request compile their cores cold.
 on:
   push:
     branches:
@@ -14,6 +9,9 @@ on:
       - ".github/actions/firmware-build-cache/**"
       - ".github/actions/free-runner-disk/**"
       - ".github/scripts/firmware_core_artifact.py"
+      - ".github/scripts/firmware_core_warm.py"
+      - ".github/scripts/ci_scopes.py"
+      - ".github/scripts/changed_components.py"
       - ".github/workflows/ci.yml"
       - ".github/workflows/firmware-core-warm.yml"
   schedule:
@@ -33,31 +31,90 @@ on:
           - "397"
           - "175_gnss"
 
-# Read-only. Nested ci.yml jobs declare these even when the firmware scope skips them.
 permissions:
   actions: read
-  attestations: read
   contents: read
-  packages: read
 
+# Never interrupt a weekly qualification with a push. A new push rechecks
+# missing keys after the running job completes.
 concurrency:
-  group: firmware-core-warm-${{ github.ref }}-${{ inputs.firmware_hardware || 'every' }}
-  cancel-in-progress: true
+  group: firmware-core-warm-${{ github.event_name }}-${{ inputs.firmware_hardware || 'auto' }}
+  cancel-in-progress: false
 
 jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      targets: ${{ steps.plan.outputs.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - id: plan
+        name: Select missing or stale cores and changed weekly builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          HARDWARE: ${{ inputs.firmware_hardware }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+          CORE_HASH: ${{ hashFiles('esp32/platformio.ini', 'esp32/prebuild.py', 'esp32/tools/*.py', 'esp32/tools/firmware-runtime/lock-v1.json', 'esp32/*.csv', 'esp32/**/idf_component.yml', 'esp32/**/dependencies.lock') }}
+        run: python3 .github/scripts/firmware_core_warm.py >> "$GITHUB_OUTPUT"
+
   warm:
-    name: Warm verified cores (${{ matrix.hardware }})
-    # "every" warms each family through CI's own selectors: "all" is the 1.75
-    # and 2.06 regular profiles, then the GNSS variant and the e-paper. Two
-    # families at a time keep the run inside the runner pool that pull
-    # requests share; the AMOLED pair starts first because most pull requests
-    # build it.
+    needs: plan
+    if: github.ref == 'refs/heads/main' && needs.plan.outputs.targets != '[]'
+    name: Build verified core (${{ matrix.target }})
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
-        hardware: ${{ fromJSON((!inputs.firmware_hardware || inputs.firmware_hardware == 'every') && '["all","175_gnss","397"]' || format('["{0}"]', inputs.firmware_hardware)) }}
-    uses: ./.github/workflows/ci.yml
-    with:
-      scope: firmware
-      firmware_hardware: ${{ matrix.hardware }}
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    defaults:
+      run:
+        working-directory: esp32
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Free runner disk for the core cache archive
+        uses: ./.github/actions/free-runner-disk
+      - name: Restore pinned PlatformIO downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: esp32/.pio/open-bike-build/downloads
+          key: esp32-pinned-downloads-${{ runner.os }}-${{ hashFiles('esp32/tools/generated_sdkconfig.py') }}
+      - id: cache
+        name: Restore verified firmware build caches
+        uses: ./.github/actions/firmware-build-cache
+        with:
+          environment: ${{ matrix.target }}
+          github-token: ${{ github.token }}
+      - name: Build with the repository-owned firmware runtime
+        env:
+          BUILD_ENVIRONMENT: ${{ matrix.target }}
+        run: env -u LD_LIBRARY_PATH python3 tools/build_firmware.py "$BUILD_ENVIRONMENT"
+      - id: core_identity
+        name: Record the verified core identity
+        working-directory: ${{ github.workspace }}
+        env:
+          BUILD_ENVIRONMENT: ${{ matrix.target }}
+        run: python3 .github/scripts/firmware_core_artifact.py identity --project esp32 --environment "$BUILD_ENVIRONMENT" >> "$GITHUB_OUTPUT"
+      - name: Pack the verified core entry for pull requests
+        if: github.ref == 'refs/heads/main'
+        working-directory: ${{ github.workspace }}
+        env:
+          BUILD_ENVIRONMENT: ${{ matrix.target }}
+          CORE_INPUT_KEY: ${{ steps.core_identity.outputs.core-input-key }}
+        run: |
+          python3 .github/scripts/firmware_core_artifact.py pack \
+            --root "${OPEN_BIKE_FIRMWARE_BUILD_CACHE}/cores-v1/${BUILD_ENVIRONMENT}" \
+            --key "${CORE_INPUT_KEY}" --output "${RUNNER_TEMP}/firmware-core-entry.tar"
+      - name: Publish the verified core entry for pull requests
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.cache.outputs.core-artifact-name }}
+          path: ${{ runner.temp }}/firmware-core-entry.tar
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error

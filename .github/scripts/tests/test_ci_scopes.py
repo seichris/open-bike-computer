@@ -1,3 +1,4 @@
+import contextlib
 import importlib.util
 import json
 from pathlib import Path
@@ -55,7 +56,8 @@ class ScopeTests(unittest.TestCase):
                       [board, 'esp32/lib/gui/gui.cpp', 'ios-app/Example.swift']):
             with self.subTest(paths=paths):
                 selected = set(scope.firmware_targets(paths, default))
-                self.assertTrue(regular <= selected)
+                if board not in paths:
+                    self.assertTrue(regular <= selected)
                 for path in paths:
                     if path.startswith('esp32/'):
                         self.assertTrue(set(scope.firmware_targets([path], default)) <= selected)
@@ -63,9 +65,9 @@ class ScopeTests(unittest.TestCase):
     def test_firmware_profiles_and_boards(self):
         full=components.select_firmware_targets('175')
         targets=scope.firmware_targets(['esp32/lib/device_transfer/durable_operation.cpp'],full)
-        self.assertEqual(targets,tuple(t for t in full if t.endswith(('_PRODUCTION','_LIFECYCLE_QUALIFICATION')))+EPAPER_PAIR+GNSS_PAIR)
+        self.assertEqual(targets,(full[0], full[2], full[3], full[4]))
         self.assertIn('WAVESHARE_AMOLED_175_REMOTE_DEBUG',scope.firmware_targets(['esp32/lib/device_debug/device_debug_http.cpp'],full))
-        for path in ('esp32/platformio.ini','esp32/tools/build_firmware.py','esp32/include/board.h','esp32/lib/panel/WAVESHARE_AMOLED_175.cpp'):
+        for path in ('esp32/platformio.ini','esp32/tools/build_firmware.py','esp32/include/board.h'):
             wake_test = scope.PWR_WAKE_TEST_TARGETS if path == 'esp32/platformio.ini' else ()
             self.assertEqual(scope.firmware_targets([path],full),scope.board_firmware_targets(('175','206'))+EPAPER_PAIR+GNSS_PAIR+wake_test,path)
         for path in ('esp32/waveshare_206_hello.cpp','esp32/lib/panel/WAVESHARE_AMOLED_206.cpp'):
@@ -94,7 +96,7 @@ class ScopeTests(unittest.TestCase):
     def test_firmware_conditional_consumers_keep_the_profiles_that_compile_them(self):
         for board in ('175', '206', 'all'):
             full = components.select_firmware_targets(board)
-            expected = tuple(t for t in full if t.endswith(('_REMOTE_DEBUG', '_PRODUCTION', '_POI_LIFECYCLE_QUALIFICATION')))
+            expected = tuple(t for t in full if not t.endswith(('175_LIFECYCLE_QUALIFICATION','206_LIFECYCLE_QUALIFICATION')))
             for path in ('esp32/lib/ble_navigation/ble_navigation.cpp',
                          'esp32/lib/ble_navigation/firmware_diagnostics_config.hpp',
                          'esp32/lib/ble_navigation/map_profile_protocol.hpp',
@@ -102,7 +104,7 @@ class ScopeTests(unittest.TestCase):
                          'esp32/lib/map_transfer/map_stream_compiled_trust.cpp',
                          'esp32/lib/map_transfer/map_stream_development_compiled_key.generated.inc'):
                 # Exact suffixes: plain lifecycle must not ride along with the POI image.
-                self.assertEqual(scope.firmware_targets([path], full), expected + EPAPER_PAIR + GNSS_PAIR, path)
+                self.assertEqual(scope.firmware_targets([path], full), expected, path)
 
     def test_docs_and_ci_inputs_keep_the_requested_amoled_family(self):
         full = components.select_firmware_targets('175')
@@ -120,7 +122,7 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(scope.firmware_targets(None, components.select_firmware_targets('all')),
                          components.select_firmware_targets('all'))
 
-    def test_automatic_selection_builds_epaper_whenever_a_change_can_reach_it(self):
+    def test_automatic_selection_unions_direct_and_shared_board_edits(self):
         full = components.select_firmware_targets('175')
         epaper = components.select_firmware_targets('397')
         # E-paper-named sources, alone or with docs, select only their board.
@@ -130,24 +132,19 @@ class ScopeTests(unittest.TestCase):
             self.assertEqual(scope.firmware_targets(paths, full), epaper, paths)
         ble = 'esp32/lib/ble_navigation/ble_navigation.cpp'
         self.assertEqual(scope.firmware_targets(['esp32/lib/epaper_display/ssd1677.hpp', ble], full),
-                         scope.amoled_firmware_targets([ble], full) + epaper + GNSS_PAIR)
-        # Shared libraries, board, build and CI inputs add diagnostics-on and
-        # diagnostics-off e-paper images in both partition layouts.
-        for path in (ble, 'esp32/lib/storage/storage.cpp', 'esp32/lib/gui/src/mainScr.cpp',
-                     'esp32/src/main.cpp', 'esp32/platformio.ini', 'esp32/lib/panel/panelSelect.hpp',
+                         scope.firmware_targets([ble], full) + epaper)
+        for path in ('esp32/src/main.cpp', 'esp32/platformio.ini', 'esp32/lib/panel/panelSelect.hpp',
                      '.github/actions/firmware-build-cache/action.yml', 'tools/build_evidence.py'):
-            targets = [t for t in scope.firmware_targets([path], full)
-                       if t not in scope.PWR_WAKE_TEST_TARGETS]
-            self.assertEqual([t for t in targets if 'EPAPER' in t], list(EPAPER_PAIR), path)
-            self.assertEqual([t for t in targets if 'GNSS' in t], list(GNSS_PAIR), path)
-            self.assertEqual([t for t in targets if 'EPAPER' not in t and 'GNSS' not in t], list(scope.amoled_firmware_targets([path], full)), path)
+            targets = scope.firmware_targets([path], full)
+            self.assertEqual(tuple(t for t in targets if 'EPAPER' in t), EPAPER_PAIR)
+            self.assertEqual(tuple(t for t in targets if 'GNSS' in t and not t.endswith('PWR_WAKE_TEST')), GNSS_PAIR)
         # 206-named sources never reach the e-paper image; docs and tests alone add no e-paper build.
         for paths in (['esp32/lib/panel/WAVESHARE_AMOLED_206.cpp'], ['esp32/waveshare_206_hello.cpp', 'docs/x.md'],
                       ['docs/x.md', '.github/scripts/tests/test_ci_scopes.py']):
             self.assertFalse([t for t in scope.firmware_targets(paths, full) if 'EPAPER' in t], paths)
         # A CI edit beside a 206 change can still break the e-paper recipe.
         self.assertEqual(scope.firmware_targets(['esp32/lib/panel/WAVESHARE_AMOLED_206.cpp', '.github/workflows/ci.yml'], full),
-                         scope.board_firmware_targets(('206',)) + EPAPER_PAIR + GNSS_PAIR)
+                         scope.board_firmware_targets(('175','206')) + EPAPER_PAIR + GNSS_PAIR + ('WAVESHARE_AMOLED_206_DISPLAY_TEST',))
         # Manual, release and core-warm requests keep exactly their matrix.
         for hardware in ('175', '206', '397', '175_gnss', 'all'):
             requested = components.select_firmware_targets(hardware)
@@ -209,6 +206,25 @@ class ScopeTests(unittest.TestCase):
             for status in (0,1,128):
                 run.return_value.returncode=status
                 self.assertEqual(changed('a'*40),status!=0)
+
+    def test_weekly_firmware_ignores_isolated_map_backend_commits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def git(*args):
+                return subprocess.check_output(['git', '-C', directory, *args], text=True).strip()
+            git('init', '-q')
+            def commit(path):
+                target = Path(directory) / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text('fixture')
+                git('add', path)
+                git('-c', 'user.name=CI', '-c', 'user.email=ci@example.org', 'commit', '-qm', path)
+                return git('rev-parse', 'HEAD')
+            base = commit('README.md')
+            commit('map-platform/backend/map_platform/api.py')
+            with contextlib.chdir(directory):
+                self.assertFalse(changed(base))
+                commit('esp32/lib/maps/src/maps.cpp')
+                self.assertTrue(changed(base))
 
     def test_release_configuration_rejects_typos(self):
         sys.path.insert(0,str(scope.ROOT/'tools/development'))
