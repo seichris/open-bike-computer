@@ -590,6 +590,7 @@ private:
   InstallStatus parseActiveMapText(const std::string &text, ActiveMapSelection &selection) const;
   __attribute__((noinline)) bool persistPredecessorAnchor(const ActiveMapSelection &incoming) const;
   struct AnchorSlots;
+  struct AnchorEvaluation;
   __attribute__((noinline)) bool readAnchorSlots(AnchorSlots &slots) const;
   __attribute__((noinline)) bool writeSelectionAnchor(
       unsigned slot, uint64_t sequence, const std::string &sessionId,
@@ -597,8 +598,31 @@ private:
   // Rewrites the recovery records without this kept map, so that its files can
   // go. The selected map stays selected and the other kept maps stay kept.
   __attribute__((noinline)) InstallStatus releaseRetainedMap(const std::string &root) const;
+  __attribute__((noinline)) void evaluateSelectionAnchors(AnchorEvaluation &eval) const;
+  __attribute__((noinline)) InstallStatus commitSelectionAnchor(
+      const std::string &selectedText) const;
   InstallStatus recoverSelectionAnchor() const;
   bool selectionAnchorProtectsRoot(const std::string &root) const;
+  enum class ReadFailureKind : uint8_t {
+    ActivePointer,
+    ActiveRoot,
+    ActiveBackup,
+    AnchorTarget,
+    TransactionNewPayload,
+  };
+  __attribute__((noinline)) bool noteSustainedReadFailure(
+      ReadFailureKind kind, const std::string &target, int errorNumber) const;
+  __attribute__((noinline)) void clearSustainedReadFailure(
+      ReadFailureKind kind, const std::string &target) const;
+  __attribute__((noinline)) bool isSustainedReadFailure(
+      ReadFailureKind kind, const std::string &target) const;
+  __attribute__((noinline)) bool quarantineUnreadableFileByRename(
+      const std::string &path) const;
+  __attribute__((noinline)) bool quarantineUnreadableBytes(
+      const std::string &path, const std::string &bytes) const;
+  __attribute__((noinline)) bool quarantineUnreadableStreamRoot(
+      const std::string &sessionId) const;
+  __attribute__((noinline)) bool hasQuarantinedActivePointer() const;
   // Whether recovery could restore this selection with its predecessor. Sizes
   // skips reading the payload and rejects only maps that are known to be
   // damaged. Recovery itself always reads the contents.
@@ -610,7 +634,8 @@ private:
   enum class FileHash : uint8_t { Ok, Missing, IoError };
   __attribute__((noinline)) RootCheck checkAnchorSelection(
       const ActiveMapSelection &selection,
-      AnchorPayload payload = AnchorPayload::Contents) const;
+      AnchorPayload payload = AnchorPayload::Contents,
+      std::string *failedRoot = nullptr) const;
   __attribute__((noinline)) bool anchorSelectionVerified(
       const ActiveMapSelection &selection,
       AnchorPayload payload = AnchorPayload::Contents) const;

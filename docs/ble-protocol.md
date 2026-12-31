@@ -920,13 +920,15 @@ so a navigation stopped while disconnected never returns. Workout telemetry
 keeps its own freshness and is unaffected.
 
 Live CoreLocation coordinates are sent as WGS-84. Simulated positions follow
-the route's WGS-84 geometry and are sent unchanged. Firmware accepts
-the original 8-byte lat/lon payload, the 10-byte lat/lon/heading payload, the
-14-byte payload with Unix time, and the extended 30-byte telemetry payload. A
-client that negotiated CAP2 bit `17` appends the six-byte quality-v1 tail for a
-36-byte payload. The quality tail carries the original Core Location horizontal
-accuracy and sample age; it never fabricates HDOP. `SampleAge`, rather than the
-sender's wall clock, is subtracted from the BLE arrival timestamp before ride
+the route's WGS-84 geometry and are sent unchanged. Firmware accepts legacy
+payloads that end on a complete field. Accepted lengths are 8 bytes
+(coordinates), 10 (heading), 14 (Unix time), 16 (speed), 18 (altitude),
+22 (distance), 26 (elapsed time) and 30 (route remaining). A client that
+negotiated CAP2 bit `17` appends the six-byte quality-v1 tail for a 36-byte
+payload. Firmware rejects all other lengths before updating map state or
+arrival freshness. The quality tail carries the original Core Location
+horizontal accuracy and sample age. It never fabricates HDOP. The device
+subtracts `SampleAge` from the BLE arrival timestamp before ride
 detection and map presentation evaluate source freshness. UI/mailbox delay adds
 to this age; packet arrival/cadence remains a separate transport diagnostic.
 The Waveshare firmware uses the optional Unix time to sync the onboard PCF85063
@@ -1879,10 +1881,10 @@ Version `2` advertises that the client understands independent Map and Map +
 Navigation profiles. Version `3` also requests the extended map visibility
 classes. Version `4` advertises that the client understands Battery Status
 screen settings so the device can distinguish a current screen mask from one
-sent by an older four-screen app; older app masks preserve the device's
-existing Battery Status preference. Version `5` advertises destination-catalog
-and device-originated route-request support. Version `6` advertises that the
-client understands the dedicated Watch-workout telemetry contract. Version `7`
+sent by an older four-screen app. Unmarked masks preserve Battery Status,
+World Radio, Elevation and Nearby preferences. Version `5` advertises
+destination-catalog and device-originated route-request support. Version `6`
+advertises support for dedicated Watch-workout telemetry. Version `7`
 asks firmware to append an extended capability byte after the optional
 PWR-button configuration:
 
@@ -1929,10 +1931,12 @@ for the Battery Status screen and phone-battery telemetry. The app waits for
 capability negotiation before sending screen IDs `13`/`14` or phone-battery IDs
 `23`/`24`; when bit `5` is absent, it sends only the legacy four-screen mask and
 never selects Battery Status as the device default. An authoritative
-five-screen value for setting ID `13` sets bit `30` as a version marker. The
-firmware removes that marker before persistence; unmarked masks from older apps
-or capability-fallback paths preserve the existing Battery Status bit. This
-also keeps the preference intact when a `CAPS` response is lost.
+current-protocol value for setting ID `13` sets bit `30` as a version marker.
+The firmware removes that marker before persistence. Unmarked masks from older
+apps or capability-fallback paths ignore incoming extension bits and preserve
+the existing Battery Status (bit `4`), World Radio (bit `5`), Elevation
+(bit `6`), and Nearby (bit `7`) bits. This also keeps those preferences intact
+when a `CAPS` response is lost.
 
 Flag bit `6` reports firmware support for the destination picker described
 below. iOS does not send destination data until this bit is present, so older
