@@ -7382,6 +7382,46 @@
         }
       }
     },
+    "3D Map Details" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3D-Kartendetails"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detalles del mapa 3D"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Détails de la carte 3D"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dettagli della mappa 3D"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3D 地图细节"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3D 地圖細節"
+          }
+        }
+      }
+    },
     "3D Terrain" : {
       "localizations" : {
         "de" : {
@@ -65915,6 +65955,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "以 3D 顯示地圖"
+          }
+        }
+      }
+    },
+    "Show mapped trees and let the route pass behind buildings." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bäume aus den Kartendaten anzeigen und die Route hinter Gebäuden verlaufen lassen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar los árboles del mapa y dejar que la ruta pase detrás de los edificios."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher les arbres cartographiés et faire passer l’itinéraire derrière les bâtiments."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra gli alberi mappati e fai passare il percorso dietro gli edifici."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示地图中标注的树木，并让路线从建筑物后方穿过。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示地圖中標示的樹木，並讓路線從建築物後方穿過。"
           }
         }
       }

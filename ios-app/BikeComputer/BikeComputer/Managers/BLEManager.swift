@@ -13326,10 +13326,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
            var capabilities = screenConfigurationCapabilities,
            let peripheral = connectedPeripheral,
            let deviceID = connectedDeviceID {
-            capabilities.supportsMapNavigationStreetName = extendedFeatureFlags &
-                RideBLEGeneratedProtocolV1.extendedMapNavigationStreetNameFeature != 0
-            capabilities.supportsMapNavigationGuidanceSize = extendedFeatureFlags &
-                RideBLEGeneratedProtocolV1.extendedMapNavigationGuidanceSizeFeature != 0
+            capabilities.applyMapFeatures(extendedFeatureFlags)
             let maximumPlaintextWriteBytes = max(
                 0,
                 peripheral.maximumWriteValueLength(for: .withResponse) -

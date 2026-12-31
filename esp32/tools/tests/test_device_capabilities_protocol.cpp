@@ -149,7 +149,7 @@ int main() {
   static_assert(ride_ble_protocol_generated::EXTENDED_FRIEND_MARKER_SCALE_V1_MINIMUM_CLIENT_VERSION == 31);
   static_assert(ride_ble_protocol_generated::EXTENDED_ROUTE_ELEVATION_V1_FEATURE == 4);
   static_assert(ride_ble_protocol_generated::EXTENDED_ROUTE_ELEVATION_V1_MINIMUM_CLIENT_VERSION == 32);
-  static_assert(ride_ble_protocol_generated::CURRENT_CLIENT_VERSION == 43);
+  static_assert(ride_ble_protocol_generated::CURRENT_CLIENT_VERSION == 44);
   static_assert(device_capabilities_protocol::EXPLICIT_LEASE_CLIENT_VERSION == 41);
   static_assert(device_capabilities_protocol::TWO_LINK_CLIENT_VERSION == 42);
   static_assert(ride_ble_protocol_generated::EXTENDED_EXPLICIT_LEASE_FEATURE == 4096);
@@ -171,6 +171,11 @@ int main() {
   assert(!device_capabilities_protocol::supportsMapNavigationGuidanceSize(39, true));
   assert(!device_capabilities_protocol::supportsMapNavigationGuidanceSize(40, false));
   assert(device_capabilities_protocol::supportsMapNavigationGuidanceSize(40, true));
+  static_assert(ride_ble_protocol_generated::EXTENDED_MAP_3D_DETAILS_FEATURE == (1UL << 15));
+  assert(!device_capabilities_protocol::supportsMap3DDetails(43, true, true));
+  assert(!device_capabilities_protocol::supportsMap3DDetails(44, false, true));
+  assert(!device_capabilities_protocol::supportsMap3DDetails(44, true, false));
+  assert(device_capabilities_protocol::supportsMap3DDetails(44, true, true));
   static_assert((device_capabilities_protocol::epaper_policy::SUPPORTED_EXTENDED_FEATURES &
                  ride_ble_protocol_generated::EXTENDED_MAP_NAVIGATION_GUIDANCE_SIZE_FEATURE) != 0);
   // The two-line detour display is extended bit 7; it needs room for a
@@ -445,7 +450,7 @@ int main() {
                 (1UL << 14));
   static_assert(ride_ble_protocol_generated::
                     EXTENDED_DEVICE_LANGUAGE_V1_MINIMUM_CLIENT_VERSION == 43);
-  static_assert(ride_ble_protocol_generated::CURRENT_CLIENT_VERSION == 43);
+  static_assert(ride_ble_protocol_generated::CURRENT_CLIENT_VERSION == 44);
   static_assert((ride_ble_protocol_generated::EXTENDED_DEVICE_LANGUAGE_V1_FEATURE &
                  (ride_ble_protocol_generated::EXTENDED_EXPLICIT_LEASE_FEATURE |
                   ride_ble_protocol_generated::EXTENDED_MUSIC_LIFECYCLE_FEATURE)) == 0);

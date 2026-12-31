@@ -98,6 +98,23 @@ inline uint8_t findInstanceIndex(const Document &document, uint32_t id) {
   return kInvalidInstanceIndex;
 }
 
+// Older clients cannot represent the opt-out. Preserve it across renames and
+// reordering by matching the saved screen, never a position or a screen type alone.
+inline bool preserveLegacyMapDetails(Document &candidate, const Document &active) {
+  for (uint8_t i = 0; i < candidate.instanceCount; ++i) {
+    auto &screen = candidate.instances[i];
+    if (screen.type != ScreenType::Map && screen.type != ScreenType::MapNavigation)
+      continue;
+    if (!screen.mapProfile.shows3DMapDetails())
+      return false;
+    const auto index = findInstanceIndex(active, screen.id);
+    if (index != kInvalidInstanceIndex && active.instances[index].type == screen.type &&
+        !active.instances[index].mapProfile.shows3DMapDetails())
+      screen.mapProfile.visibilityMask |= screen_configuration_protocol::DISABLE_3D_MAP_DETAILS;
+  }
+  return true;
+}
+
 inline uint8_t defaultInstanceIndex(const Document &document) {
   return findInstanceIndex(document, document.defaultInstanceID);
 }
@@ -240,7 +257,8 @@ const Snapshot &activeSnapshot();
 uint32_t contentChangeCount();
 CommitOutcome commit(uint32_t requestID, uint32_t baseRevision,
                      const uint8_t *document, std::size_t length,
-                     screen_configuration_protocol::MusicEdit music = {});
+                     screen_configuration_protocol::MusicEdit music = {},
+                     bool supportsMapDetails = true);
 void applySnapshotToLegacyRuntime(::MapRenderSettings &settings);
 void noteLegacySettingsChanged(uint32_t nowMs, uint8_t settingID);
 bool processLegacySettings(::MapRenderSettings &settings, uint32_t nowMs);

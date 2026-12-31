@@ -18,6 +18,15 @@ window patterns and label defaults of Balanced. The choice does not change
 saved settings or require an app update. The tree data is local to Orchard
 Road, so maps outside that area show no added trees.
 
+On supported firmware, open a Map or Map + Navigation screen in the app
+and choose **Map Content → 3D Map Details**. It starts on for new and existing
+screens. Each screen keeps its own choice, including duplicate screens.
+Turning it off skips mapped trees and the building coverage mask, and draws
+the route in the foreground. On production AMOLED this gives the Balanced
+look. Windows, road widths, label settings, building limits and the separate
+3D Buildings control stay as they were. Full also keeps its road outlines.
+Nearby and e-paper screens do not offer the switch.
+
 An explicit `MAP_VISUAL_DETAIL` overrides the board default. Use
 `MAP_VISUAL_DAY=1` for the day palette in any style except Classic.
 Remote Debug's design replay profiles keep Full and their own day or night

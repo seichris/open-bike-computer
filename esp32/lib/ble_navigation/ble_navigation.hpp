@@ -149,6 +149,7 @@ struct ScreenMapRenderSettings {
   uint8_t labelTextSize = map_profile_protocol::DEFAULT_LABEL_TEXT_SIZE;
   uint8_t labelOrientation =
       map_profile_protocol::DEFAULT_LABEL_ORIENTATION;
+  bool show3DDetails = true;
 };
 
 struct MapRenderSettings {

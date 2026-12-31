@@ -9,6 +9,19 @@ import Foundation
 import CoreLocation
 import MapKit
 
+// Only the screen configuration TLV plus the negotiated CAP2 flags describe
+// what this peer can decode. Replace the flags on each new connection.
+extension DeviceScreenConfigurationCapabilities {
+    mutating func applyMapFeatures(_ extendedFeatureFlags: UInt32) {
+        supportsMapNavigationStreetName = extendedFeatureFlags &
+            RideBLEGeneratedProtocolV1.extendedMapNavigationStreetNameFeature != 0
+        supportsMap3DDetails = extendedFeatureFlags &
+            RideBLEGeneratedProtocolV1.extendedMap3DDetailsFeature != 0
+        supportsMapNavigationGuidanceSize = extendedFeatureFlags &
+            RideBLEGeneratedProtocolV1.extendedMapNavigationGuidanceSizeFeature != 0
+    }
+}
+
 // Pointer identity can be visible while the renderer ACK is still pending.
 nonisolated enum MapActivationVisibilityPolicy {
     static func hidesActiveSelection(activeMapID: String, activeSessionID: String?,

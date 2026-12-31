@@ -920,6 +920,7 @@ static std::atomic<bool> transferControlApplying{false};
 struct PendingScreenConfigurationControl {
   Recipient source{};
   screen_configuration_protocol::MusicEdit music{};
+  bool supportsMapDetails = false;
   bool snapshotRequested = false;
   uint32_t snapshotRequestID = 0;
   bool uploadReady = false;
@@ -2919,15 +2920,22 @@ static void queueScreenActivationResult(
           screenActivationResultFrame.size()) != 0;
 }
 
+static bool supportsScreenMapDetails(uint8_t clientVersion, bool screens = true) {
+  return device_capabilities_protocol::supportsMap3DDetails(
+      clientVersion, screens, map_visual_style::kSupports3DDetails);
+}
+
 static bool beginScreenConfigurationSnapshot(uint32_t requestID) {
   if (screenConfigurationSnapshotActive.load(std::memory_order_acquire) ||
       requestID == 0)
     return false;
   const auto &snapshot = screen_configuration::activeSnapshot();
+  const auto owner = ownerLink();
   const std::size_t length = screen_configuration_protocol::encodeDocument(
       snapshot.document, outgoingScreenConfiguration.document.data(),
-      outgoingScreenConfiguration.document.size());
-  const uint16_t peerMtu = ownerLink().mtu;
+      outgoingScreenConfiguration.document.size(),
+      supportsScreenMapDetails(owner.clientVersion));
+  const uint16_t peerMtu = owner.mtu;
   const std::size_t wireBytes = std::min<std::size_t>(
       kDeferredNotificationBytes, peerMtu >= 3 ? peerMtu - 3 : 0);
   const std::size_t overhead =
@@ -3052,6 +3060,7 @@ static void processPendingScreenConfiguration() {
     screen_configuration::resetTransferState();
   }
   screen_configuration_protocol::MusicEdit music{};
+  bool supportsMapDetails = false;
   uint32_t snapshotRequestID = 0;
   uint32_t uploadRequestID = 0;
   uint32_t baseRevision = 0;
@@ -3098,6 +3107,7 @@ static void processPendingScreenConfiguration() {
     } else if (pendingScreenConfiguration.uploadReady) {
       uploadRequestID = pendingScreenConfiguration.uploadRequestID;
       music = pendingScreenConfiguration.music;
+      supportsMapDetails = pendingScreenConfiguration.supportsMapDetails;
       baseRevision = pendingScreenConfiguration.baseRevision;
       documentLength = pendingScreenConfiguration.documentLength;
       std::memcpy(processingScreenConfigurationDocument.data(),
@@ -3162,7 +3172,8 @@ static void processPendingScreenConfiguration() {
   if (uploadRequestID != 0) {
     const auto outcome = screen_configuration::commit(
         uploadRequestID, baseRevision,
-        processingScreenConfigurationDocument.data(), documentLength, music);
+        processingScreenConfigurationDocument.data(), documentLength, music,
+        supportsMapDetails);
     screenCommitPending.store(false);
     if (outcome.published)
       applyDeviceScreenConfiguration();
@@ -6233,6 +6244,9 @@ static void notifyDeviceCapabilities(NimBLECharacteristic *pChar,
                                                 SCREEN_CONFIGURATION_FEATURE) != 0))
       extendedFeatureFlags |=
           ride_ble_protocol_generated::EXTENDED_MAP_NAVIGATION_STREET_NAME_FEATURE;
+    if (supportsScreenMapDetails(clientVersion,
+            (featureFlags & device_capabilities_protocol::SCREEN_CONFIGURATION_FEATURE) != 0))
+      extendedFeatureFlags |= ride_ble_protocol_generated::EXTENDED_MAP_3D_DETAILS_FEATURE;
     if (device_capabilities_protocol::supportsMapNavigationGuidanceSize(
             clientVersion, (featureFlags & device_capabilities_protocol::
                                                 SCREEN_CONFIGURATION_FEATURE) != 0))
@@ -9076,6 +9090,7 @@ public:
             screen_configuration::CommitResult::Busy;
       } else {
         screenCommitPending.store(true);
+        pendingScreenConfiguration.supportsMapDetails = supportsScreenMapDetails(source.clientVersion);
         pendingScreenConfiguration.music = {
             source.clientVersion >= device_capabilities_protocol::TWO_LINK_CLIENT_VERSION,
             music_bond::state() != music_bond::State::None};

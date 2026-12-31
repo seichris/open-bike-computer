@@ -513,6 +513,7 @@ private struct DeviceScreenInstanceEditorView: View {
                         controller.capabilities?.supportsMapNavigationStreetName == true,
                     supportsGuidanceSize:
                         controller.capabilities?.supportsMapNavigationGuidanceSize == true,
+                    supportsMap3DDetails: controller.capabilities?.supportsMap3DDetails == true,
                     supportsMapPois: bleManager.supportsMapPois,
                     poisAvailable: bleManager.supportsMapPois &&
                         bleManager.activeMapRendererFormat == 5 &&
@@ -677,6 +678,7 @@ private struct DeviceScreenMapProfileEditor: View {
     let supports3DTerrain: Bool
     let supportsStreetName: Bool
     let supportsGuidanceSize: Bool
+    let supportsMap3DDetails: Bool
     let supportsMapPois: Bool
     let poisAvailable: Bool
 
@@ -709,6 +711,12 @@ private struct DeviceScreenMapProfileEditor: View {
         }
 
         Section("Map Content") {
+            if supportsMap3DDetails && (type == .map || type == .mapPlusNavigation) {
+                Toggle(isOn: $profile.shows3DMapDetails) {
+                    Text("3D Map Details")
+                    Text("Show mapped trees and let the route pass behind buildings.")
+                }
+            }
             ForEach(visibilityOptions, id: \.1) { option in
                 Toggle(option.0, isOn: visibilityBinding(option.1))
             }

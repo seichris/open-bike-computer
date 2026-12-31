@@ -13868,8 +13868,12 @@ extension NavigationProtocolTests {
         assertEqual(DeviceBLEProtocol.rendererBenchmarkSampleCapabilityMask, 1 << 23, "CAP2 bit 23 advertises atomic renderer replay samples")
         assertEqual(DeviceBLEProtocol.watchGPSMotionEvidenceV1CapabilityMask, 1 << 25, "CAP2 bit 25 advertises Watch GPS motion evidence")
         assertEqual(DeviceBLEProtocol.rendererBenchmarkWindowPrefix, "RBW1", "ordinary renderer windows stay firmware-compatible")
-        assertEqual(DeviceBLEProtocol.deviceCapabilitiesVersion, 43,
-                    "capability version negotiates the device language after explicit leases and Music lifecycle")
+        assertEqual(DeviceBLEProtocol.deviceCapabilitiesVersion, 44,
+                    "capability version negotiates per-screen 3D Map Details")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedMap3DDetailsFeature, 1 << 15,
+                    "extended bit 15 advertises 3D Map Details")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedMap3DDetailsMinimumClientVersion, 44,
+                    "the opt-out is available to version 44 clients")
         assertEqual(RideBLEGeneratedProtocolV1.extendedExplicitLeaseFeature, 1 << 12,
                     "extended bit 12 advertises explicit owner leases")
         assertEqual(RideBLEGeneratedProtocolV1.extendedExplicitLeaseMinimumClientVersion, 41,
