@@ -63,6 +63,8 @@ def main():
         source += draw + draw_a8.replace("RouteOverlay::drawSnapshot(", "drawSnapshot(")
         if "LiveRouteCache::prepare(" in body:
             source += "#define HAVE_ROUTE_CACHE 1\n"
+        if "void LiveRouteCache::draw(map_surface::Rgb565A8Surface surface, bool" in body:
+            source += "#define HAVE_SMOOTH_ROUTE_CACHE 1\n"
         source += "constexpr double speed = %s;\n" % fixture["nominalSpeedMetersPerSecond"]
         source += "const GeoPoint locations[] = {" + ",".join("{%d,%d}" % p for p in points) + "};\n"
         (temp / "extracted.hpp").write_text(source)
