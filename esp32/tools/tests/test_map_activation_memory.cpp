@@ -4,6 +4,7 @@
 // lets an activation allocate no more than kActivationBudget and gives it the
 // smallest and nearly the largest blocks the format allows.
 #include "../../lib/map_transfer/map_transfer.hpp"
+#include "../../lib/map_transfer/map_selection_anchor.hpp"
 #include "../../lib/maps/src/mapBlockFormat.hpp"
 #include "../../lib/maps/src/mapBuildingPages.hpp"
 
@@ -292,6 +293,62 @@ private:
   std::string path_;
 };
 
+// A broken pointer can require a second pass over the very same inventory.
+// Recovery should need one parsed inventory at a time, plus fixed metadata.
+size_t selectionPeak(bool recover) {
+  TemporaryRoot root;
+  MapTransferInstaller installer(root.path());
+  const std::string device(32, 'a');
+  installer.setOperationDeviceID(device);
+  const std::string maps = root.path() + "/VECTMAP";
+  const std::string dir = maps + "/.maps/selection";
+  std::filesystem::create_directories(dir + "/+0000+0000");
+  const auto digest = [](const std::string &text) {
+    return map_transfer::sha256Hex(
+        reinterpret_cast<const uint8_t *>(text.data()), text.size());
+  };
+  const std::string payload = "12345678";
+  const auto hash = digest(payload);
+  constexpr size_t count = 512;
+  std::string text = R"({"schemaVersion":1,"mapId":"multi","files":[)";
+  for (size_t i = 0; i < count; ++i) {
+    const auto suffix = "/+0000+0000/" + std::to_string(i) + ".fmb";
+    CHECK(std::ofstream(dir + suffix, std::ios::binary) << payload);
+    if (i) text += ',';
+    text += R"({"path":"VECTMAP/multi)" + suffix +
+            R"(","bytes":8,"sha256":")" + hash + R"("})";
+  }
+  text += "]}";
+  const auto receipt = digest(text);
+  const std::string fields =
+      R"("mapId":"multi","sessionId":"selection","manifestReceipt":")" +
+      receipt + R"(","signedManifestReceipt":")" + digest("signed:" + receipt) + "\"";
+  const auto selection = "{" + fields + R"(,"root":"/VECTMAP/.maps/selection"})";
+  CHECK(std::ofstream(dir + "/.manifest.json") << text);
+  CHECK(std::ofstream(dir + "/.verified.sha256") << receipt);
+  CHECK(std::ofstream(dir + "/.ready") << "{" << fields <<
+        R"(,"protocolVersion":2,"streamFormatVersion":1,"validationVersion":1,)" <<
+        R"("fileCount":)" << count << R"(,"payloadBytes":)" << count * payload.size() << "}");
+  CHECK(std::ofstream(dir + "/.activation-consumed") << "{" << fields << R"(,"operationID":""})");
+  CHECK(std::ofstream(maps + "/.selection-anchor-0") <<
+        map_transfer::selection_anchor::encode({1, device, "", selection}));
+  CHECK(std::ofstream(maps + "/active-map.json") << (recover ? "{broken" : selection));
+
+  const auto before = liveBytes;
+  peakBytes = before;
+  map_transfer::ActiveMapSelection selected;
+  CHECK(installer.selectInstalledMap("selection", receipt, true, &selected).ok);
+  CHECK(selected.sessionId == "selection");
+  return peakBytes - before;
+}
+
+void testSelectionPeak() {
+  const size_t healthy = selectionPeak(false);
+  const size_t recovery = selectionPeak(true);
+  std::printf("selection peak %zu, pointer recovery peak %zu\n", healthy, recovery);
+  CHECK(recovery <= healthy + 32 * 1024);
+}
+
 struct StagedMap {
   TemporaryRoot root;
   MapTransferInstaller installer{root.path()};
@@ -426,6 +483,7 @@ void testMemoryDoesNotDependOnBuildingPages() {
 
 int main() {
   testManifestPeak();
+  testSelectionPeak();
   testMemoryDoesNotDependOnTheMap();
   testBrokenContractsAreStillRefused();
 #if MAP_BUILDING_PAGES_RUNTIME_ENABLED

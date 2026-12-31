@@ -3150,6 +3150,8 @@ InstallStatus MapTransferInstaller::recoverStreamActivationTransaction(
   const RootCheck payloadCheck =
       metadataMatches ? checkStreamPayload(root, installedManifest)
                       : RootCheck::MissingOrInvalid;
+  // Predecessor verification can read a second large manifest.
+  std::vector<ManifestFile>().swap(installedManifest.files);
   if (payloadCheck == RootCheck::IoError) {
     if (!allowSustainedRollback ||
         !noteSustainedReadFailure(ReadFailureKind::TransactionNewPayload, root,
@@ -5271,13 +5273,24 @@ InstallStatus MapTransferInstaller::recordContentsCheck(const InstalledMap &map,
   return fail("library_selection", "map selection could not be recorded");
 }
 
+// Recovery, contents verification and pointer reconciliation can each parse
+// another manifest. Keep only the metadata needed to switch after this read.
+InstallStatus MapTransferInstaller::readSelectionTarget(
+    const std::string &sessionId, InstalledMap &map, MapTargetMetadata &target) const {
+  const auto manifest = makeActivationWorkspace<MapManifest>();
+  auto status = readCompleteMap(sessionId, map, *manifest);
+  if (status.ok)
+    target = targetMetadata(*manifest);
+  return status;
+}
+
 InstallStatus MapTransferInstaller::selectInstalledMap(
     const std::string &sessionId, const std::string &receipt, bool contentsProven,
     ActiveMapSelection *selected) const {
   if (hasInterruptedActivation()) return fail("library_busy", "map activation needs recovery");
-  struct Workspace { InstalledMap map; ActiveMapSelection previous; MapManifest manifest; };
+  struct Workspace { InstalledMap map; ActiveMapSelection previous; MapTargetMetadata target; };
   const auto w = makeActivationWorkspace<Workspace>();
-  auto status = readCompleteMap(sessionId, w->map, w->manifest);
+  auto status = readSelectionTarget(sessionId, w->map, w->target);
   if (!status.ok) return status;
   if (receipt != w->map.manifestReceipt) return fail("library_identity", "map version changed");
   status = readActiveMap(w->previous);
@@ -5305,7 +5318,7 @@ InstallStatus MapTransferInstaller::selectInstalledMap(
   // Before the pointer moves, so that no power cut can lose what is owed.
   status = recordContentsCheck(w->map, contentsProven);
   if (!status.ok) return status;
-  status = switchToInstalledMap(w->map, w->manifest, w->previous);
+  status = switchToInstalledMap(w->map, std::move(w->target), w->previous);
   if (status.ok && selected) *selected = std::move(w->previous);
   return status;
 }
@@ -5317,36 +5330,31 @@ InstallStatus MapTransferInstaller::leaveDamagedMap(
   if (!status.ok) return status;
   // An earlier attempt moved the pointer but could not report it.
   if (shown.sessionId != sessionId) return {true, "selected", ""};
-  struct Workspace { InstalledMap map; ActiveMapSelection target; MapManifest manifest; };
+  struct Workspace { InstalledMap map; ActiveMapSelection target; MapTargetMetadata metadata; };
   const auto w = makeActivationWorkspace<Workspace>();
   auto &target = w->target;
   target.mapId = shown.previousMapId; target.sessionId = shown.previousSessionId;
   target.root = shown.previousRoot; target.target = shown.previousTarget;
   target.manifestReceipt = shown.previousManifestReceipt;
   target.signedManifestReceipt = shown.previousSignedManifestReceipt;
-  if (!canReturnTo(target) || !readCompleteMap(target.sessionId, w->map, w->manifest).ok ||
+  if (!canReturnTo(target) || !readSelectionTarget(target.sessionId, w->map, w->metadata).ok ||
       w->map.mapId != target.mapId)
     return fail("library_no_fallback", "no intact map to go back to");
   status = recordContentsCheck(w->map, false);
   if (!status.ok) return status;
   // The damaged map becomes the previous one. If the renderer refuses the
   // other map, its rollback names what is still on screen.
-  return switchToInstalledMap(w->map, w->manifest, shown);
+  return switchToInstalledMap(w->map, std::move(w->metadata), shown);
 }
 
 InstallStatus MapTransferInstaller::switchToInstalledMap(
-    const InstalledMap &map, const MapManifest &manifest,
+    const InstalledMap &map, MapTargetMetadata &&target,
     ActiveMapSelection &selection) const {
-  // The metadata is built in place, off this task's small stack.
-  struct Workspace {
-    explicit Workspace(const MapManifest &source) : target(targetMetadata(source)) {}
-    MapTargetMetadata target;
-    ActiveMapSelection next, actual;
-  };
-  const auto w = makeActivationWorkspace<Workspace>(manifest);
+  struct Workspace { ActiveMapSelection next, actual; };
+  const auto w = makeActivationWorkspace<Workspace>();
   auto &next = w->next;
   next.mapId = map.mapId; next.sessionId = map.sessionId; next.root = map.root;
-  next.target = std::move(w->target);
+  next.target = std::move(target);
   if (!map.signedManifestReceipt.empty()) {
     next.manifestReceipt = map.manifestReceipt; next.signedManifestReceipt = map.signedManifestReceipt;
   }
