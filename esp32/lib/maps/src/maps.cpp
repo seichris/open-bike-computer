@@ -7958,6 +7958,9 @@ void Maps::renderLiveForeground() {
       3.14159265358979323846 / 180.0;
   const uint8_t routeLineWidth = static_cast<uint8_t>(std::min<int>(
       48, std::max<int>(1, currentMapStyleSettings().routeLineWidth)));
+  const bool smooth =
+      mapVisualStyle(visibleRenderResult.tuningProfile,
+                     currentMapStyleSettings().show3DDetails).occludedRoute();
   uint64_t presentationSignature = 1469598103934665603ULL;
   presentationSignature =
       fnvMix64(presentationSignature, route.revision);
@@ -7980,6 +7983,9 @@ void Maps::renderLiveForeground() {
   presentationSignature = fnvMix64(presentationSignature, height);
   presentationSignature =
       fnvMix64(presentationSignature, routeLineWidth);
+  // The frame sequence identifies the immutable coverage mask and crop.
+  // Viewport shifts above move the mask. Style can change between frames.
+  presentationSignature = fnvMix64(presentationSignature, smooth);
   if (viewOwnsPlacement) {
     presentationSignature =
         fnvMix64(presentationSignature, doubleBits(view.placement.scale));
@@ -8034,13 +8040,10 @@ void Maps::renderLiveForeground() {
   }
   // The framebuffer and this bounded external-BSS workspace belong to the
   // UI task. Terrain may subdivide a segment. Preserve its direct drawing
-  // path, as well as composited reference tracks, gestures and smooth edges.
+  // path, as well as composited reference tracks and gestures.
   static BICINO_TASK_DATA LiveRouteCache cache;
-  const bool smooth =
-      mapVisualStyle(visibleRenderResult.tuningProfile,
-                     currentMapStyleSettings().show3DDetails).occludedRoute();
   auto action = LiveRouteCache::Action::Direct;
-  if (!board::display::monochrome && !smooth && !viewOwnsPlacement) {
+  if (!board::display::monochrome && !viewOwnsPlacement) {
     const bool canvasValid = lastForegroundPresentationSignature != 0 &&
         !lv_obj_has_flag(canvasForeground, LV_OBJ_FLAG_HIDDEN);
     action = cache.prepare(route, visibleProjection, routeLineWidth, presented,
@@ -8087,7 +8090,7 @@ void Maps::renderLiveForeground() {
                  static_cast<int>(stableViewportShift.y)};
   }
   if (action == LiveRouteCache::Action::Paint)
-    cache.draw(surface);
+    cache.draw(surface, smooth, occlusion);
   else
     RouteOverlay::drawSnapshot(route, surface, visibleProjection, routeLineWidth,
                                &presented, &presentation, smooth, occlusion);
