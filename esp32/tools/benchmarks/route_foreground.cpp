@@ -11,7 +11,7 @@
 #include "gui/src/guiLayout.hpp"
 #include "maps/src/mapPresentation.hpp"
 #include "maps/src/mapRouteGeometry.hpp"
-#include "maps/src/mapDesignReplay.hpp"
+#include "maps/src/mapDetailRaster.hpp"
 #include "maps/src/map_projection.hpp"
 #include "route_overlay/navigation_visual_style.hpp"
 #include "utils/src/line_rasterizer.hpp"

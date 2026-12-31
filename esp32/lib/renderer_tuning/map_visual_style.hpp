@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "../board/board_map.hpp"
 #include "renderer_tuning.hpp"
 
 // How much map styling a firmware image draws, and with which palette. The
@@ -14,23 +15,12 @@
 //               smooth route that passes behind buildings
 //   3 Balanced  Enhanced plus windows and solid streets sized by road class
 //   4 Balanced with depth and trees   solid streets, occluded route, mapped trees
-#ifndef MAP_VISUAL_DETAIL
-#if defined(WAVESHARE_AMOLED_175) || defined(WAVESHARE_AMOLED_206)
-#define MAP_VISUAL_DETAIL 4
-#else
-#define MAP_VISUAL_DETAIL 0
-#endif
-#endif
 #ifndef MAP_VISUAL_DAY
 #define MAP_VISUAL_DAY 0
 #endif
 
-static_assert(MAP_VISUAL_DETAIL >= 0 && MAP_VISUAL_DETAIL <= 4,
-              "MAP_VISUAL_DETAIL must identify a supported map style (0 to 4)");
 static_assert(MAP_VISUAL_DAY == 0 || MAP_VISUAL_DAY == 1,
               "MAP_VISUAL_DAY is 0 (night) or 1 (day)");
-static_assert(MAP_VISUAL_DETAIL != 0 || MAP_VISUAL_DAY == 0,
-              "Classic has no day palette");
 
 namespace map_visual_style {
 
@@ -70,7 +60,17 @@ struct Style {
   constexpr bool denserLabelDefaults() const { return detail == Detail::Full; }
 };
 
-constexpr Style kBuildStyle{static_cast<Detail>(MAP_VISUAL_DETAIL),
+#ifdef MAP_VISUAL_DETAIL
+static_assert(MAP_VISUAL_DETAIL >= 0 && MAP_VISUAL_DETAIL <= 4,
+              "MAP_VISUAL_DETAIL must identify a supported map style (0 to 4)");
+constexpr Detail kBuildDetail = static_cast<Detail>(MAP_VISUAL_DETAIL);
+#else
+constexpr Detail kBuildDetail =
+    board::maps::colorDisplay ? Detail::BalancedWithDepth : Detail::Classic;
+#endif
+static_assert(kBuildDetail != Detail::Classic || MAP_VISUAL_DAY == 0,
+              "Classic has no day palette");
+constexpr Style kBuildStyle{kBuildDetail,
                             MAP_VISUAL_DAY ? Theme::Day : Theme::Night};
 
 // The design replay profiles keep their full look in the builds that contain
