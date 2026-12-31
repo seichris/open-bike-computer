@@ -3272,11 +3272,15 @@ InstallStatus MapTransferInstaller::recoverStreamActivationTransaction(
   }
   auto &active = workspace->active;
   InstallStatus activeStatus = readActiveMap(active);
-  if (activeStatus.code == "active_read")
+  const bool unreadable = activeStatus.code == "active_read";
+  if (unreadable &&
+      (!allowSustainedRollback || !ready.operationID.empty() ||
+       !noteSustainedReadFailure(ReadFailureKind::ActivePointer,
+                                 kActiveMapFile, lastReadError)))
     return activeStatus;
   if (!activeStatus.ok &&
       (activeStatus.code == "active_invalid" ||
-       (activeStatus.code == "active_missing" && !previousRoot.empty()))) {
+       ((unreadable || activeStatus.code == "active_missing") && !previousRoot.empty()))) {
     // A pointer that was accepted by the filesystem but cannot be read back
     // must not strand the previous, verified map. Keep the journal intact if
     // rollback cannot be proved or written, so a later recovery can retry.
@@ -3290,6 +3294,12 @@ InstallStatus MapTransferInstaller::recoverStreamActivationTransaction(
     if (previousCheck != RootCheck::Ready) {
       return fail("stream_transaction_recovery",
                   "invalid active pointer and no verified previous map");
+    }
+    if (unreadable) {
+      if (!quarantineUnreadableFileByRename(joinPath(storageRoot_, kActiveMapFile)))
+        return fail("stream_transaction_recovery",
+                    "could not preserve unreadable active map metadata");
+      clearSustainedReadFailure(ReadFailureKind::ActivePointer, kActiveMapFile);
     }
     auto &rollback = workspace->rollback;
     rollback.mapId = previousMapId;
@@ -3313,6 +3323,15 @@ InstallStatus MapTransferInstaller::recoverStreamActivationTransaction(
                                    "restored previous map after invalid pointer"}
                    : fail("stream_transaction_cleanup",
                           "restored previous map but could not clean transaction");
+  }
+  // First install with no predecessor. The payload passed verification above.
+  // Preserve the damaged pointer, then resume exactly as after a missing file.
+  if (unreadable) {
+    if (!quarantineUnreadableFileByRename(joinPath(storageRoot_, kActiveMapFile)))
+      return fail("stream_transaction_recovery",
+                  "could not preserve unreadable active map metadata");
+    clearSustainedReadFailure(ReadFailureKind::ActivePointer, kActiveMapFile);
+    activeStatus = fail("active_missing", "active map metadata was quarantined");
   }
   if (!previousRoot.empty() && targetMetadataEmpty(selected.previousTarget) &&
       activeStatus.ok) {
@@ -3712,24 +3731,34 @@ InstallStatus MapTransferInstaller::recoverActiveSelection() const {
     clearSustainedReadFailure(ReadFailureKind::ActivePointer, kActiveMapFile);
   }
 
+  // These attempts belong to this selection. A subsequent incident involving
+  // the same roots must get its own retries after a successful restore.
+  const auto restored = [this](InstallStatus result) {
+    if (result.ok)
+      clearRootRecoveryFailures();
+    return result;
+  };
   if (backupSupersedesAnchor)
-    return restoreActiveMapBackup(activePath, activeBackup, backup);
+    return restored(restoreActiveMapBackup(activePath, activeBackup, backup));
 
   if (anchorEval.verifiedHighestSequence > 0) {
     if (quarantineUnreadableBackup &&
         !quarantineUnreadableFileByRename(activeBackup))
       return fail("active_recovery",
                   "could not preserve unreadable active map backup");
-    return commitSelectionAnchor(anchorEval.verifiedSelectionText);
+    return restored(commitSelectionAnchor(anchorEval.verifiedSelectionText));
   }
 
   if (backupCandidateReady)
-    return restoreActiveMapBackup(activePath, activeBackup, backup);
+    return restored(restoreActiveMapBackup(activePath, activeBackup, backup));
 
   if (quarantineUnreadableBackup) {
     if (!quarantineUnreadableFileByRename(activeBackup))
       return fail("active_recovery",
                   "could not preserve unreadable active map backup");
+    clearSustainedReadFailure(ReadFailureKind::ActiveBackup, activeBackup);
+    if (!backupSelected.root.empty())
+      clearSustainedReadFailure(ReadFailureKind::ActiveBackup, backupSelected.root);
   }
 
   if (unreadablePrimary) {
@@ -6882,7 +6911,7 @@ void MapTransferInstaller::clearSustainedReadFailure(
 
 // Each store has one selection and one activation journal. End their retry
 // streaks only after recovery commits, even if a later install reuses the ID.
-// Anchor and metadata reads have separate lifetimes and retry policies.
+// Include roots reached through backups or anchors in the same incident.
 void MapTransferInstaller::clearRootRecoveryFailures() const {
   auto &table = sustainedReadFailureTable();
   std::lock_guard<std::mutex> lock(table.mutex);
@@ -6891,7 +6920,8 @@ void MapTransferInstaller::clearRootRecoveryFailures() const {
       continue;
     const auto kind = static_cast<ReadFailureKind>(entry.kind);
     if (kind == ReadFailureKind::ActiveRoot || kind == ReadFailureKind::RollbackRoot ||
-        kind == ReadFailureKind::TransactionNewPayload)
+        kind == ReadFailureKind::TransactionNewPayload ||
+        kind == ReadFailureKind::ActiveBackup || kind == ReadFailureKind::AnchorTarget)
       entry = {};
   }
 }

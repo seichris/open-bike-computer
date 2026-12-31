@@ -3856,6 +3856,43 @@ static void testUnreadablePredecessorOfDamagedSelection() {
   }
 }
 
+static void testReadyStreamUnreadablePointer() {
+  for (bool operation : {false, true}) {
+    for (bool previous : {false, true}) {
+      const auto root = tempRoot();
+      const auto a = buildReadyStreamFixture(root, "current", "map-a", 1);
+      const auto b = buildReadyStreamFixture(root, "previous", "map-b", 2);
+      const auto pointer = root + "/VECTMAP/active-map.json";
+      const auto journal = root + "/VECTMAP/.activation-transaction.json";
+      const auto selection = previous ? selectionWithPrevious(a, b) : a.selectionJson;
+      const std::string op = operation ? "\"operationID\":\"" + std::string(32, 'f') + "\"," : "";
+      const auto transaction = "{\"protocolVersion\":2,\"phase\":\"ready\"," + op +
+                               selection.substr(1);
+      writeFile(pointer, selection);
+      writeFile(journal, transaction);
+      assert(::unlink((root + a.root + "/.activation-consumed").c_str()) == 0);
+      for (int attempt = 1; attempt <= 3; ++attempt) {
+        StorageFaultInstaller boot(root);
+        boot.setOperationDeviceID(std::string(32, 'a'));
+        boot.armStatFault("/active-map.json", 1);
+        const auto result = boot.recoverInterruptedActivation();
+        if (operation || attempt < 3) {
+          assert(!result.ok && result.code == "active_read");
+          assert(readFile(journal) == transaction && readFile(pointer) == selection);
+          assert(!exists(pointer + ".unreadable-0"));
+        } else {
+          assert(result.ok && !exists(journal));
+          assert(readFile(pointer + ".unreadable-0") == selection);
+          ActiveMapSelection restored;
+          assert(boot.readActiveMap(restored).ok);
+          assert(restored.sessionId == (previous ? b.sessionId : a.sessionId));
+          assert(boot.recoverInterruptedActivation().ok);
+        }
+      }
+    }
+  }
+}
+
 static void testBrokenStreamWithUnreadablePredecessor() {
   for (bool operation : {false, true}) {
     const auto root = tempRoot();
@@ -3884,6 +3921,37 @@ static void testBrokenStreamWithUnreadablePredecessor() {
         assert(readFile(journal + ".unreadable-0") == transaction);
         assert(readFile(root + "/VECTMAP/.unreadable-maps/current-0/+0000+0000/0.fmb") ==
                "broken");
+      }
+    }
+  }
+}
+
+static void testBackupAndAnchorRetriesAfterRecovery() {
+  namespace anchor = map_transfer::selection_anchor;
+  for (bool useAnchor : {false, true}) {
+    const auto root = tempRoot();
+    const std::string device(32, 'a');
+    const auto a = buildReadyStreamFixture(root, "first", "map-a", 1);
+    const auto b = buildReadyStreamFixture(root, "second", "map-b", 2);
+    const auto pointer = root + "/VECTMAP/active-map.json";
+    const auto backup = useAnchor ? b.selectionJson : a.selectionJson;
+    if (useAnchor)
+      writeFile(root + "/VECTMAP/.selection-anchor-0",
+                anchor::encode({1, device, "", a.selectionJson}));
+    for (int incident = 0; incident < 2; ++incident) {
+      writeFile(pointer, "{invalid");
+      writeFile(pointer + ".bak", backup);
+      for (int attempt = 1; attempt <= 3; ++attempt) {
+        StorageFaultInstaller boot(root);
+        boot.setOperationDeviceID(device);
+        boot.armStatFault(a.root, 10);
+        const auto result = boot.recoverInterruptedActivation();
+        if (attempt < 3) {
+          assert(!result.ok && result.code == (useAnchor ? "selection_anchor_read" : "active_read"));
+          assert(readFile(pointer) == "{invalid" && readFile(pointer + ".bak") == backup);
+        } else {
+          assert(result.ok && result.code == "recovered_rollback");
+        }
       }
     }
   }
@@ -4649,7 +4717,9 @@ int main() {
   testIndependentAnchorRetries();
   testUnavailablePredecessorRecovery();
   testUnreadablePredecessorOfDamagedSelection();
+  testReadyStreamUnreadablePointer();
   testBrokenStreamWithUnreadablePredecessor();
+  testBackupAndAnchorRetriesAfterRecovery();
   testNewRecoveryIncidentGetsFreshRetries();
   testInterruptedInstallWithoutUsablePredecessor();
   testLowDmaReadFailuresAndQuarantineCapacity();

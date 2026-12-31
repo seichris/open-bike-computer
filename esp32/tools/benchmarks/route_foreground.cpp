@@ -11,7 +11,11 @@
 #include "gui/src/guiLayout.hpp"
 #include "maps/src/mapPresentation.hpp"
 #include "maps/src/mapRouteGeometry.hpp"
+#if __has_include("maps/src/mapDetailRaster.hpp")
 #include "maps/src/mapDetailRaster.hpp"
+#else
+#include "maps/src/mapDesignReplay.hpp"
+#endif
 #include "maps/src/map_projection.hpp"
 #include "route_overlay/navigation_visual_style.hpp"
 #include "utils/src/line_rasterizer.hpp"
@@ -20,7 +24,7 @@ static uint64_t conversions = 0;
 
 using Mode = map_projection::Mode;
 void replay(unsigned interval, bool shift, Mode mode, uint16_t window,
-            uint8_t zoom = 3) {
+            uint8_t zoom = 3, bool smooth = false, bool covered = false) {
   constexpr int w = board::display::width, h = board::display::height;
   constexpr int gutter = board::display::round ? 64 : 96;
   constexpr size_t n = std::size(locations);
@@ -37,6 +41,19 @@ void replay(unsigned interval, bool shift, Mode mode, uint16_t window,
   std::vector<uint8_t> trialAlpha(w * h);
   map_surface::Rgb565A8Surface trial{
       trialColor.data(), trialAlpha.data(), w, h, w, w};
+  // A building edge intersects the live route as the viewport moves.
+  map_building_coverage::Mask<> mask({0, 0, w + 2 * gutter, h + 2 * gutter});
+  const int center = w / 2 + gutter;
+  if (covered)
+    for (int y = 0; y < h + 2 * gutter; ++y)
+      mask.paintSpan(y, center - 50, center, true);
+#if defined(HAVE_SMOOTH_ROUTE_CACHE)
+  const bool useCache = true;
+#elif defined(HAVE_ROUTE_CACHE)
+  const bool useCache = !smooth;
+#else
+  const bool useCache = false;
+#endif
   for (size_t i = 0; i < n; ++i) {
     RouteSnapshot route;
     route.count = window;
@@ -99,31 +116,41 @@ void replay(unsigned interval, bool shift, Mode mode, uint16_t window,
       transform.inputPivotY = cfg.anchorY;
       transform.outputPivotX = cfg.anchorX - gutter + offset.x;
       transform.outputPivotY = cfg.anchorY - gutter + offset.y;
+      map_building_coverage::RouteOcclusion occlusion{};
+      if (covered)
+        occlusion = {mask.view(), gutter, int(offset.x), int(offset.y)};
       conversions = 0;
       const auto begin = std::chrono::steady_clock::now();
 #ifdef HAVE_ROUTE_CACHE
-      const auto action = cache.prepare(route, projection, 15, rider, transform,
-                                        route.revision, hadDraw && !moved);
-      assert(action != LiveRouteCache::Action::Direct);
-      if (!hadDraw || moved)
-        assert(action == LiveRouteCache::Action::Paint);
-      if (action == LiveRouteCache::Action::Paint) {
+      if (useCache) {
+        const auto action = cache.prepare(route, projection, 15, rider, transform,
+                                          route.revision, hadDraw && !moved);
+        assert(action != LiveRouteCache::Action::Direct);
+        if (!hadDraw || moved)
+          assert(action == LiveRouteCache::Action::Paint);
+        if (action == LiveRouteCache::Action::Paint) {
+          ++draws;
+          surface.clearAlpha();
+#ifdef HAVE_SMOOTH_ROUTE_CACHE
+          cache.draw(surface, smooth, occlusion);
+#else
+          cache.draw(surface);
+#endif
+        }
+      } else
+#endif
+      {
         ++draws;
         surface.clearAlpha();
-        cache.draw(surface);
+        drawSnapshot(route, surface, projection, 15, &rider, &transform, smooth,
+                     occlusion);
       }
-#else
-      ++draws;
-      surface.clearAlpha();
-      drawSnapshot(route, surface, projection, 15, &rider, &transform, false,
-                   {});
-#endif
       elapsed += std::chrono::duration_cast<std::chrono::nanoseconds>(
                      std::chrono::steady_clock::now() - begin)
                      .count();
       calls += conversions;
       trial.clearAlpha();
-      drawSnapshot(route, trial, projection, 15, &rider, &transform, false, {});
+      drawSnapshot(route, trial, projection, 15, &rider, &transform, smooth, occlusion);
       assert(color == trialColor && alpha == trialAlpha);
       assert(std::find(alpha.begin(), alpha.end(), 255) != alpha.end());
       previous = rider;
@@ -131,13 +158,15 @@ void replay(unsigned interval, bool shift, Mode mode, uint16_t window,
       hadDraw = true;
     }
   }
-#ifdef HAVE_ROUTE_CACHE
-  assert(calls == window * n);
-  if (zoom == 3 && interval == 30)
-    assert(draws < samples / 3);
-#else
-  assert(draws == samples);
-#endif
+  if (useCache) {
+    assert(calls == window * n);
+    if (zoom == 3 && interval == 30)
+      assert(draws < samples / 3);
+  } else {
+    assert(draws == samples);
+  }
+  if (smooth)
+    printf("smooth mask=%d ", covered);
   printf("%s %s %s points=%u zoom=%u interval_ms=%u samples=%zu draws=%zu "
          "conversions=%llu clear_bytes=%llu host_us=%llu\n",
          board::identity::target,
@@ -175,7 +204,11 @@ void checkInvalidation() {
         cache.prepare(route, projection, 15, rider, transform, scene, valid, hasTrack);
     if (action == Action::Paint) {
       layer.clearAlpha();
+#ifdef HAVE_SMOOTH_ROUTE_CACHE
+      cache.draw(layer, false, {});
+#else
       cache.draw(layer);
+#endif
     }
     return action;
   };
@@ -206,6 +239,9 @@ int main(int argc, char **) {
 #ifdef HAVE_ROUTE_CACHE
   checkInvalidation();
 #endif
+  for (bool covered : {false, true})
+    replay(30, board::display::navigationMapMotion, Mode::Flat, 30, 3, true,
+           covered);
   if (argc == 1) {
     replay(30, false, Mode::Flat, 30);
     return 0;

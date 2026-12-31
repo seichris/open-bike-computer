@@ -1745,6 +1745,7 @@ static void showMainTile(tileName tile) {
   if (tile != NEARBY) nearby_screen::hideNearbyScreen();
 #endif
 
+  const bool leavingMap = isMapBackedTile(activeTile) && !isMapBackedTile(tile);
   activeTile = tile;
   canScrollMap = tile == MAP || tile == NEARBY;
   if (tile != MAP && tile != NEARBY) {
@@ -1814,7 +1815,12 @@ static void showMainTile(tileName tile) {
     mapTileTransitionStartedMs = 0;
     mapTileTransitionUsedRenderAhead = false;
     lv_obj_add_flag(mapTile, LV_OBJ_FLAG_HIDDEN);
-    mapView.releaseRouteCoverageOnScreenExit();
+    // A non-map tile may already have queued a mask-free frame for the next
+    // map. Keep that job and its pending flag together across non-map tiles.
+    if (leavingMap) {
+      mapView.releaseRouteCoverageOnScreenExit();
+      mapRenderAheadPending = false;
+    }
     lv_obj_add_flag(navTile, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(rideStatsTile, LV_OBJ_FLAG_HIDDEN);
     if constexpr (screen_configuration_protocol::RIDE_GAUGES_ENABLED) {
