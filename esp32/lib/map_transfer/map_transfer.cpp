@@ -639,8 +639,8 @@ static bool safeLanguageTag(const std::string &value) {
 
 static bool isHexSha256(const std::string &value);
 
-static MapTargetMetadata targetMetadata(const MapManifest &manifest) {
-  MapTargetMetadata target;
+static void fillTargetMetadata(const MapManifest &manifest,
+                               MapTargetMetadata &target) {
   target.renderer = manifest.renderer;
   target.formatVersion = manifest.formatVersion;
   target.labelProfileVersion = manifest.labelProfileVersion;
@@ -651,6 +651,7 @@ static MapTargetMetadata targetMetadata(const MapManifest &manifest) {
   target.poiIndexProfileVersion = manifest.poiIndexProfileVersion;
   target.poiRecordCount = manifest.poiRecordCount;
   target.contoursIncluded = manifest.contoursIncluded;
+  target.poiIndexSha256.clear();
   for (const ManifestFile &file : manifest.files)
     if (file.path == std::string(kVectMapPrefix) + manifest.mapId +
                          "/assets/nearby-pois.fpi")
@@ -663,6 +664,11 @@ static MapTargetMetadata targetMetadata(const MapManifest &manifest) {
   target.contourNoDataMillionths = manifest.contourNoDataMillionths;
   target.topographySourcePolicySha256 =
       manifest.topographySourcePolicySha256;
+}
+
+static MapTargetMetadata targetMetadata(const MapManifest &manifest) {
+  MapTargetMetadata target;
+  fillTargetMetadata(manifest, target);
   return target;
 }
 
@@ -5280,7 +5286,7 @@ InstallStatus MapTransferInstaller::readSelectionTarget(
   const auto manifest = makeActivationWorkspace<MapManifest>();
   auto status = readCompleteMap(sessionId, map, *manifest);
   if (status.ok)
-    target = targetMetadata(*manifest);
+    fillTargetMetadata(*manifest, target);
   return status;
 }
 

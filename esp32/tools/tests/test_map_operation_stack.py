@@ -261,6 +261,8 @@ int main() {
                 (('finalizeOperation',), 1024),
                 (('readMapLibrary',), 768),
                 (('selectInstalledMap',), 1024),
+                # Keep the inventory reader free of by-value metadata temporaries.
+                (('readSelectionTarget',), 192),
                 (('switchToInstalledMap',), 512),
                 (('leaveDamagedMap',), 512),
                 (('resumeContentsCheck',), 768),
