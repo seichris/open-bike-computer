@@ -3704,24 +3704,34 @@ InstallStatus MapTransferInstaller::recoverActiveSelection() const {
     clearSustainedReadFailure(ReadFailureKind::ActivePointer, kActiveMapFile);
   }
 
+  // These attempts belong to this selection. A subsequent incident involving
+  // the same roots must get its own retries after a successful restore.
+  const auto restored = [this](InstallStatus result) {
+    if (result.ok)
+      clearRootRecoveryFailures();
+    return result;
+  };
   if (backupSupersedesAnchor)
-    return restoreActiveMapBackup(activePath, activeBackup, backup);
+    return restored(restoreActiveMapBackup(activePath, activeBackup, backup));
 
   if (anchorEval.verifiedHighestSequence > 0) {
     if (quarantineUnreadableBackup &&
         !quarantineUnreadableFileByRename(activeBackup))
       return fail("active_recovery",
                   "could not preserve unreadable active map backup");
-    return commitSelectionAnchor(anchorEval.verifiedSelectionText);
+    return restored(commitSelectionAnchor(anchorEval.verifiedSelectionText));
   }
 
   if (backupCandidateReady)
-    return restoreActiveMapBackup(activePath, activeBackup, backup);
+    return restored(restoreActiveMapBackup(activePath, activeBackup, backup));
 
   if (quarantineUnreadableBackup) {
     if (!quarantineUnreadableFileByRename(activeBackup))
       return fail("active_recovery",
                   "could not preserve unreadable active map backup");
+    clearSustainedReadFailure(ReadFailureKind::ActiveBackup, activeBackup);
+    if (!backupSelected.root.empty())
+      clearSustainedReadFailure(ReadFailureKind::ActiveBackup, backupSelected.root);
   }
 
   if (unreadablePrimary) {
@@ -6868,7 +6878,7 @@ void MapTransferInstaller::clearSustainedReadFailure(
 
 // Each store has one selection and one activation journal. End their retry
 // streaks only after recovery commits, even if a later install reuses the ID.
-// Anchor and metadata reads have separate lifetimes and retry policies.
+// Include roots reached through backups or anchors in the same incident.
 void MapTransferInstaller::clearRootRecoveryFailures() const {
   auto &table = sustainedReadFailureTable();
   std::lock_guard<std::mutex> lock(table.mutex);
@@ -6877,7 +6887,8 @@ void MapTransferInstaller::clearRootRecoveryFailures() const {
       continue;
     const auto kind = static_cast<ReadFailureKind>(entry.kind);
     if (kind == ReadFailureKind::ActiveRoot || kind == ReadFailureKind::RollbackRoot ||
-        kind == ReadFailureKind::TransactionNewPayload)
+        kind == ReadFailureKind::TransactionNewPayload ||
+        kind == ReadFailureKind::ActiveBackup || kind == ReadFailureKind::AnchorTarget)
       entry = {};
   }
 }
