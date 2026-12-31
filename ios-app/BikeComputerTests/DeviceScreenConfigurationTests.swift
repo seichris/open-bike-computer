@@ -153,6 +153,42 @@ func testDeviceScreenConfigurationCodecAndValidation() {
     )
     let newMap = DeviceScreenInstance.defaults(id: 1, type: .map)
     let newNavigation = DeviceScreenInstance.defaults(id: 2, type: .mapPlusNavigation)
+    do {
+        var peer = DeviceScreenConfigurationCapabilities.v1
+        peer.applyMapFeatures(RideBLEGeneratedProtocolV1.extendedMap3DDetailsFeature)
+        assert(peer.supportsMap3DDetails, "CAP2 advertises per-screen details")
+        let duplicate = DeviceScreenInstance.defaults(id: 3, type: .map)
+        let original = DeviceScreenConfigurationDocument(
+            defaultInstanceID: 1, instances: [newMap, newNavigation, duplicate]
+        )
+        let previous = try DeviceScreenConfigurationCodec.encode(original)
+        var edited = try DeviceScreenConfigurationCodec.decode(previous)
+        assert(edited.instances.allSatisfy { $0.mapProfile?.shows3DMapDetails == true },
+               "existing screen documents default to details on")
+        edited.instances[0].mapProfile?.shows3DMapDetails = false
+        edited.instances[1].mapProfile?.shows3DMapDetails = false
+        let bytes = try DeviceScreenConfigurationCodec.encode(edited)
+        assertEqual(bytes.count, previous.count, "details do not extend the payload")
+        let saved = try DeviceScreenConfigurationCodec.decode(bytes)
+        assertEqual(saved, edited, "both settings survive a round trip")
+        assertEqual(saved.instances[2], duplicate, "the second Map stays independent")
+        assertEqual(saved.instances[1].mapProfile?.buildings3DEnabled,
+                    newNavigation.mapProfile?.buildings3DEnabled, "3D Buildings is independent")
+        var nearbyProfile = DeviceScreenMapProfile()
+        nearbyProfile.shows3DMapDetails = false
+        assert(!nearbyProfile.isValid(for: .nearby), "Nearby cannot set map details")
+        peer.applyMapFeatures(0)
+        assert(!peer.supportsMap3DDetails, "reconnecting to older firmware hides the control")
+        assert((try? DeviceScreenConfigurationCodec.encode(saved, capabilities: peer)) == nil,
+               "never send the opt-out to older firmware")
+        assertEqual(saved.instances[0].mapProfile?.supported(by: peer), newMap.mapProfile,
+                    "an unsupported peer gets its original visibility mask")
+        edited.instances[0].mapProfile?.shows3DMapDetails = true
+        edited.instances[1].mapProfile?.shows3DMapDetails = true
+        assertEqual(edited, original, "restoring details leaves all other layers untouched")
+    } catch {
+        assert(false, "3D Map Details round trip failed: \(error)")
+    }
     assertEqual(newMap.mapProfile?.routeLineWidth, 15, "new Map route width")
     assertEqual(newMap.mapProfile?.zoomLevel, 3, "new Map zoom stays unchanged")
     assertEqual(newNavigation.mapProfile?.routeLineWidth, 15, "new Map + Navigation route width")
@@ -643,13 +679,16 @@ func testDeviceScreenConfigurationController() {
     assert(!controller.canSave, "an acknowledged draft is clean")
 
     edited.name = "Reconnect Draft"
+    edited.mapProfile?.shows3DMapDetails = false
     controller.update(instance: edited)
     controller.disconnect(deviceID: "device-a", generation: 10)
     batches.removeAll()
+    var previousFirmware = DeviceScreenConfigurationCapabilities.v1
+    previousFirmware.supportsMap3DDetails = false
     controller.connect(
         deviceID: "device-a",
         generation: 11,
-        capabilities: .v1,
+        capabilities: previousFirmware,
         maximumPlaintextWriteBytes: 40,
         sendFrames: { frames, sent, _ in
             batches.append(frames)
@@ -673,6 +712,8 @@ func testDeviceScreenConfigurationController() {
 
     batches.removeAll()
     controller.save()
+    assertEqual(controller.draft?.instances[0].mapProfile?.shows3DMapDetails, true,
+                "older firmware can still save the remaining draft edits")
     let conflictUpload = batches[0]
     let conflictRequestID = readUInt32LE(conflictUpload[0], offset: 4)
     controller.receive(

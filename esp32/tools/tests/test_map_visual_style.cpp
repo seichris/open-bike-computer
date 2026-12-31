@@ -66,6 +66,9 @@ void assertSelectionIsIndependentOfDebugging() {
        {Profile::Flat, Profile::Current, Profile::Medium, Profile::High}) {
     const auto style = map_visual_style::forProfile(profile);
     assert(style.detail == build.detail && style.theme == build.theme);
+    const auto off = map_visual_style::forProfile(profile, false);
+    assert(!off.mappedTrees() && !off.occludedRoute());
+    assert(off.theme == style.theme && off.facadeWindows() == style.facadeWindows());
   }
   for (const auto profile :
        {Profile::DesignNight, Profile::DesignDay, Profile::DesignNightReference,
@@ -95,6 +98,14 @@ void assertSelectionIsIndependentOfDebugging() {
     assert(style.mappedTrees() == (depth || full));
     assert(style.occludedRoute() == (depth || full));
     assert(style.denserLabelDefaults() == full);
+
+    const map_visual_style::Style off{detail, Theme::Night, false};
+    assert(!off.mappedTrees() && !off.occludedRoute());
+    assert(off.enhancedPalette() == style.enhancedPalette());
+    assert(off.facadeWindows() == style.facadeWindows());
+    assert(off.streetWidthsByClass() == style.streetWidthsByClass());
+    assert(off.outlinedStreets() == style.outlinedStreets());
+    assert(off.denserLabelDefaults() == style.denserLabelDefaults());
   }
 
   if (build.detail == Detail::BalancedWithDepth &&

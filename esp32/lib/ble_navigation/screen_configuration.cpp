@@ -108,6 +108,7 @@ void applyProfile(const MapProfile &source, ScreenMapRenderSettings &target) {
   target.visibilityMask =
       source.visibilityMask &
       map_profile_protocol::VISIBILITY_RENDER_FEATURE_MASK;
+  target.show3DDetails = source.shows3DMapDetails();
   target.labelDensity = source.labelDensity;
   target.labelLanguageMode = source.labelLanguageMode;
   target.labelTextSize = source.labelTextSize;
@@ -699,7 +700,8 @@ uint32_t contentChangeCount() { return contentChanges; }
 
 CommitOutcome commit(uint32_t requestID, uint32_t baseRevision,
                      const uint8_t *document, std::size_t length,
-                     screen_configuration_protocol::MusicEdit music) {
+                     screen_configuration_protocol::MusicEdit music,
+                     bool supportsMapDetails) {
   CommitOutcome outcome{};
   outcome.revision = active.revision;
   if (!ready || requestID == 0 || document == nullptr || length < 4) {
@@ -733,6 +735,22 @@ CommitOutcome commit(uint32_t requestID, uint32_t baseRevision,
   if (!music.allows(active.document, candidate)) {
     outcome.result = CommitResult::Unsupported;
     return outcome;
+  }
+
+  if (!supportsMapDetails) {
+    if (!preserveLegacyMapDetails(candidate, active.document)) {
+      outcome.result = CommitResult::Unsupported;
+      return outcome;
+    }
+    // Store the restored bits with a fresh CRC. Replay identity stays tied to
+    // the original upload, which is also the document the older app knows.
+    length = screen_configuration_protocol::encodeDocument(
+        candidate, documentBuffer.data(), documentBuffer.size());
+    if (!length) {
+      outcome.result = CommitResult::Malformed;
+      return outcome;
+    }
+    document = documentBuffer.data();
   }
 
   const uint32_t candidateRevision = nextRevision(active.revision);
@@ -786,7 +804,7 @@ CommitOutcome commit(uint32_t requestID, uint32_t baseRevision,
   // A legacy settings replay can commit a new revision with identical bytes.
   // Only a successful change to the document represents rider activity.
   if (!previousSlot.valid || previousSlot.documentLength != length ||
-      previousSlot.documentCRC != candidateCRC)
+      previousSlot.documentCRC != verified.documentCRC)
     ++contentChanges;
   active = {candidateRevision, candidate};
   activeSlot = nextSlot;

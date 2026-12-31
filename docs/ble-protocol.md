@@ -1635,6 +1635,20 @@ repeat InstanceCount times:
 DocumentCRC32: UInt32LE
 ```
 
+In SCV1 Map and Map + Navigation profiles, visibility bit `23` **disables**
+3D Map Details for that screen. Existing profiles have the bit clear and keep
+the firmware default. This flag is independent of 3D Buildings and terrain.
+Nearby and legacy global map settings do not use it. Profile lengths stay
+unchanged. Only send the bit when CAP2 extended bit `15` was negotiated.
+
+Firmware omits the bit from snapshots for older clients and computes the CRC
+over the bytes sent. When those clients save, firmware preserves the setting
+by instance ID and type, including across reorder. A new ID starts with details
+on. The acknowledgement and retry check use the uploaded CRC. Storage uses
+the CRC of the restored document. Before downgrading firmware to a version
+that rejects bit `23`, turn details on for all screens and save. Otherwise
+the old firmware may fall back to an earlier configuration or legacy defaults.
+
 Flag bit `0` means enabled; other flag bits are invalid. Navigation and Battery
 Status payloads contain only payload version `1`. Map, Nearby, and Map + Navigation
 payloads carry the complete independent map profile (detail, widths, zoom,
@@ -2004,7 +2018,10 @@ Version `41` requests extended bit `12`, explicit owner leases, and version
 [Explicit leases and Music](#explicit-leases-and-music)).
 Version `43` requires extended bit `14`, the device language (see
 [Device language](#device-language)).
-The current iPhone client negotiates version `43`; older direct Watch clients
+Version `44` requests optional extended bit `15` for per-screen 3D Map Details.
+A device advertises it when screen configuration and the selected AMOLED
+style support mapped trees and route occlusion. The current iPhone client
+negotiates version `44`. Older direct Watch clients
 remain valid at version `23`. Bit `23` remains the
 renderer replay capability and must never be interpreted as World Radio.
 
