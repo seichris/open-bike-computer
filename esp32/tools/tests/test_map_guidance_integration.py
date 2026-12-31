@@ -1137,6 +1137,13 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
     def test_non_map_screens_render_ahead_without_overwriting_ready_frame(self):
         show = function_body(MAIN_SCREEN_SOURCE, "static void showMainTile")
         self.assertIn("prepareNextMapScreenRenderAhead(tile);", show)
+        # Stats -> Speed -> Map with 3D details off keeps the same pending job.
+        self.assertLess(
+            show.index("const bool leavingMap = isMapBackedTile(activeTile) && !isMapBackedTile(tile)"),
+            show.index("activeTile = tile;"),
+        )
+        self.assertRegex(show, r"if \(leavingMap\) \{\s*mapView.releaseRouteCoverageOnScreenExit\(\);\s*mapRenderAheadPending = false;")
+        self.assertEqual(show.count("releaseRouteCoverageOnScreenExit()"), 1)
         self.assertLess(
             show.index("mapView.serviceRenderPipeline(nowMs)"),
             show.index("requestMapRender(map_render_policy::Reason::Screen)"),
