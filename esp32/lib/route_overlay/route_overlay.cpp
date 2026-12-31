@@ -392,6 +392,19 @@ static void drawOpaqueStroke(map_surface::Rgb565A8Surface surface,
       uint8_t{255}, lineWidth);
 }
 
+static void drawGuidanceStroke(
+    map_surface::Rgb565A8Surface surface, int16_t x1, int16_t y1, int16_t x2,
+    int16_t y2, uint8_t lineWidth, bool smoothEdges,
+    map_building_coverage::RouteOcclusion occlusion) {
+  if (smoothEdges) {
+    map_detail_raster::smoothRoute(surface, x1, y1, x2, y2, lineWidth,
+                                   navigation_visual_style::ROUTE_BLUE_RGB565,
+                                   occlusion);
+  } else {
+    drawOpaqueStroke(surface, x1, y1, x2, y2, lineWidth);
+  }
+}
+
 void RouteOverlay::drawSnapshot(
     const RouteSnapshot &snapshot, map_surface::Rgb565A8Surface surface,
     const map_projection::Projection &projection, uint8_t baseLineWidth,
@@ -418,13 +431,8 @@ void RouteOverlay::drawSnapshot(
       snapshot, projection, baseLineWidth, presentedWorld, presentation,
       [&](int16_t x1, int16_t y1, int16_t x2, int16_t y2,
           uint8_t lineWidth) {
-        if (smoothEdges) {
-          map_detail_raster::smoothRoute(surface, x1, y1, x2, y2, lineWidth,
-                                         navigation_visual_style::ROUTE_BLUE_RGB565,
-                                         occlusion);
-          return;
-        }
-        drawOpaqueStroke(surface, x1, y1, x2, y2, lineWidth);
+        drawGuidanceStroke(surface, x1, y1, x2, y2, lineWidth, smoothEdges,
+                           occlusion);
       });
 }
 
@@ -465,10 +473,12 @@ LiveRouteCache::Action LiveRouteCache::prepare(
   return painted_ ? Action::Reuse : Action::Paint;
 }
 
-void LiveRouteCache::draw(map_surface::Rgb565A8Surface surface) {
+void LiveRouteCache::draw(map_surface::Rgb565A8Surface surface, bool smoothEdges,
+                          map_building_coverage::RouteOcclusion occlusion) {
   for (size_t i = 0; i < count_; ++i) {
     const auto &s = strokes_[i];
-    drawOpaqueStroke(surface, s.x1, s.y1, s.x2, s.y2, s.width);
+    drawGuidanceStroke(surface, s.x1, s.y1, s.x2, s.y2, s.width, smoothEdges,
+                       occlusion);
   }
   painted_ = true;
 }
