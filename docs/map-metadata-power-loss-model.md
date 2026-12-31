@@ -118,10 +118,12 @@ Older pointers without a stamp retain the direct-predecessor check.
 
 Recovery counts repeated storage errors in RAM during a single boot. It retries
 a failing root three times and gives a failing predecessor its own three
-attempts. A missing or corrupt predecessor needs no read retries. When both
-paths fail, a non-operation install can release the selection while retaining
-evidence for inspection. An unresolved operation still requires reconciliation.
-Descriptor exhaustion and insufficient DMA headroom interrupt a failure streak.
+attempts even if the selected map is missing or corrupt. A missing or corrupt
+predecessor needs no read retries. Completed recovery resets those counters,
+so selecting the same map or reusing an install ID starts a fresh attempt.
+When both paths fail, a non-operation install can release the selection while
+retaining evidence for inspection. An unresolved operation still requires
+reconciliation. Descriptor exhaustion and low DMA memory interrupt a failure streak.
 The DMA check samples available memory and cannot reserve it.
 
 Recovery retains unreadable metadata under `/VECTMAP/*.unreadable-*` and moves

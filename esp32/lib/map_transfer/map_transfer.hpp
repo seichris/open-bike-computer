@@ -618,6 +618,7 @@ private:
       ReadFailureKind kind, const std::string &target, int errorNumber) const;
   __attribute__((noinline)) void clearSustainedReadFailure(
       ReadFailureKind kind, const std::string &target) const;
+  __attribute__((noinline)) void clearRootRecoveryFailures() const;
   __attribute__((noinline)) bool isSustainedReadFailure(
       ReadFailureKind kind, const std::string &target) const;
   __attribute__((noinline)) bool moveToQuarantine(
@@ -658,7 +659,7 @@ private:
   __attribute__((noinline)) RootCheck checkRecoveryPredecessor(
       const std::string &root, const std::string &mapId,
       const std::string &receipt, const std::string &signedReceipt,
-      bool persistentFailure) const;
+      bool &persistentReadError, bool allowSustainedRollback = true) const;
   RootCheck checkRollbackRoot(const std::string &root, const std::string &mapId,
                               const std::string &manifestReceipt,
                               const std::string &signedManifestReceipt) const;

@@ -3819,6 +3819,8 @@ static void testUnreadablePredecessorOfDamagedSelection() {
             writeFile(journalPath, "{torn");
         }
         const auto original = readFile(pointer);
+        const auto evidence = journal == "none" ? pointer : journalPath;
+        const auto before = readFile(evidence);
         if (missing)
           assert(::rename((root + current).c_str(),
                           (root + current + "-missing").c_str()) == 0);
@@ -3843,10 +3845,67 @@ static void testUnreadablePredecessorOfDamagedSelection() {
         const auto active = boot.readActiveMap(selected);
         if (transient)
           assert(active.ok && selected.root == previous);
-        else
+        else {
           assert(active.code == "active_missing");
+          assert(readFile(evidence + ".unreadable-0") == before);
+        }
         assert(exists(root + previous) && !exists(journalPath));
         assert(boot.recoverInterruptedActivation().ok);
+      }
+    }
+  }
+}
+
+static void testBrokenStreamWithUnreadablePredecessor() {
+  for (bool operation : {false, true}) {
+    const auto root = tempRoot();
+    const auto a = buildReadyStreamFixture(root, "current", "map-a", 1);
+    const auto b = buildReadyStreamFixture(root, "previous", "map-b", 2);
+    const auto pointer = root + "/VECTMAP/active-map.json";
+    const auto journal = root + "/VECTMAP/.activation-transaction.json";
+    const auto selection = selectionWithPrevious(a, b);
+    const std::string op = operation ? "\"operationID\":\"" + std::string(32, 'f') + "\"," : "";
+    const auto transaction = "{\"protocolVersion\":2,\"phase\":\"ready\"," + op +
+                             selection.substr(1);
+    writeFile(pointer, selection);
+    writeFile(journal, transaction);
+    assert(::unlink((root + a.root + "/.activation-consumed").c_str()) == 0);
+    writeFile(root + a.root + "/+0000+0000/0.fmb", "broken");
+    for (int attempt = 1; attempt <= (operation ? 5 : 3); ++attempt) {
+      StorageFaultInstaller boot(root);
+      boot.setOperationDeviceID(std::string(32, 'a'));
+      boot.armStatFault(b.root, 10);
+      const auto result = boot.recoverInterruptedActivation();
+      if (operation || attempt < 3) {
+        assert(!result.ok && result.code == "active_read");
+        assert(readFile(journal) == transaction && readFile(pointer) == selection);
+      } else {
+        assert(result.ok && !exists(journal) && !exists(pointer));
+        assert(readFile(journal + ".unreadable-0") == transaction);
+        assert(readFile(root + "/VECTMAP/.unreadable-maps/current-0/+0000+0000/0.fmb") ==
+               "broken");
+      }
+    }
+  }
+}
+
+static void testNewRecoveryIncidentGetsFreshRetries() {
+  for (bool journal : {false, true}) {
+    const auto root = tempRoot();
+    const auto a = buildReadyStreamFixture(root, "current", "map-a", 1);
+    for (int incident = 0; incident < 2; ++incident) {
+      if (journal)
+        prepareInterruptedSelectedVersion(root, validFmb());
+      else
+        assert(MapTransferInstaller(root).selectInstalledMap(a.sessionId, a.manifestReceipt).ok);
+      for (int attempt = 1; attempt <= 3; ++attempt) {
+        StorageFaultInstaller boot(root);
+        boot.armStatFault(journal ? "/new.fmb" : a.root, 10);
+        const auto result = boot.recoverInterruptedActivation();
+        if (attempt < 3)
+          assert(!result.ok && result.code == "active_read");
+        else
+          assert(result.ok && result.code == "recovered_rollback");
       }
     }
   }
@@ -4590,6 +4649,8 @@ int main() {
   testIndependentAnchorRetries();
   testUnavailablePredecessorRecovery();
   testUnreadablePredecessorOfDamagedSelection();
+  testBrokenStreamWithUnreadablePredecessor();
+  testNewRecoveryIncidentGetsFreshRetries();
   testInterruptedInstallWithoutUsablePredecessor();
   testLowDmaReadFailuresAndQuarantineCapacity();
   testRecentVerifiedBackupPriorityOverOlderAnchor();

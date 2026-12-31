@@ -3110,13 +3110,13 @@ InstallStatus MapTransferInstaller::recoverStreamActivationTransaction(
   auto &ready = workspace->ready;
   InstallStatus readyStatus = readReadyStreamMap(sessionId, ready);
   const bool allowSustainedRollback = transactionOperationID.empty();
-  bool persistentNewPayloadReadError = false;
+  bool persistentReadError = false;
   if (readyStatus.code == "stream_ready_read") {
     if (!allowSustainedRollback ||
         !noteSustainedReadFailure(ReadFailureKind::TransactionNewPayload, root,
                                   lastReadError))
       return fail("active_read", readyStatus.message);
-    persistentNewPayloadReadError = true;
+    persistentReadError = true;
   }
   if (readyStatus.ok && preparationBlocksActivation(ready))
     return fail("operation_prepared_uncommitted","prepared map requires its own explicit commit");
@@ -3136,7 +3136,7 @@ InstallStatus MapTransferInstaller::recoverStreamActivationTransaction(
         !noteSustainedReadFailure(ReadFailureKind::TransactionNewPayload, root,
                                   lastReadError))
       return fail("active_read", installedStatus.message);
-    persistentNewPayloadReadError = true;
+    persistentReadError = true;
   }
   workspace->installedTarget = targetMetadata(installedManifest);
   const auto &installedTarget = workspace->installedTarget;
@@ -3155,8 +3155,8 @@ InstallStatus MapTransferInstaller::recoverStreamActivationTransaction(
         !noteSustainedReadFailure(ReadFailureKind::TransactionNewPayload, root,
                                   lastReadError))
       return fail("active_read", "installed map payload could not be read");
-    persistentNewPayloadReadError = true;
-  } else if (!persistentNewPayloadReadError) {
+    persistentReadError = true;
+  } else if (!persistentReadError) {
     clearSustainedReadFailure(ReadFailureKind::TransactionNewPayload, root);
   }
   if (!metadataMatches || payloadCheck != RootCheck::Ready) {
@@ -3181,10 +3181,10 @@ InstallStatus MapTransferInstaller::recoverStreamActivationTransaction(
           ? RootCheck::MissingOrInvalid
           : checkRecoveryPredecessor(previousRoot, previousMapId,
                                      previousManifestReceipt, previousSignedManifestReceipt,
-                                     persistentNewPayloadReadError);
+                                     persistentReadError, allowSustainedRollback);
       if (previousCheck == RootCheck::IoError)
         return fail("active_read", "previous map root could not be read");
-      if (lostPointer && previousCheck != RootCheck::Ready && !persistentNewPayloadReadError)
+      if (lostPointer && previousCheck != RootCheck::Ready && !persistentReadError)
         return fail("stream_transaction_recovery",
                     "invalid active pointer and no verified previous map");
       if (quarantineUnreadablePrimary &&
@@ -3207,9 +3207,8 @@ InstallStatus MapTransferInstaller::recoverStreamActivationTransaction(
                     "could not clear invalid stream selection");
       }
     }
-    if (persistentNewPayloadReadError) {
-      // Preserve both the journal and the unreadable new map root instead of
-      // deleting user/transfer evidence.
+    if (persistentReadError) {
+      // Preserve the journal and affected root when either map is unreadable.
       if (!quarantineUnreadableBytes(transactionPath, transaction))
         return fail("stream_transaction_recovery",
                     "could not preserve activation journal evidence");
@@ -3559,14 +3558,16 @@ InstallStatus MapTransferInstaller::recoverActiveSelection() const {
     const auto rootCheck = checkActiveRoot(selected.root);
     if (rootCheck == RootCheck::Ready) {
       clearSustainedReadFailure(ReadFailureKind::ActiveRoot, selected.root);
+      if (!selected.previousRoot.empty())
+        clearSustainedReadFailure(ReadFailureKind::RollbackRoot, selected.previousRoot);
       return {true, "ok", ""};
     }
-    bool sustainedActiveRootRead = false;
+    bool persistentReadError = false;
     if (rootCheck == RootCheck::IoError) {
       if (!noteSustainedReadFailure(ReadFailureKind::ActiveRoot, selected.root,
                                     lastReadError))
         return fail("active_read", "active map root could not be read");
-      sustainedActiveRootRead = true;
+      persistentReadError = true;
     } else {
       clearSustainedReadFailure(ReadFailureKind::ActiveRoot, selected.root);
     }
@@ -3574,7 +3575,7 @@ InstallStatus MapTransferInstaller::recoverActiveSelection() const {
       const auto previousCheck = checkRecoveryPredecessor(
           selected.previousRoot, selected.previousMapId,
           selected.previousManifestReceipt,
-          selected.previousSignedManifestReceipt, sustainedActiveRootRead);
+          selected.previousSignedManifestReceipt, persistentReadError);
       if (previousCheck == RootCheck::IoError)
         return fail("active_read", "previous map root could not be read");
       if (previousCheck == RootCheck::Ready) {
@@ -3589,10 +3590,11 @@ InstallStatus MapTransferInstaller::recoverActiveSelection() const {
         if (!writeActiveMap(rollback))
           return fail("active_recovery",
                       "could not restore previous map selection");
+        clearRootRecoveryFailures();
         return {true, "recovered_rollback", "restored previous map selection"};
       }
     }
-    if (sustainedActiveRootRead) {
+    if (persistentReadError) {
       std::string currentText;
       if (readBoundedText(activePath, currentText, kActiveMapBytes) !=
               TextRead::Complete ||
@@ -3604,8 +3606,9 @@ InstallStatus MapTransferInstaller::recoverActiveSelection() const {
       return fail("active_recovery",
                   "could not clear missing active map selection");
     }
+    clearRootRecoveryFailures();
     return {true, "recovered_rollback",
-            sustainedActiveRootRead
+            persistentReadError
                 ? "cleared active map selection after persistent root read failure"
                 : "cleared missing active map selection"};
   }
@@ -3777,7 +3780,10 @@ InstallStatus MapTransferInstaller::recoverInterruptedActivation() const {
     }
   }
 
-  return dispatchActivationRecovery(transaction);
+  const auto recovered = dispatchActivationRecovery(transaction);
+  if (recovered.ok)
+    clearRootRecoveryFailures();
+  return recovered;
 }
 
 InstallStatus MapTransferInstaller::dispatchActivationRecovery(const std::string &transaction) const {
@@ -3895,7 +3901,7 @@ InstallStatus MapTransferInstaller::recoverLegacyActivationTransaction(
     if (active.ok && selected.root != "/VECTMAP") {
       MapManifest installed;
       const auto installedStatus = readInstalledManifest(selected.root, installed);
-      bool persistentNewPayloadReadError = false;
+      bool persistentReadError = false;
       const bool installedReadError =
           installedStatus.code == "installed_root_read" ||
           installedStatus.code == "installed_manifest_read";
@@ -3903,7 +3909,7 @@ InstallStatus MapTransferInstaller::recoverLegacyActivationTransaction(
         if (!noteSustainedReadFailure(ReadFailureKind::TransactionNewPayload,
                                       selected.root, lastReadError))
           return fail("active_read", installedStatus.message);
-        persistentNewPayloadReadError = true;
+        persistentReadError = true;
       }
       const RootCheck contentsCheck =
           (!installedReadError && installedStatus.ok &&
@@ -3914,8 +3920,8 @@ InstallStatus MapTransferInstaller::recoverLegacyActivationTransaction(
         if (!noteSustainedReadFailure(ReadFailureKind::TransactionNewPayload,
                                       selected.root, lastReadError))
           return fail("active_read", "installed map contents could not be read");
-        persistentNewPayloadReadError = true;
-      } else if (!persistentNewPayloadReadError) {
+        persistentReadError = true;
+      } else if (!persistentReadError) {
         clearSustainedReadFailure(ReadFailureKind::TransactionNewPayload,
                                   selected.root);
       }
@@ -3930,11 +3936,11 @@ InstallStatus MapTransferInstaller::recoverLegacyActivationTransaction(
         const auto previousCheck = checkRecoveryPredecessor(
             selected.previousRoot, selected.previousMapId,
             selected.previousManifestReceipt,
-            selected.previousSignedManifestReceipt, persistentNewPayloadReadError);
+            selected.previousSignedManifestReceipt, persistentReadError);
         if (previousCheck == RootCheck::IoError)
           return fail("active_read", "previous map root could not be read");
         if (previousCheck == RootCheck::Ready) {
-          if (persistentNewPayloadReadError &&
+          if (persistentReadError &&
               !quarantineUnreadableBytes(transactionPath, transaction))
             return fail("transaction_recovery",
                         "could not preserve invalid activation transaction");
@@ -3952,18 +3958,18 @@ InstallStatus MapTransferInstaller::recoverLegacyActivationTransaction(
           if (!clearInvalidTransaction())
             return fail("transaction_invalid",
                         "could not clear invalid map activation transaction");
-          if (!persistentNewPayloadReadError &&
+          if (!persistentReadError &&
               !removeTree(joinPath(storageRoot_, selected.root)))
             return fail(
                 "transaction_cleanup",
                 "restored previous map but could not remove invalid version");
           return {true, "recovered_rollback",
-                  persistentNewPayloadReadError
+                  persistentReadError
                       ? "restored previous map after persistent read failure"
                       : "restored previous map after invalid transaction"};
         }
       }
-      if (persistentNewPayloadReadError &&
+      if (persistentReadError &&
           !quarantineUnreadableBytes(transactionPath, transaction))
         return fail("transaction_recovery",
                     "could not preserve invalid activation transaction");
@@ -3972,13 +3978,13 @@ InstallStatus MapTransferInstaller::recoverLegacyActivationTransaction(
                     "could not clear invalid selected map metadata");
       }
       if (!clearInvalidTransaction() ||
-          (!persistentNewPayloadReadError &&
+          (!persistentReadError &&
            !removeTree(joinPath(storageRoot_, selected.root)))) {
         return fail("transaction_recovery",
                     "could not clear unverifiable map transaction");
       }
       return {true, "recovered_rollback",
-              persistentNewPayloadReadError
+              persistentReadError
                   ? "cleared unverifiable selection after persistent read failure"
                   : "discarded unverifiable map after invalid transaction"};
     }
@@ -4021,7 +4027,7 @@ InstallStatus MapTransferInstaller::recoverLegacyActivationTransaction(
   const InstallStatus installedStatus =
       selectedNewRoot ? readInstalledManifest(root, installedManifest)
                       : InstallStatus{};
-  bool persistentNewPayloadReadError = false;
+  bool persistentReadError = false;
   const bool installedReadError =
       installedStatus.code == "installed_root_read" ||
       installedStatus.code == "installed_manifest_read";
@@ -4029,7 +4035,7 @@ InstallStatus MapTransferInstaller::recoverLegacyActivationTransaction(
     if (!noteSustainedReadFailure(ReadFailureKind::TransactionNewPayload, root,
                                   lastReadError))
       return fail("active_read", installedStatus.message);
-    persistentNewPayloadReadError = true;
+    persistentReadError = true;
   }
   const bool metadataMatches =
       !installedReadError && selectedNewRoot && installedStatus.ok &&
@@ -4045,8 +4051,8 @@ InstallStatus MapTransferInstaller::recoverLegacyActivationTransaction(
     if (!noteSustainedReadFailure(ReadFailureKind::TransactionNewPayload, root,
                                   lastReadError))
       return fail("active_read", "installed map contents could not be read");
-    persistentNewPayloadReadError = true;
-  } else if (!persistentNewPayloadReadError && selectedNewRoot) {
+    persistentReadError = true;
+  } else if (!persistentReadError && selectedNewRoot) {
     clearSustainedReadFailure(ReadFailureKind::TransactionNewPayload, root);
   }
   if (contentsCheck == RootCheck::Ready) {
@@ -4075,7 +4081,7 @@ InstallStatus MapTransferInstaller::recoverLegacyActivationTransaction(
   if ((!activeStatus.ok || activePointsToNewRoot) && !previousRoot.empty()) {
     const auto previousCheck = checkRecoveryPredecessor(
         previousRoot, previousMapId, previousManifestReceipt,
-        previousSignedManifestReceipt, persistentNewPayloadReadError);
+        previousSignedManifestReceipt, persistentReadError);
     if (previousCheck == RootCheck::IoError)
       return fail("active_read", "previous map root could not be read");
     if (previousCheck == RootCheck::Ready) {
@@ -4099,7 +4105,7 @@ InstallStatus MapTransferInstaller::recoverLegacyActivationTransaction(
     }
   }
 
-  if (persistentNewPayloadReadError &&
+  if (persistentReadError &&
       !quarantineUnreadableBytes(transactionPath, transaction))
     return fail("transaction_recovery",
                 "could not preserve activation transaction evidence");
@@ -4119,7 +4125,7 @@ InstallStatus MapTransferInstaller::recoverLegacyActivationTransaction(
       discardInvalidActive || discardIncompleteSelection;
   const bool cleanupComplete =
       (!clearSelection || clearActiveMapSelection()) &&
-      (persistentNewPayloadReadError ||
+      (persistentReadError ||
        removeTree(joinPath(storageRoot_, root))) &&
       (preserveStagedArchive || removeTree(stagingRoot(sessionId))) &&
       (clearSelection ||
@@ -4130,7 +4136,7 @@ InstallStatus MapTransferInstaller::recoverLegacyActivationTransaction(
     return fail("transaction_cleanup",
                 "could not clear interrupted map version");
   return {true, "recovered_rollback",
-          persistentNewPayloadReadError
+          persistentReadError
               ? "rolled back interrupted map activation after persistent read failure"
               : "rolled back interrupted map activation"};
 }
@@ -6860,6 +6866,22 @@ void MapTransferInstaller::clearSustainedReadFailure(
   }
 }
 
+// Each store has one selection and one activation journal. End their retry
+// streaks only after recovery commits, even if a later install reuses the ID.
+// Anchor and metadata reads have separate lifetimes and retry policies.
+void MapTransferInstaller::clearRootRecoveryFailures() const {
+  auto &table = sustainedReadFailureTable();
+  std::lock_guard<std::mutex> lock(table.mutex);
+  for (auto &entry : table.entries) {
+    if (!entry.count || entry.storageRoot != storageRoot_)
+      continue;
+    const auto kind = static_cast<ReadFailureKind>(entry.kind);
+    if (kind == ReadFailureKind::ActiveRoot || kind == ReadFailureKind::RollbackRoot ||
+        kind == ReadFailureKind::TransactionNewPayload)
+      entry = {};
+  }
+}
+
 bool MapTransferInstaller::isSustainedReadFailure(
     ReadFailureKind kind, const std::string &target) const {
   auto &table = sustainedReadFailureTable();
@@ -7273,9 +7295,9 @@ bool MapTransferInstaller::activeRootExists(const std::string &root) const {
 MapTransferInstaller::RootCheck MapTransferInstaller::checkRecoveryPredecessor(
     const std::string &root, const std::string &mapId,
     const std::string &receipt, const std::string &signedReceipt,
-    bool persistentFailure) const {
+    bool &persistentReadError, bool allowSustainedRollback) const {
   RootCheck status;
-  if (persistentFailure && !receipt.empty() && !signedReceipt.empty()) {
+  if (persistentReadError && !receipt.empty() && !signedReceipt.empty()) {
     // When abandoning the selected map, verify the actual fallback bytes,
     // including the damage marker. Matching metadata alone is insufficient.
     const auto previous = makeActivationWorkspace<ActiveMapSelection>();
@@ -7287,15 +7309,17 @@ MapTransferInstaller::RootCheck MapTransferInstaller::checkRecoveryPredecessor(
   } else {
     status = checkRollbackRoot(root, mapId, receipt, signedReceipt);
   }
-  // The state of the new map says nothing about the previous one. Give the
-  // fallback its own retry budget before allowing an empty selection, also
-  // when the new map is missing or damaged rather than unreadable.
-  if (status != RootCheck::IoError) {
+  // The predecessor can be unreadable even when the new map is definitively
+  // missing or corrupt. Only an unresolved operation forbids giving up on it.
+  if (status != RootCheck::IoError || !allowSustainedRollback) {
     clearSustainedReadFailure(ReadFailureKind::RollbackRoot, root);
     return status;
   }
-  return noteSustainedReadFailure(ReadFailureKind::RollbackRoot, root, lastReadError)
-             ? RootCheck::MissingOrInvalid : RootCheck::IoError;
+  if (!noteSustainedReadFailure(ReadFailureKind::RollbackRoot, root, lastReadError))
+    return RootCheck::IoError;
+  // Preserve the selection or journal before abandoning either unreadable root.
+  persistentReadError = true;
+  return RootCheck::MissingOrInvalid;
 }
 
 MapTransferInstaller::RootCheck MapTransferInstaller::checkRollbackRoot(
