@@ -572,6 +572,127 @@ int main() {
 }
 ''')
 
+    def test_idle_ride_stats_reenables_start_and_tracks_role_without_new_data(self):
+        main = "lib/gui/src/mainScr.cpp"
+        ride = "lib/gui/src/rideTelemetryScr.cpp"
+        self.run_cpp(r'''
+#include "gui/src/uiUpdatePolicy.hpp"
+#include "gui/src/mainScreenTypes.hpp"
+#include <cassert>
+''' + section("lib/ble_navigation/ble_navigation.hpp",
+              "enum class WorkoutStartRequestPresentation", "/**") + r'''
+using Presentation = WorkoutStartRequestPresentation;
+struct {
+  Presentation role = Presentation::StartOnIPhone;
+  Presentation workoutStartRequestPresentation() { return role; }
+} bleNavServer;
+struct { bool showStartWorkoutButton = true; } rideMetricPlacement;
+''' + section(ride, "bool rideStartWorkoutRequestPending", "using ConfigurableSlotViews") +
+            section(ride, "bool rideStartWorkoutNeedsUpdate(", "ride_telemetry_presenter::ViewModel currentRideViewModel()") + r'''
+uint32_t clockMs, lastRideStatsUpdateMs;
+uint32_t millis() { return clockMs; }
+ui_update_policy::ChangeTracker uiChangeTracker;
+int redraws = 0;
+void updateRidePage(tileName tile, bool) {
+  assert(tile == RIDESTATS);
+  ++redraws;
+  struct { bool usesWorkout = false; } model;
+''' + section(ride, "  const WorkoutStartRequestPresentation startWorkoutPresentation =", "  setStartWorkoutLoading(") + r'''
+}
+void tick(tileName activeTile, uint32_t nowMs) {
+  clockMs = nowMs;
+  switch (activeTile) {
+''' + section(main, "    case SPEED:\n    case POWER_CADENCE:\n    case RIDESTATS:", "    case CLOCK:") + r'''
+  default: break;
+  }
+}
+int main() {
+  constexpr uint32_t start = UINT32_MAX - 10000;
+  clockMs = start;
+  rideStartWorkoutRequestPending = true;
+  rideStartWorkoutRequestStartedAtMs = start;
+  updateRidePage(RIDESTATS, false);
+  for (uint32_t elapsed = 0; elapsed < 20000; elapsed += 100)
+    tick(RIDESTATS, start + elapsed);
+  assert(rideStartWorkoutRequestPending && redraws == 1);
+  tick(RIDESTATS, start + 20000);
+  assert(!rideStartWorkoutRequestPending && redraws == 2);
+  tick(RIDESTATS, start + 21000);
+  assert(redraws == 2);
+  bleNavServer.role = Presentation::StartOnAppleWatch;
+  tick(SPEED, start + 22000);
+  tick(POWER_CADENCE, start + 22000);
+  tick(RIDESTATS, start + 22000);
+  assert(redraws == 3);
+  bleNavServer.role = Presentation::Unavailable;
+  tick(RIDESTATS, start + 23000);
+  assert(redraws == 4);
+  tick(RIDESTATS, start + 24000);
+  assert(redraws == 4);
+}
+''')
+
+    def test_idle_ride_pages_observe_independent_workout_changes(self):
+        main = "lib/gui/src/mainScr.cpp"
+        self.run_cpp(r'''
+#define FIRMWARE_DIAGNOSTICS 1
+#include "ble_navigation/workout_telemetry_state.hpp"
+#include "ride_automation/ride_automation_runtime.hpp"
+#include "gui/src/uiUpdatePolicy.hpp"
+#include <cassert>
+#include <type_traits>
+struct Server { bool hasRideWriter() const { return true; } } bleNavServer;
+namespace workout_telemetry_runtime {
+workout_telemetry::State state;
+auto snapshot(uint32_t now) { return workout_telemetry::makeSnapshot(state, now); }
+}
+namespace ride_automation_runtime { UiSnapshot uiSnapshot(uint32_t) { return {}; } }
+''' + section(main, "constexpr uint64_t FNV_OFFSET", "void hashText(") + \
+            section(main, "template <typename T>\nvoid hashOptionalMetric", "uint64_t navigationSignature") + \
+            section(main, "uint64_t workoutSignature(", "void hashScreenMapSettings(") + r'''
+int main() {
+  using namespace ui_update_policy;
+  using namespace workout_telemetry_protocol;
+  auto &state = workout_telemetry_runtime::state;
+  state.coreReceived = state.extendedReceived = true;
+  state.lastCoreReceivedAtMs = state.lastExtendedReceivedAtMs = 100;
+  state.sessionState = SessionState::Paused;
+  ChangeTracker tracker;
+  SourceSignatures signatures;
+  auto repaint = [&](uint32_t nowMs) {
+    signatures[Source::Workout] = workoutSignature(nowMs);
+    tracker.observe(signatures);
+    return tracker.take(Source::Workout);
+  };
+  assert(repaint(100) && !repaint(101));
+  state.originReceived = true;
+  state.wallElapsedSeconds = {true, 20};
+  assert(repaint(102));
+  state.pauseOrigin = PauseOrigin::Automatic;
+  assert(repaint(103));
+  state.wallElapsedSeconds.value++;
+  assert(repaint(104) && !repaint(105));
+  state.sessionState = SessionState::Running;
+  assert(repaint(106));
+  for (auto *zone : {&state.zones.power, &state.zones.heartRate}) {
+    zone->received = true;
+    zone->sequence = 1;
+    zone->receivedAtMs = 110;
+    zone->sampleAgeMs = zone == &state.zones.power ? 4000 : 28000;
+    zone->count = 5;
+    zone->current = 2;
+    assert(repaint(110));
+    zone->sequence++;
+    zone->current = 3;
+    assert(repaint(111) && !repaint(112));
+  }
+  // With the same core and extended pair both highlights expire before
+  // general telemetry becomes stale. Unchanged samples stay quiet.
+  assert(!repaint(1109) && repaint(1110) && !repaint(1111));
+  assert(!repaint(2109) && repaint(2110) && !repaint(2111));
+}
+''')
+
     def test_legacy_gps_rejects_out_of_range_coordinates_at_ingress(self):
         self.run_cpp(r'''
 #include "ble_navigation/gps_input_freshness.hpp"

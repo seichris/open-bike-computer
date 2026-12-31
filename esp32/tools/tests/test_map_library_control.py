@@ -94,8 +94,9 @@ struct Installer {
     if(active.root==intentRoot&&!setAutomaticMapSelection(false))return {false,"library_policy_write",""};
     intentRoot.clear();return {true,"library_intent_settled",""};
   }
+  bool failReadAfterSelection=false;
   InstallStatus readActiveMap(ActiveMapSelection&out){
-    if(selected && throwAfterSelect){throwAfterSelect=false;throw std::bad_alloc();}
+    if(selected && failReadAfterSelection)return {false,"active_missing",""};
     out=active;return {true,"ok",""};
   }
   bool mapRootHasBlock(const std::string&,int32_t,int32_t){return currentCovers;}
@@ -139,13 +140,15 @@ struct Installer {
     if(previous.sessionId.empty()||has(damagedMarks,previous.sessionId))return {false,"library_no_fallback",""};
     std::swap(active,previous);pendingMarks.push_back(active.sessionId);shown=active;return {true,"selected",""};
   }
-  InstallStatus selectInstalledMap(const std::string&s,const std::string&,bool contentsProven){
+  InstallStatus selectInstalledMap(const std::string&s,const std::string&,bool contentsProven,ActiveMapSelection*out){
     provenArguments.push_back(contentsProven);
     assert(writeFailureClears==selectAttempts+removeAttempts+1); // Each Use records only its own writes.
     calls+='U';++selectAttempts;
     if(!selectionError.empty())return {false,selectionError,""};
     if(!contentsProven&&!has(pendingMarks,s))pendingMarks.push_back(s);
     ++selected;previous=active;active.root="/VECTMAP/.maps/"+s;active.sessionId=s;active.mapId="city";
+    if(throwAfterSelect){throwAfterSelect=false;throw std::bad_alloc();}
+    *out=active;
     return {true,"selected",""};
   }
   InstallStatus rollbackActiveMap(const std::string&){
@@ -385,6 +388,18 @@ void failRendererAndRollback(MapTransferHttpServer&s,const std::string&root){
 }
 }
 int main(){using namespace map_transfer;
+  {
+    // The pointer is already verified. Losing SD access on the next read
+    // must not silently complete Use without handing the target to the GUI.
+    reset();MapTransferHttpServer s;liveHome(s);s.installer_.failReadAfterSelection=true;
+    const auto request=std::string(32,'e');
+    assert(s.requestMapLibrary("select","city",std::string(64,'b'),request));
+    s.executeLibraryTask();
+    assert(s.installer_.active.root==city().root);
+    assert(s.libraryCommandID_==request&&s.libraryCommandError_.empty());
+    assert(s.pendingRendererAcknowledgement_&&s.pendingMapRoot_==city().root);
+    assert(s.libraryManualPending_);
+  }
   for(bool currentCovers:{false,true})for(bool candidateCovers:{false,true}){
     reset();MapTransferHttpServer suggestion;suggestion.libraryMaps_={city()};
     suggestion.libraryAutomatic_=false;suggestion.installer_.automatic=false;

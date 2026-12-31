@@ -9,6 +9,11 @@
 #include "../maps/src/mapBlockFormat.hpp"
 #include "../maps/src/mapPoiIndex.hpp"
 
+#if defined(ESP_PLATFORM)
+#include <esp_heap_caps.h>
+#include "../ride_diagnostics/ride_diagnostics_storage_policy.hpp"
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -21,6 +26,7 @@
 #include <fcntl.h>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string_view>
 #include <sys/stat.h>
@@ -85,6 +91,37 @@ constexpr size_t kMaxManifestBytes = 2 * 1024 * 1024;
 constexpr uint32_t kZipLocalHeaderSignature = 0x04034b50;
 constexpr uint32_t kZipCentralHeaderSignature = 0x02014b50;
 constexpr uint32_t kZipEndSignature = 0x06054b50;
+
+// Keep the low-level error across unwinding and cleanup, isolated from
+// concurrent readers even when they use the same installer.
+thread_local int lastReadError = 0;
+
+// Bounded sustained-read-failure state across fresh MapTransferInstaller
+// instances. One-shot and two-shot transient I/O errors fail closed with zero
+// filesystem mutations; the third consecutive identical error on the same root
+// and target enables bounded, evidence-preserving recovery.
+constexpr uint8_t kSustainedReadFailureThreshold = 3;
+constexpr size_t kMaxSustainedReadFailureEntries = 16;
+
+struct SustainedReadFailureEntry {
+  std::string storageRoot;
+  uint8_t kind = 0;
+  std::string target;
+  int errorNumber = 0;
+  uint8_t count = 0;
+  uint64_t lastTouched = 0;
+};
+
+struct SustainedReadFailureTable {
+  std::mutex mutex;
+  std::array<SustainedReadFailureEntry, kMaxSustainedReadFailureEntries> entries{};
+  uint64_t clock = 0;
+};
+
+static SustainedReadFailureTable &sustainedReadFailureTable() {
+  static SustainedReadFailureTable table;
+  return table;
+}
 
 static bool isMapBlockPath(std::string_view path) {
   if (path.size() < 4)
@@ -2230,14 +2267,26 @@ InstallStatus MapTransferInstaller::readStreamMapMetadata(
   };
   std::string value, selectedMarker;
   bool markerFound = false;
-  const bool operationReady =
-      prepared || rootMarkerPresent(root, root_state::Marker::OperationReady);
+  bool markerIoError = false;
+  bool operationReady = prepared;
+  if (!operationReady) {
+    const auto opReadyProbe = probeMarker(root, root_state::Marker::OperationReady);
+    if (opReadyProbe == MarkerProbe::IoError)
+      return fail("stream_ready_read",
+                  "stream map ready marker could not be read");
+    operationReady = opReadyProbe == MarkerProbe::Present;
+  }
   for (const std::string &path : candidates(root_state::markerPath(root,
            prepared ? root_state::Marker::OperationPrepared
                     : (operationReady ? root_state::Marker::OperationReady
                                       : root_state::Marker::Ready)))) {
     ReadyStreamMap candidate;
-    if (readTextFile(path, value, 2048) && parseMarker(value, candidate) &&
+    const auto read = readBoundedText(path, value, 2048);
+    if (read == TextRead::Error) {
+      markerIoError = true;
+      continue;
+    }
+    if (read == TextRead::Complete && parseMarker(value, candidate) &&
         (!operationReady || (candidate.operationID.size() == 32 &&
           std::all_of(candidate.operationID.begin(), candidate.operationID.end(), [](char c) {
             return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
@@ -2248,9 +2297,13 @@ InstallStatus MapTransferInstaller::readStreamMapMetadata(
       break;
     }
   }
-  if (!markerFound)
+  if (!markerFound) {
+    if (markerIoError)
+      return fail("stream_ready_read",
+                  "stream map ready marker could not be read");
     return fail("stream_ready_invalid",
                 "stream map ready marker is missing or invalid");
+  }
 
   // The writer publishes `.ready` only after every file was hashed, fsynced,
   // renamed, and covered by the completion checkpoint. This metadata probe
@@ -2260,16 +2313,32 @@ InstallStatus MapTransferInstaller::readStreamMapMetadata(
   // authorize one copy using a digest obtained from the other copy.
   bool manifestFound = observedDigest && *observedDigest == ready.manifestReceipt;
   if (!observedDigest) {
+    bool manifestIoError = false;
     for (const std::string &path :
          candidates(joinPath(root, kInstalledManifestFile))) {
-      uint64_t manifestBytes = 0;
+      struct stat st{};
+      const auto probe = probePath(path, false, &st);
+      if (probe == PathProbe::IoError) {
+        manifestIoError = true;
+        continue;
+      }
+      if (probe != PathProbe::Present || st.st_size <= 0 ||
+          static_cast<uint64_t>(st.st_size) > kMaxManifestBytes)
+        continue;
       std::string receipt;
-      if (fileSize(path, manifestBytes) && manifestBytes > 0 &&
-          manifestBytes <= kMaxManifestBytes && fileSha256Hex(path, receipt, HashSource::Metadata) &&
-          receipt == ready.manifestReceipt) {
+      const auto hashed = hashFileSha256(path, receipt, HashSource::Metadata);
+      if (hashed == FileHash::IoError) {
+        manifestIoError = true;
+        continue;
+      }
+      if (hashed == FileHash::Ok && receipt == ready.manifestReceipt) {
         manifestFound = true;
         break;
       }
+    }
+    if (!manifestFound && manifestIoError) {
+      return fail("stream_ready_read",
+                  "stream map manifest could not be read");
     }
   }
   if (!manifestFound) {
@@ -2277,22 +2346,44 @@ InstallStatus MapTransferInstaller::readStreamMapMetadata(
                 "stream map manifest or receipt does not match");
   }
   bool receiptFound = false;
+  bool receiptIoError = false;
   for (const std::string &path :
        candidates(joinPath(root, kInstalledReceiptFile))) {
-    if (readTextFile(path, value, 64) && value == ready.manifestReceipt) {
+    const auto read = readBoundedText(path, value, 64);
+    if (read == TextRead::Error) {
+      receiptIoError = true;
+      continue;
+    }
+    if (read == TextRead::Complete && value == ready.manifestReceipt) {
       receiptFound = true;
       break;
     }
   }
   if (!receiptFound) {
+    if (receiptIoError) {
+      return fail("stream_ready_read",
+                  "stream installed receipt could not be read");
+    }
     return fail("stream_installed_receipt",
                 "stream installed receipt does not match");
   }
   const std::string checkpointPath = joinPath(root, kStreamCheckpointFile);
-  if (fileExists(checkpointPath) || fileExists(checkpointPath + ".bak")) {
+  const auto cpPrimary = probePath(checkpointPath, false);
+  const auto cpBackup = probePath(checkpointPath + ".bak", false);
+  if (cpPrimary == PathProbe::IoError || cpBackup == PathProbe::IoError) {
+    return fail("stream_ready_read",
+                "stream completion checkpoint could not be read");
+  }
+  if (cpPrimary == PathProbe::Present || cpBackup == PathProbe::Present) {
     bool checkpointFound = false;
+    bool checkpointIoError = false;
     for (const std::string &path : candidates(checkpointPath)) {
-      if (readTextFile(path, value, 4096) &&
+      const auto read = readBoundedText(path, value, 4096);
+      if (read == TextRead::Error) {
+        checkpointIoError = true;
+        continue;
+      }
+      if (read == TextRead::Complete &&
           jsonStringValue(value, "sessionId") == ready.sessionId &&
           jsonStringValue(value, "mapId") == ready.mapId &&
           jsonStringValue(value, "manifestReceipt") == ready.manifestReceipt &&
@@ -2307,6 +2398,10 @@ InstallStatus MapTransferInstaller::readStreamMapMetadata(
       }
     }
     if (!checkpointFound) {
+      if (checkpointIoError) {
+        return fail("stream_ready_read",
+                    "stream completion checkpoint could not be read");
+      }
       return fail("stream_checkpoint_invalid",
                   "stream completion checkpoint is invalid");
     }
@@ -2617,8 +2712,8 @@ InstallStatus MapTransferInstaller::recoverStreamSelection() const {
   if (!hasInterruptedActivation()) {
     ActiveMapSelection canonical;
     if (!readActiveMap(canonical).ok) {
-      const auto anchored = recoverSelectionAnchor();
-      if (!anchored.ok) return anchored;
+      const auto recovered = recoverActiveSelection();
+      if (!recovered.ok) return recovered;
     }
   }
   if (hasInterruptedActivation()) {
@@ -3014,6 +3109,15 @@ InstallStatus MapTransferInstaller::recoverStreamActivationTransaction(
   if (transactionFailed) return finalizeOperation(sessionId,transactionOperationID);
   auto &ready = workspace->ready;
   InstallStatus readyStatus = readReadyStreamMap(sessionId, ready);
+  const bool allowSustainedRollback = transactionOperationID.empty();
+  bool persistentReadError = false;
+  if (readyStatus.code == "stream_ready_read") {
+    if (!allowSustainedRollback ||
+        !noteSustainedReadFailure(ReadFailureKind::TransactionNewPayload, root,
+                                  lastReadError))
+      return fail("active_read", readyStatus.message);
+    persistentReadError = true;
+  }
   if (readyStatus.ok && preparationBlocksActivation(ready))
     return fail("operation_prepared_uncommitted","prepared map requires its own explicit commit");
   if (readyStatus.ok && !ready.operationID.empty() &&
@@ -3024,42 +3128,70 @@ InstallStatus MapTransferInstaller::recoverStreamActivationTransaction(
   const InstallStatus installedStatus =
       readyStatus.ok ? readInstalledManifest(root, installedManifest, &manifestReceipt)
                      : InstallStatus{};
+  const bool installedReadError =
+      installedStatus.code == "installed_root_read" ||
+      installedStatus.code == "installed_manifest_read";
+  if (installedReadError) {
+    if (!allowSustainedRollback ||
+        !noteSustainedReadFailure(ReadFailureKind::TransactionNewPayload, root,
+                                  lastReadError))
+      return fail("active_read", installedStatus.message);
+    persistentReadError = true;
+  }
   workspace->installedTarget = targetMetadata(installedManifest);
   const auto &installedTarget = workspace->installedTarget;
-  if (!readyStatus.ok || !installedStatus.ok || ready.mapId != mapId ||
-      ready.root != root || installedManifest.mapId != mapId ||
-      ready.manifestReceipt != manifestReceipt ||
-      ready.signedManifestReceipt != signedManifestReceipt ||
-      (!targetMetadataEmpty(transactionTarget) &&
-       !targetMetadataMatches(transactionTarget, installedTarget)) ||
-      !streamPayloadMatches(root, installedManifest)) {
+  const bool metadataMatches =
+      readyStatus.ok && installedStatus.ok && ready.mapId == mapId &&
+      ready.root == root && installedManifest.mapId == mapId &&
+      ready.manifestReceipt == manifestReceipt &&
+      ready.signedManifestReceipt == signedManifestReceipt &&
+      (targetMetadataEmpty(transactionTarget) ||
+       targetMetadataMatches(transactionTarget, installedTarget));
+  const RootCheck payloadCheck =
+      metadataMatches ? checkStreamPayload(root, installedManifest)
+                      : RootCheck::MissingOrInvalid;
+  if (payloadCheck == RootCheck::IoError) {
+    if (!allowSustainedRollback ||
+        !noteSustainedReadFailure(ReadFailureKind::TransactionNewPayload, root,
+                                  lastReadError))
+      return fail("active_read", "installed map payload could not be read");
+    persistentReadError = true;
+  } else if (!persistentReadError) {
+    clearSustainedReadFailure(ReadFailureKind::TransactionNewPayload, root);
+  }
+  if (!metadataMatches || payloadCheck != RootCheck::Ready) {
     auto &active = workspace->active;
     InstallStatus activeStatus = readActiveMap(active);
-    if (!activeStatus.ok &&
+    bool quarantineUnreadablePrimary = false;
+    if (activeStatus.code == "active_read") {
+      if (!allowSustainedRollback ||
+          !noteSustainedReadFailure(ReadFailureKind::ActivePointer,
+                                    kActiveMapFile, lastReadError))
+        return activeStatus;
+      quarantineUnreadablePrimary = true;
+      activeStatus = fail("active_invalid", "active map metadata is persistently unreadable");
+    } else {
+      clearSustainedReadFailure(ReadFailureKind::ActivePointer, kActiveMapFile);
+    }
+    const bool lostPointer = !activeStatus.ok &&
         (activeStatus.code == "active_invalid" ||
-         (activeStatus.code == "active_missing" && !previousRoot.empty()))) {
-      if (previousRoot.empty() ||
-          !rollbackRootMatches(previousRoot, previousMapId,
-                               previousManifestReceipt,
-                               previousSignedManifestReceipt))
+         (activeStatus.code == "active_missing" && !previousRoot.empty()));
+    if (lostPointer || (activeStatus.ok && active.root == root)) {
+      const auto previousCheck = previousRoot.empty()
+          ? RootCheck::MissingOrInvalid
+          : checkRecoveryPredecessor(previousRoot, previousMapId,
+                                     previousManifestReceipt, previousSignedManifestReceipt,
+                                     persistentReadError, allowSustainedRollback);
+      if (previousCheck == RootCheck::IoError)
+        return fail("active_read", "previous map root could not be read");
+      if (lostPointer && previousCheck != RootCheck::Ready && !persistentReadError)
         return fail("stream_transaction_recovery",
                     "invalid active pointer and no verified previous map");
-      auto &rollback = workspace->rollback;
-      rollback.mapId = previousMapId;
-      rollback.sessionId = previousSessionId;
-      rollback.root = previousRoot;
-      rollback.target = previousTarget;
-      rollback.manifestReceipt = previousManifestReceipt;
-      rollback.signedManifestReceipt = previousSignedManifestReceipt;
-      if (!writeActiveMap(rollback))
+      if (quarantineUnreadablePrimary &&
+          !quarantineUnreadableFileByRename(joinPath(storageRoot_, kActiveMapFile)))
         return fail("stream_transaction_recovery",
-                    "could not restore previous map after invalid ready state");
-    }
-    if (activeStatus.ok && active.root == root) {
-      if (!previousRoot.empty() &&
-          rollbackRootMatches(previousRoot, previousMapId,
-                              previousManifestReceipt,
-                              previousSignedManifestReceipt)) {
+                    "could not preserve unreadable active map metadata");
+      if (previousCheck == RootCheck::Ready) {
         auto &rollback = workspace->rollback;
         rollback.mapId = previousMapId;
         rollback.sessionId = previousSessionId;
@@ -3070,10 +3202,37 @@ InstallStatus MapTransferInstaller::recoverStreamActivationTransaction(
         if (!writeActiveMap(rollback))
           return fail("stream_transaction_recovery",
                       "could not restore previous map selection");
-      } else if (!removeTree(joinPath(storageRoot_, kActiveMapFile))) {
+      } else if (!clearActiveMapSelection()) {
         return fail("stream_transaction_recovery",
                     "could not clear invalid stream selection");
       }
+    }
+    if (persistentReadError) {
+      // Preserve the journal and affected root when either map is unreadable.
+      if (!quarantineUnreadableBytes(transactionPath, transaction))
+        return fail("stream_transaction_recovery",
+                    "could not preserve activation journal evidence");
+      const std::string installedPath = joinPath(storageRoot_, root);
+      auto rootState = rootMarkers(installedPath);
+      bool preservedRoot = false;
+      if (rootState.has(root_state::Marker::Consumed)) {
+        preservedRoot = clearPendingStreamActivation(sessionId);
+      } else if (rootState.has(root_state::Marker::LibraryRetained)) {
+        preservedRoot = restoreRetainedLibraryVersion(sessionId) &&
+                        clearPendingStreamActivation(sessionId);
+      } else {
+        preservedRoot = quarantineUnreadableStreamRoot(sessionId) &&
+                        clearPendingStreamActivation(sessionId);
+      }
+      const bool cleaned = preservedRoot &&
+                           removeTree(transactionPath + ".tmp") &&
+                           removeTree(transactionPath + ".bak") &&
+                           removeTree(transactionPath);
+      return cleaned
+                 ? InstallStatus{true, "recovered_rollback",
+                                 "rolled back persistently unreadable stream map"}
+                 : fail("stream_transaction_cleanup",
+                        "could not finish persistent read failure cleanup");
     }
     // A reactivation may have reused completed library bytes. Apply the same
     // protection/retention checks as runtime rollback, including fail-closed
@@ -3105,16 +3264,22 @@ InstallStatus MapTransferInstaller::recoverStreamActivationTransaction(
   }
   auto &active = workspace->active;
   InstallStatus activeStatus = readActiveMap(active);
+  if (activeStatus.code == "active_read")
+    return activeStatus;
   if (!activeStatus.ok &&
       (activeStatus.code == "active_invalid" ||
        (activeStatus.code == "active_missing" && !previousRoot.empty()))) {
     // A pointer that was accepted by the filesystem but cannot be read back
     // must not strand the previous, verified map. Keep the journal intact if
     // rollback cannot be proved or written, so a later recovery can retry.
-    if (previousRoot.empty() ||
-        !rollbackRootMatches(previousRoot, previousMapId,
-                             previousManifestReceipt,
-                             previousSignedManifestReceipt)) {
+    const auto previousCheck = previousRoot.empty()
+        ? RootCheck::MissingOrInvalid
+        : checkRollbackRoot(previousRoot, previousMapId,
+                            previousManifestReceipt,
+                            previousSignedManifestReceipt);
+    if (previousCheck == RootCheck::IoError)
+      return fail("active_read", "previous map root could not be read");
+    if (previousCheck != RootCheck::Ready) {
       return fail("stream_transaction_recovery",
                   "invalid active pointer and no verified previous map");
     }
@@ -3191,89 +3356,434 @@ InstallStatus MapTransferInstaller::recoverStreamActivationTransaction(
                         "could not finish stream activation cleanup");
 }
 
+MapTransferInstaller::RootCheck MapTransferInstaller::checkBackupSelection(
+    const ActiveMapSelection &candidate, bool requireFullStreamPayload) const {
+  const auto rootCheck = checkActiveRoot(candidate.root);
+  if (rootCheck != RootCheck::Ready)
+    return rootCheck;
+
+  const std::string rootPath = joinPath(storageRoot_, candidate.root);
+  const auto contentsProbe = probeMarker(rootPath, root_state::Marker::ContentsCheck);
+  if (contentsProbe == MarkerProbe::IoError)
+    return RootCheck::IoError;
+  if (contentsProbe == MarkerProbe::Present) {
+    const std::string markerPath =
+        root_state::markerPath(rootPath, root_state::Marker::ContentsCheck);
+    std::string markerText;
+    auto markerRead = readBoundedText(markerPath, markerText, 16);
+    if (markerRead == TextRead::Missing)
+      markerRead = readBoundedText(markerPath + ".bak", markerText, 16);
+    if (markerRead == TextRead::Error)
+      return RootCheck::IoError;
+    if (markerRead == TextRead::Complete &&
+        root_state::parseContentsMarker(markerText) ==
+            root_state::ContentsState::Damaged)
+      return RootCheck::MissingOrInvalid;
+  }
+
+  bool isStreamRoot = !candidate.manifestReceipt.empty();
+  if (!isStreamRoot && candidate.root != "/VECTMAP") {
+    const auto opReady = probeMarker(rootPath, root_state::Marker::OperationReady);
+    const auto legacyReady = probeMarker(rootPath, root_state::Marker::Ready);
+    if (opReady == MarkerProbe::IoError || legacyReady == MarkerProbe::IoError)
+      return RootCheck::IoError;
+    isStreamRoot =
+        opReady == MarkerProbe::Present || legacyReady == MarkerProbe::Present;
+  }
+
+  if (isStreamRoot) {
+    const std::string prefix = "/VECTMAP/.maps/";
+    if (!startsWith(candidate.root, prefix))
+      return RootCheck::MissingOrInvalid;
+    const std::string session = candidate.root.substr(prefix.size());
+    if (!candidate.sessionId.empty() && candidate.sessionId != session)
+      return RootCheck::MissingOrInvalid;
+    const auto ready = makeActivationWorkspace<ReadyStreamMap>();
+    const auto readyStatus = readReadyStreamMap(session, *ready);
+    if (!readyStatus.ok)
+      return readyStatus.code == "stream_ready_read"
+                 ? RootCheck::IoError
+                 : RootCheck::MissingOrInvalid;
+    if (ready->root != candidate.root || ready->mapId != candidate.mapId)
+      return RootCheck::MissingOrInvalid;
+    if (!candidate.manifestReceipt.empty() &&
+        (ready->manifestReceipt != candidate.manifestReceipt ||
+         ready->signedManifestReceipt != candidate.signedManifestReceipt))
+      return RootCheck::MissingOrInvalid;
+    if (requireFullStreamPayload) {
+      const auto own = makeActivationWorkspace<ActiveMapSelection>();
+      own->mapId = candidate.mapId;
+      own->sessionId = session;
+      own->root = candidate.root;
+      own->target = candidate.target;
+      own->manifestReceipt = ready->manifestReceipt;
+      own->signedManifestReceipt = ready->signedManifestReceipt;
+      return checkAnchorSelection(*own, AnchorPayload::Contents);
+    }
+    return RootCheck::Ready;
+  }
+
+  if (candidate.root != "/VECTMAP") {
+    const auto opPrepared =
+        probeMarker(rootPath, root_state::Marker::OperationPrepared);
+    const auto consumed = probeMarker(rootPath, root_state::Marker::Consumed);
+    if (opPrepared == MarkerProbe::IoError || consumed == MarkerProbe::IoError)
+      return RootCheck::IoError;
+    if (opPrepared == MarkerProbe::Present && consumed != MarkerProbe::Present)
+      return RootCheck::MissingOrInvalid;
+  }
+
+  const std::string manifestPath = joinPath(rootPath, kInstalledManifestFile);
+  const auto manifestProbe = probePath(manifestPath, false);
+  if (manifestProbe == PathProbe::IoError)
+    return RootCheck::IoError;
+  if (manifestProbe == PathProbe::WrongType)
+    return RootCheck::MissingOrInvalid;
+  if (manifestProbe == PathProbe::Present) {
+    std::string manifestText;
+    const auto manifestRead =
+        readBoundedText(manifestPath, manifestText, kMaxManifestBytes);
+    if (manifestRead == TextRead::Error)
+      return RootCheck::IoError;
+    if (manifestRead != TextRead::Complete ||
+        jsonStringValue(manifestText, "mapId") != candidate.mapId)
+      return RootCheck::MissingOrInvalid;
+  }
+  return RootCheck::Ready;
+}
+
+// Deliberately clear the active selection: remove .bak and .tmp before the
+// canonical primary so a power cut after unlinking primary cannot revive a
+// rejected or stale backup.
+bool MapTransferInstaller::clearActiveMapSelection() const {
+  const std::string activePath = joinPath(storageRoot_, kActiveMapFile);
+  return removeTree(activePath + ".bak") && removeTree(activePath + ".tmp") &&
+         removeTree(activePath);
+}
+
+InstallStatus MapTransferInstaller::restoreActiveMapBackup(
+    const std::string &activePath, const std::string &activeBackup,
+    const std::string &backup) const {
+  const std::string tempPath = activePath + ".tmp";
+  if (!removeTree(tempPath) || !writeTextFile(tempPath, backup)) {
+    removeTree(tempPath);
+    return fail("active_recovery", "could not stage active map backup restore");
+  }
+  if (!removeTree(activePath)) {
+    removeTree(tempPath);
+    return fail("active_recovery", "could not clear invalid active map metadata");
+  }
+  if (renameStoragePath(tempPath.c_str(), activePath.c_str()) != 0) {
+    removeTree(tempPath);
+    return fail("active_recovery", "could not restore active map backup");
+  }
+  std::string restoredText;
+  const auto readback = readBoundedText(activePath, restoredText, kActiveMapBytes);
+  if (readback == TextRead::Error)
+    return fail("active_read", "restored active map metadata could not be read");
+  const auto restored = makeActivationWorkspace<ActiveMapSelection>();
+  if (readback != TextRead::Complete || restoredText != backup ||
+      !parseActiveMapText(restoredText, *restored).ok) {
+    removeTree(activePath);
+    return fail("active_recovery",
+                "restored active map metadata failed verification");
+  }
+  if (!removeTree(activeBackup))
+    return fail("active_recovery",
+                "could not clear restored active map backup");
+  return {true, "recovered_rollback",
+          "restored valid active map metadata backup"};
+}
+
+struct MapTransferInstaller::AnchorEvaluation {
+  InstallStatus status{true, "selection_anchor_none", ""};
+  bool present = false;
+  uint64_t ownHighestSequence = 0;
+  uint64_t verifiedHighestSequence = 0;
+  std::string verifiedSelectionText;
+  ActiveMapSelection newestOwnSelection;
+  bool hasNewestOwnSelection = false;
+};
+
+// When consecutive switches skip pending maps, both anchor slots deliberately
+// stay put. Bind the new pointer to that exact generation and board. The
+// optional field survives the existing atomic rename to .bak. A checksum is
+// evidence of ordering only: recovery must still validate the whole payload.
+static std::string anchorGeneration(const std::string &device, uint64_t sequence,
+                                    const std::string &selection) {
+  const auto bytes = device + "\n" + std::to_string(sequence) + "\n" + selection;
+  return sha256Hex(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size());
+}
+
+__attribute__((noinline)) static std::string activeMapText(
+    const ActiveMapSelection &selection, const std::string &anchorStamp = {});
+
+static bool selectionPredecessorMatches(const ActiveMapSelection &child,
+                                        const ActiveMapSelection &parent) {
+  return !parent.root.empty() &&
+         child.previousRoot == parent.root &&
+         child.previousMapId == parent.mapId &&
+         child.previousSessionId == parent.sessionId &&
+         child.previousManifestReceipt == parent.manifestReceipt &&
+         child.previousSignedManifestReceipt == parent.signedManifestReceipt &&
+         targetMetadataMatches(child.previousTarget, parent.target);
+}
+
 InstallStatus MapTransferInstaller::recoverActiveSelection() const {
   const std::string activePath = joinPath(storageRoot_, kActiveMapFile);
-  ActiveMapSelection selected;
-  InstallStatus active = readActiveMap(selected);
-  if (!active.ok && active.code == "active_missing") {
-    const auto anchor = recoverSelectionAnchor();
-    if (anchor.code != "selection_anchor_none") return anchor;
-  }
-  if (!active.ok || activeRootExists(selected.root)) {
-    if (active.ok || active.code == "active_missing")
-      return {true, "ok", ""};
-    if (active.code == "active_invalid") {
-      const std::string activeBackup = activePath + ".bak";
-      removeTree(activePath);
-      if (fileExists(activeBackup) &&
-          renameStoragePath(activeBackup.c_str(), activePath.c_str()) == 0) {
-        ActiveMapSelection backup;
-        InstallStatus backupStatus = readActiveMap(backup);
-        if (backupStatus.ok && activeRootExists(backup.root)) {
-          removeTree(activePath + ".tmp");
-          return {true, "recovered_rollback",
-                  "restored valid active map metadata backup"};
-        }
-        removeTree(activePath);
-      }
-      const auto anchor = recoverSelectionAnchor();
-      if (anchor.code != "selection_anchor_none" && anchor.code != "selection_anchor_unusable")
-        return anchor;
-      removeTree(activeBackup);
-      removeTree(activePath + ".tmp");
-      return {true, "recovered_rollback",
-              "cleared invalid active map metadata"};
-    }
-    return active;
-  }
-  if (!selected.previousRoot.empty() &&
-      rollbackRootMatches(selected.previousRoot, selected.previousMapId,
-                          selected.previousManifestReceipt,
-                          selected.previousSignedManifestReceipt)) {
+  const std::string activeBackup = activePath + ".bak";
+  struct Workspace {
+    ActiveMapSelection selected;
     ActiveMapSelection rollback;
-    rollback.mapId = selected.previousMapId;
-    rollback.sessionId = selected.previousSessionId;
-    rollback.root = selected.previousRoot;
-    rollback.target = selected.previousTarget;
-    rollback.manifestReceipt = selected.previousManifestReceipt;
-    rollback.signedManifestReceipt = selected.previousSignedManifestReceipt;
-    if (!writeActiveMap(rollback))
+    ActiveMapSelection backupSelected;
+    AnchorEvaluation anchor;
+    std::string backup;
+  };
+  const auto workspace = makeActivationWorkspace<Workspace>();
+  auto &selected = workspace->selected;
+  const InstallStatus active = readActiveMap(selected);
+  bool unreadablePrimary = false;
+  if (!active.ok && active.code != "active_missing" &&
+      active.code != "active_invalid") {
+    if (active.code != "active_read" ||
+        !noteSustainedReadFailure(ReadFailureKind::ActivePointer,
+                                  kActiveMapFile, lastReadError))
+      return active;
+    unreadablePrimary = true;
+  } else {
+    clearSustainedReadFailure(ReadFailureKind::ActivePointer, kActiveMapFile);
+  }
+
+  if (active.ok) {
+    const auto rootCheck = checkActiveRoot(selected.root);
+    if (rootCheck == RootCheck::Ready) {
+      clearSustainedReadFailure(ReadFailureKind::ActiveRoot, selected.root);
+      if (!selected.previousRoot.empty())
+        clearSustainedReadFailure(ReadFailureKind::RollbackRoot, selected.previousRoot);
+      return {true, "ok", ""};
+    }
+    bool persistentReadError = false;
+    if (rootCheck == RootCheck::IoError) {
+      if (!noteSustainedReadFailure(ReadFailureKind::ActiveRoot, selected.root,
+                                    lastReadError))
+        return fail("active_read", "active map root could not be read");
+      persistentReadError = true;
+    } else {
+      clearSustainedReadFailure(ReadFailureKind::ActiveRoot, selected.root);
+    }
+    if (!selected.previousRoot.empty()) {
+      const auto previousCheck = checkRecoveryPredecessor(
+          selected.previousRoot, selected.previousMapId,
+          selected.previousManifestReceipt,
+          selected.previousSignedManifestReceipt, persistentReadError);
+      if (previousCheck == RootCheck::IoError)
+        return fail("active_read", "previous map root could not be read");
+      if (previousCheck == RootCheck::Ready) {
+        auto &rollback = workspace->rollback;
+        rollback = ActiveMapSelection();
+        rollback.mapId = selected.previousMapId;
+        rollback.sessionId = selected.previousSessionId;
+        rollback.root = selected.previousRoot;
+        rollback.target = selected.previousTarget;
+        rollback.manifestReceipt = selected.previousManifestReceipt;
+        rollback.signedManifestReceipt = selected.previousSignedManifestReceipt;
+        if (!writeActiveMap(rollback))
+          return fail("active_recovery",
+                      "could not restore previous map selection");
+        clearRootRecoveryFailures();
+        return {true, "recovered_rollback", "restored previous map selection"};
+      }
+    }
+    if (persistentReadError) {
+      std::string currentText;
+      if (readBoundedText(activePath, currentText, kActiveMapBytes) !=
+              TextRead::Complete ||
+          !quarantineUnreadableBytes(activePath, currentText))
+        return fail("active_recovery",
+                    "could not preserve active map metadata after persistent root read failure");
+    }
+    if (!clearActiveMapSelection()) {
       return fail("active_recovery",
-                  "could not restore previous map selection");
-    return {true, "recovered_rollback", "restored previous map selection"};
+                  "could not clear missing active map selection");
+    }
+    clearRootRecoveryFailures();
+    return {true, "recovered_rollback",
+            persistentReadError
+                ? "cleared active map selection after persistent root read failure"
+                : "cleared missing active map selection"};
   }
-  if (!removeTree(activePath) || !removeTree(activePath + ".bak") ||
-      !removeTree(activePath + ".tmp")) {
-    return fail("active_recovery",
-                "could not clear missing active map selection");
+
+  // Authority order for missing, invalid, or persistently unreadable
+  // active-map.json:
+  // 1. Evaluate independent selection anchors (device-bound, sequenced,
+  //    payload-verified). Hard anchor errors (unreadable/oversized slot, newer
+  //    schema, conflict, foreign-newer device, non-sustained target I/O) fail
+  //    closed without altering primary or backup evidence.
+  // 2. When a fully verified active-map.json.bak proves lineage from
+  //    the newest own anchor (e.g. rapid switches while contents checks are
+  //    pending), prefer that newer verified backup over the older anchor.
+  //    Otherwise, a verified anchor wins over any unlinked/stale backup.
+  // 3. When no verified anchor applies, restore a validated .bak atomically
+  //    via .tmp so interrupted writes/restores remain restartable.
+  // 4. Confirmed unrecoverable: preserve any persistently unreadable file via
+  //    quarantine and clear only confirmed-invalid/stale state.
+  auto &anchorEval = workspace->anchor;
+  evaluateSelectionAnchors(anchorEval);
+  if (!anchorEval.status.ok)
+    return anchorEval.status;
+
+  auto &backup = workspace->backup;
+  auto &backupSelected = workspace->backupSelected;
+  const auto backupRead = readBoundedText(activeBackup, backup, kActiveMapBytes);
+  bool quarantineUnreadableBackup = false;
+  bool backupCandidateReady = false;
+  bool backupSupersedesAnchor = false;
+  if (backupRead == TextRead::Error) {
+    if (!noteSustainedReadFailure(ReadFailureKind::ActiveBackup, activeBackup,
+                                  lastReadError))
+      return fail("active_read", "active map backup could not be read");
+    quarantineUnreadableBackup = true;
+  } else {
+    clearSustainedReadFailure(ReadFailureKind::ActiveBackup, activeBackup);
+    if (backupRead == TextRead::Complete &&
+        parseActiveMapText(backup, backupSelected).ok) {
+      if (anchorEval.verifiedHighestSequence > 0) {
+        const bool lineageProven =
+            anchorEval.hasNewestOwnSelection &&
+            !backupSelected.manifestReceipt.empty() &&
+            !backupSelected.signedManifestReceipt.empty() &&
+            backupSelected.root != anchorEval.newestOwnSelection.root &&
+            (selectionPredecessorMatches(backupSelected,
+                                         anchorEval.newestOwnSelection) ||
+             (anchorEval.verifiedHighestSequence == anchorEval.ownHighestSequence &&
+              !backupSelected.previousRoot.empty() &&
+              backup == activeMapText(backupSelected, anchorGeneration(
+                  operationDeviceID_, anchorEval.ownHighestSequence,
+                  anchorEval.verifiedSelectionText))));
+        if (lineageProven) {
+          const auto backupCheck =
+              checkBackupSelection(backupSelected, true);
+          if (backupCheck == RootCheck::IoError) {
+            if (!noteSustainedReadFailure(ReadFailureKind::ActiveBackup,
+                                          backupSelected.root, lastReadError))
+              return fail("active_read",
+                          "active map backup root could not be read");
+          } else {
+            clearSustainedReadFailure(ReadFailureKind::ActiveBackup,
+                                      backupSelected.root);
+            if (backupCheck == RootCheck::Ready) {
+              backupCandidateReady = true;
+              backupSupersedesAnchor = true;
+            }
+          }
+        }
+      } else {
+        const auto backupCheck = checkBackupSelection(
+            backupSelected,
+            anchorEval.status.code == "selection_anchor_unusable");
+        if (backupCheck == RootCheck::IoError) {
+          if (!noteSustainedReadFailure(ReadFailureKind::ActiveBackup,
+                                        backupSelected.root, lastReadError))
+            return fail("active_read",
+                        "active map backup root could not be read");
+          quarantineUnreadableBackup = true;
+        } else {
+          clearSustainedReadFailure(ReadFailureKind::ActiveBackup,
+                                    backupSelected.root);
+          if (backupCheck == RootCheck::Ready)
+            backupCandidateReady = true;
+        }
+      }
+    }
   }
-  return {true, "recovered_rollback",
-          "cleared missing active map selection"};
+
+  if (unreadablePrimary) {
+    if (!quarantineUnreadableFileByRename(activePath))
+      return fail("active_recovery",
+                  "could not preserve unreadable active map metadata");
+    clearSustainedReadFailure(ReadFailureKind::ActivePointer, kActiveMapFile);
+  }
+
+  if (backupSupersedesAnchor)
+    return restoreActiveMapBackup(activePath, activeBackup, backup);
+
+  if (anchorEval.verifiedHighestSequence > 0) {
+    if (quarantineUnreadableBackup &&
+        !quarantineUnreadableFileByRename(activeBackup))
+      return fail("active_recovery",
+                  "could not preserve unreadable active map backup");
+    return commitSelectionAnchor(anchorEval.verifiedSelectionText);
+  }
+
+  if (backupCandidateReady)
+    return restoreActiveMapBackup(activePath, activeBackup, backup);
+
+  if (quarantineUnreadableBackup) {
+    if (!quarantineUnreadableFileByRename(activeBackup))
+      return fail("active_recovery",
+                  "could not preserve unreadable active map backup");
+  }
+
+  if (unreadablePrimary) {
+    if (!removeTree(activeBackup) || !removeTree(activePath + ".tmp"))
+      return fail("active_recovery",
+                  "could not clear invalid active map metadata backup");
+    return {true, "recovered_rollback",
+            "quarantined persistently unreadable active map metadata"};
+  }
+
+  if (active.code == "active_invalid") {
+    if (!clearActiveMapSelection())
+      return fail("active_recovery",
+                  "could not clear invalid active map metadata");
+    return {true, "recovered_rollback",
+            "cleared invalid active map metadata"};
+  }
+
+  if (backupRead != TextRead::Missing) {
+    if (!removeTree(activeBackup) || !removeTree(activePath + ".tmp"))
+      return fail("active_recovery",
+                  "could not clear invalid active map backup");
+    return anchorEval.status.code == "selection_anchor_unusable"
+               ? anchorEval.status
+               : InstallStatus{true, "recovered_rollback",
+                               "cleared invalid active map metadata backup"};
+  }
+  if (anchorEval.status.code == "selection_anchor_unusable")
+    return anchorEval.status;
+  return {true, "ok", ""};
 }
 
 InstallStatus MapTransferInstaller::recoverInterruptedActivation() const {
   const std::string transactionPath =
       joinPath(storageRoot_, kActivationTransactionFile);
   std::string transaction;
-  if (!readTextFile(transactionPath, transaction, kActivationTransactionBytes)) {
+  const auto read =
+      readBoundedText(transactionPath, transaction, kActivationTransactionBytes);
+  if (read == TextRead::Error || read == TextRead::Oversized)
+    return fail("transaction_recovery", "activation journal is unreadable");
+  if (read == TextRead::Missing) {
     const std::string backupPath = transactionPath + ".bak";
-    if (fileExists(transactionPath))
-      return fail("transaction_recovery","activation journal is unreadable");
-    if (!fileExists(backupPath)) {
+    // Inspect the backup in place. Never replace unreadable/foreign evidence
+    // merely to choose a parser; the actual recovery inventories all variants.
+    const auto backupRead =
+        readBoundedText(backupPath, transaction, kActivationTransactionBytes);
+    if (backupRead == TextRead::Missing) {
       // A temporary alone was never published: activation writes its journal
       // before any other mutation, and the pending intent resumes the work.
       removeTree(transactionPath + ".tmp");
       return recoverActiveSelection();
     }
-    // Inspect the backup in place. Never replace unreadable/foreign evidence
-    // merely to choose a parser; the actual recovery inventories all variants.
-    if (!readTextFile(backupPath, transaction, kActivationTransactionBytes)) {
+    if (backupRead != TextRead::Complete) {
       return fail("transaction_recovery",
                   "could not recover map activation journal");
     }
   }
 
-  return dispatchActivationRecovery(transaction);
+  const auto recovered = dispatchActivationRecovery(transaction);
+  if (recovered.ok)
+    clearRootRecoveryFailures();
+  return recovered;
 }
 
 InstallStatus MapTransferInstaller::dispatchActivationRecovery(const std::string &transaction) const {
@@ -3373,60 +3883,115 @@ InstallStatus MapTransferInstaller::recoverLegacyActivationTransaction(
        (!previousTargetParsed || !targetMetadataEmpty(previousTarget))) ||
       !root_state::archiveJournalAccepts(phase)) {
     const auto clearInvalidTransaction = [&]() {
-      return removeTree(transactionPath) &&
-             removeTree(transactionPath + ".bak") &&
-             removeTree(transactionPath + ".tmp");
+      return removeTree(transactionPath + ".bak") &&
+             removeTree(transactionPath + ".tmp") &&
+             removeTree(transactionPath);
     };
     ActiveMapSelection selected;
     InstallStatus active = readActiveMap(selected);
+    bool unreadablePrimary = false;
+    if (active.code == "active_read") {
+      if (!noteSustainedReadFailure(ReadFailureKind::ActivePointer,
+                                    kActiveMapFile, lastReadError))
+        return active;
+      unreadablePrimary = true;
+    } else {
+      clearSustainedReadFailure(ReadFailureKind::ActivePointer, kActiveMapFile);
+    }
     if (active.ok && selected.root != "/VECTMAP") {
       MapManifest installed;
-      if (readInstalledManifest(selected.root, installed).ok &&
-          installed.mapId == selected.mapId &&
-          installedMapContentsMatch(selected.root, installed)) {
+      const auto installedStatus = readInstalledManifest(selected.root, installed);
+      bool persistentReadError = false;
+      const bool installedReadError =
+          installedStatus.code == "installed_root_read" ||
+          installedStatus.code == "installed_manifest_read";
+      if (installedReadError) {
+        if (!noteSustainedReadFailure(ReadFailureKind::TransactionNewPayload,
+                                      selected.root, lastReadError))
+          return fail("active_read", installedStatus.message);
+        persistentReadError = true;
+      }
+      const RootCheck contentsCheck =
+          (!installedReadError && installedStatus.ok &&
+           installed.mapId == selected.mapId)
+              ? checkInstalledMapContents(selected.root, installed, false)
+              : RootCheck::MissingOrInvalid;
+      if (contentsCheck == RootCheck::IoError) {
+        if (!noteSustainedReadFailure(ReadFailureKind::TransactionNewPayload,
+                                      selected.root, lastReadError))
+          return fail("active_read", "installed map contents could not be read");
+        persistentReadError = true;
+      } else if (!persistentReadError) {
+        clearSustainedReadFailure(ReadFailureKind::TransactionNewPayload,
+                                  selected.root);
+      }
+      if (contentsCheck == RootCheck::Ready) {
         if (!clearInvalidTransaction())
           return fail("transaction_invalid",
                       "could not clear invalid map activation transaction");
         return {true, "recovered_commit",
                 "verified selected map after clearing invalid transaction"};
       }
-      if (!selected.previousRoot.empty() &&
-          rollbackRootMatches(selected.previousRoot, selected.previousMapId,
-                              selected.previousManifestReceipt,
-                              selected.previousSignedManifestReceipt)) {
-        ActiveMapSelection rollback;
-        rollback.mapId = selected.previousMapId;
-        rollback.sessionId = selected.previousSessionId;
-        rollback.root = selected.previousRoot;
-        rollback.target = selected.previousTarget;
-        rollback.manifestReceipt = selected.previousManifestReceipt;
-        rollback.signedManifestReceipt = selected.previousSignedManifestReceipt;
-        if (!writeActiveMap(rollback))
-          return fail(
-              "transaction_recovery",
-              "could not restore previous map after invalid transaction");
-        if (!clearInvalidTransaction())
-          return fail("transaction_invalid",
-                      "could not clear invalid map activation transaction");
-        if (!removeTree(joinPath(storageRoot_, selected.root)))
-          return fail(
-              "transaction_cleanup",
-              "restored previous map but could not remove invalid version");
-        return {true, "recovered_rollback",
-                "restored previous map after invalid transaction"};
+      if (!selected.previousRoot.empty()) {
+        const auto previousCheck = checkRecoveryPredecessor(
+            selected.previousRoot, selected.previousMapId,
+            selected.previousManifestReceipt,
+            selected.previousSignedManifestReceipt, persistentReadError);
+        if (previousCheck == RootCheck::IoError)
+          return fail("active_read", "previous map root could not be read");
+        if (previousCheck == RootCheck::Ready) {
+          if (persistentReadError &&
+              !quarantineUnreadableBytes(transactionPath, transaction))
+            return fail("transaction_recovery",
+                        "could not preserve invalid activation transaction");
+          ActiveMapSelection rollback;
+          rollback.mapId = selected.previousMapId;
+          rollback.sessionId = selected.previousSessionId;
+          rollback.root = selected.previousRoot;
+          rollback.target = selected.previousTarget;
+          rollback.manifestReceipt = selected.previousManifestReceipt;
+          rollback.signedManifestReceipt = selected.previousSignedManifestReceipt;
+          if (!writeActiveMap(rollback))
+            return fail(
+                "transaction_recovery",
+                "could not restore previous map after invalid transaction");
+          if (!clearInvalidTransaction())
+            return fail("transaction_invalid",
+                        "could not clear invalid map activation transaction");
+          if (!persistentReadError &&
+              !removeTree(joinPath(storageRoot_, selected.root)))
+            return fail(
+                "transaction_cleanup",
+                "restored previous map but could not remove invalid version");
+          return {true, "recovered_rollback",
+                  persistentReadError
+                      ? "restored previous map after persistent read failure"
+                      : "restored previous map after invalid transaction"};
+        }
       }
-      if (!removeTree(activePath)) {
+      if (persistentReadError &&
+          !quarantineUnreadableBytes(transactionPath, transaction))
+        return fail("transaction_recovery",
+                    "could not preserve invalid activation transaction");
+      if (!clearActiveMapSelection()) {
         return fail("transaction_recovery",
                     "could not clear invalid selected map metadata");
       }
       if (!clearInvalidTransaction() ||
-          !removeTree(joinPath(storageRoot_, selected.root))) {
+          (!persistentReadError &&
+           !removeTree(joinPath(storageRoot_, selected.root)))) {
         return fail("transaction_recovery",
                     "could not clear unverifiable map transaction");
       }
       return {true, "recovered_rollback",
-              "discarded unverifiable map after invalid transaction"};
+              persistentReadError
+                  ? "cleared unverifiable selection after persistent read failure"
+                  : "discarded unverifiable map after invalid transaction"};
     }
+    if (unreadablePrimary &&
+        !quarantineUnreadableBytes(transactionPath, transaction))
+      return fail("transaction_recovery",
+                  "could not preserve invalid activation transaction");
     if (!clearInvalidTransaction())
       return fail("transaction_invalid",
                   "could not clear invalid map activation transaction");
@@ -3445,18 +4010,52 @@ InstallStatus MapTransferInstaller::recoverLegacyActivationTransaction(
 
   ActiveMapSelection active;
   InstallStatus activeStatus = readActiveMap(active);
+  bool quarantineUnreadablePrimary = false;
+  if (activeStatus.code == "active_read") {
+    if (!noteSustainedReadFailure(ReadFailureKind::ActivePointer,
+                                  kActiveMapFile, lastReadError))
+      return activeStatus;
+    quarantineUnreadablePrimary = true;
+    activeStatus = fail("active_invalid", "active map metadata is persistently unreadable");
+  } else {
+    clearSustainedReadFailure(ReadFailureKind::ActivePointer, kActiveMapFile);
+  }
   const bool activePointsToNewRoot = activeStatus.ok && active.root == root;
   const bool selectedNewRoot = activePointsToNewRoot && active.mapId == mapId &&
                                active.sessionId == sessionId;
   MapManifest installedManifest;
-  const bool selectedRootVerified =
-      selectedNewRoot && readInstalledManifest(root, installedManifest).ok &&
+  const InstallStatus installedStatus =
+      selectedNewRoot ? readInstalledManifest(root, installedManifest)
+                      : InstallStatus{};
+  bool persistentReadError = false;
+  const bool installedReadError =
+      installedStatus.code == "installed_root_read" ||
+      installedStatus.code == "installed_manifest_read";
+  if (installedReadError) {
+    if (!noteSustainedReadFailure(ReadFailureKind::TransactionNewPayload, root,
+                                  lastReadError))
+      return fail("active_read", installedStatus.message);
+    persistentReadError = true;
+  }
+  const bool metadataMatches =
+      !installedReadError && selectedNewRoot && installedStatus.ok &&
       installedManifest.mapId == mapId &&
-      installedMapContentsMatch(root, installedManifest) &&
       (targetMetadataEmpty(transactionTarget) ||
        targetMetadataMatches(transactionTarget,
                              targetMetadata(installedManifest)));
-  if (selectedRootVerified) {
+  const RootCheck contentsCheck =
+      metadataMatches
+          ? checkInstalledMapContents(root, installedManifest, false)
+          : RootCheck::MissingOrInvalid;
+  if (contentsCheck == RootCheck::IoError) {
+    if (!noteSustainedReadFailure(ReadFailureKind::TransactionNewPayload, root,
+                                  lastReadError))
+      return fail("active_read", "installed map contents could not be read");
+    persistentReadError = true;
+  } else if (!persistentReadError && selectedNewRoot) {
+    clearSustainedReadFailure(ReadFailureKind::TransactionNewPayload, root);
+  }
+  if (contentsCheck == RootCheck::Ready) {
     const MapTargetMetadata installedTarget = targetMetadata(installedManifest);
     bool pointerUpdated = true;
     if (!targetMetadataMatches(active.target, installedTarget) ||
@@ -3479,20 +4078,42 @@ InstallStatus MapTransferInstaller::recoverLegacyActivationTransaction(
   }
 
   bool restoredPrevious = false;
-  if ((!activeStatus.ok || activePointsToNewRoot) && !previousRoot.empty() &&
-      rollbackRootMatches(previousRoot, previousMapId, previousManifestReceipt,
-                          previousSignedManifestReceipt)) {
-    ActiveMapSelection rollback;
-    rollback.mapId = previousMapId;
-    rollback.sessionId = previousSessionId;
-    rollback.root = previousRoot;
-    rollback.target = previousTarget;
-    rollback.manifestReceipt = previousManifestReceipt;
-    rollback.signedManifestReceipt = previousSignedManifestReceipt;
-    if (!writeActiveMap(rollback))
+  if ((!activeStatus.ok || activePointsToNewRoot) && !previousRoot.empty()) {
+    const auto previousCheck = checkRecoveryPredecessor(
+        previousRoot, previousMapId, previousManifestReceipt,
+        previousSignedManifestReceipt, persistentReadError);
+    if (previousCheck == RootCheck::IoError)
+      return fail("active_read", "previous map root could not be read");
+    if (previousCheck == RootCheck::Ready) {
+      if (quarantineUnreadablePrimary) {
+        if (!quarantineUnreadableFileByRename(activePath))
+          return fail("transaction_recovery",
+                      "could not preserve unreadable active map metadata");
+        quarantineUnreadablePrimary = false;
+      }
+      ActiveMapSelection rollback;
+      rollback.mapId = previousMapId;
+      rollback.sessionId = previousSessionId;
+      rollback.root = previousRoot;
+      rollback.target = previousTarget;
+      rollback.manifestReceipt = previousManifestReceipt;
+      rollback.signedManifestReceipt = previousSignedManifestReceipt;
+      if (!writeActiveMap(rollback))
+        return fail("transaction_recovery",
+                    "could not restore previous map selection");
+      restoredPrevious = true;
+    }
+  }
+
+  if (persistentReadError &&
+      !quarantineUnreadableBytes(transactionPath, transaction))
+    return fail("transaction_recovery",
+                "could not preserve activation transaction evidence");
+  if (quarantineUnreadablePrimary) {
+    if (!quarantineUnreadableFileByRename(activePath))
       return fail("transaction_recovery",
-                  "could not restore previous map selection");
-    restoredPrevious = true;
+                  "could not preserve unreadable active map metadata");
+    quarantineUnreadablePrimary = false;
   }
 
   const bool discardInvalidActive = !activeStatus.ok &&
@@ -3500,18 +4121,24 @@ InstallStatus MapTransferInstaller::recoverLegacyActivationTransaction(
                                     !restoredPrevious;
   const bool discardIncompleteSelection =
       activePointsToNewRoot && !restoredPrevious;
+  const bool clearSelection =
+      discardInvalidActive || discardIncompleteSelection;
   const bool cleanupComplete =
-      (!(discardInvalidActive || discardIncompleteSelection) ||
-       removeTree(activePath)) &&
-      removeTree(joinPath(storageRoot_, root)) &&
+      (!clearSelection || clearActiveMapSelection()) &&
+      (persistentReadError ||
+       removeTree(joinPath(storageRoot_, root))) &&
       (preserveStagedArchive || removeTree(stagingRoot(sessionId))) &&
-      removeTree(activePath + ".bak") && removeTree(activePath + ".tmp") &&
+      (clearSelection ||
+       (removeTree(activePath + ".bak") && removeTree(activePath + ".tmp"))) &&
       removeTree(transactionPath + ".bak") &&
       removeTree(transactionPath + ".tmp");
   if (!cleanupComplete || !removeTree(transactionPath))
     return fail("transaction_cleanup",
                 "could not clear interrupted map version");
-  return {true, "recovered_rollback", "rolled back interrupted map activation"};
+  return {true, "recovered_rollback",
+          persistentReadError
+              ? "rolled back interrupted map activation after persistent read failure"
+              : "rolled back interrupted map activation"};
 }
 
 InstallStatus
@@ -3538,19 +4165,20 @@ MapTransferInstaller::rollbackActiveMap(const std::string &sessionId) const {
     return {true,"active_retained","retained selection from before same-content attempt"};
   }
   if (selected.previousRoot.empty()) {
-    const std::string activePath =
-        joinPath(storageRoot_, kActiveMapFile);
-    if (!removeTree(activePath) || !removeTree(activePath + ".bak") ||
-        !removeTree(activePath + ".tmp")) {
+    if (!clearActiveMapSelection()) {
       return fail("active_rollback_clear",
                   "could not clear rejected first map selection");
     }
     return {true, "active_cleared",
             "cleared rejected first map selection"};
   }
-  if (!rollbackRootMatches(selected.previousRoot, selected.previousMapId,
-                           selected.previousManifestReceipt,
-                           selected.previousSignedManifestReceipt)) {
+  const auto rollbackCheck = checkRollbackRoot(
+      selected.previousRoot, selected.previousMapId,
+      selected.previousManifestReceipt,
+      selected.previousSignedManifestReceipt);
+  if (rollbackCheck == RootCheck::IoError)
+    return fail("active_read", "previous map root could not be read");
+  if (rollbackCheck != RootCheck::Ready) {
     return fail("active_rollback_unavailable",
                 "previous map is unavailable for renderer rollback");
   }
@@ -3715,7 +4343,8 @@ InstallStatus MapTransferInstaller::discardAllUnselectedStreamMaps() const {
 bool MapTransferInstaller::hasInterruptedActivation() const {
   const std::string transactionPath =
       joinPath(storageRoot_, kActivationTransactionFile);
-  return fileExists(transactionPath) || fileExists(transactionPath + ".bak");
+  return !selectionFileMissing(transactionPath) ||
+         !selectionFileMissing(transactionPath + ".bak");
 }
 
 bool MapTransferInstaller::hasPendingSelectionActivation(
@@ -3757,8 +4386,15 @@ MapTransferInstaller::readActiveMap(ActiveMapSelection &selection) const {
   selection = ActiveMapSelection();
   const std::string activePath = joinPath(storageRoot_, kActiveMapFile);
   std::string text;
-  if (!readTextFile(activePath, text, kActiveMapBytes))
+  const auto read = readBoundedText(activePath, text, kActiveMapBytes);
+  if (read != TextRead::Error)
+    clearSustainedReadFailure(ReadFailureKind::ActivePointer, kActiveMapFile);
+  if (read == TextRead::Missing)
     return fail("active_missing", "active map metadata is missing");
+  if (read == TextRead::Oversized)
+    return fail("active_invalid", "active map metadata is oversized");
+  if (read == TextRead::Error)
+    return fail("active_read", "active map metadata could not be read");
   return parseActiveMapText(text, selection);
 }
 
@@ -4636,7 +5272,8 @@ InstallStatus MapTransferInstaller::recordContentsCheck(const InstalledMap &map,
 }
 
 InstallStatus MapTransferInstaller::selectInstalledMap(
-    const std::string &sessionId, const std::string &receipt, bool contentsProven) const {
+    const std::string &sessionId, const std::string &receipt, bool contentsProven,
+    ActiveMapSelection *selected) const {
   if (hasInterruptedActivation()) return fail("library_busy", "map activation needs recovery");
   struct Workspace { InstalledMap map; ActiveMapSelection previous; MapManifest manifest; };
   const auto w = makeActivationWorkspace<Workspace>();
@@ -4644,8 +5281,16 @@ InstallStatus MapTransferInstaller::selectInstalledMap(
   if (!status.ok) return status;
   if (receipt != w->map.manifestReceipt) return fail("library_identity", "map version changed");
   status = readActiveMap(w->previous);
+  if (status.code == "active_read" || status.code == "active_invalid") {
+    const auto recovered = recoverActiveSelection();
+    if (!recovered.ok) return recovered;
+    status = readActiveMap(w->previous);
+  }
   if (!status.ok && status.code != "active_missing") return status;
-  if (w->previous.root == w->map.root) return {true, "selected", ""};
+  if (w->previous.root == w->map.root) {
+    if (selected) *selected = std::move(w->previous);
+    return {true, "selected", ""};
+  }
   if (!contentsProven && !canReturnTo(w->previous)) {
     // Damage found later would leave the rider with this map: the selected map
     // can neither be removed nor installed again.
@@ -4660,7 +5305,9 @@ InstallStatus MapTransferInstaller::selectInstalledMap(
   // Before the pointer moves, so that no power cut can lose what is owed.
   status = recordContentsCheck(w->map, contentsProven);
   if (!status.ok) return status;
-  return switchToInstalledMap(w->map, w->manifest, w->previous);
+  status = switchToInstalledMap(w->map, w->manifest, w->previous);
+  if (status.ok && selected) *selected = std::move(w->previous);
+  return status;
 }
 
 InstallStatus MapTransferInstaller::leaveDamagedMap(
@@ -4684,14 +5331,12 @@ InstallStatus MapTransferInstaller::leaveDamagedMap(
   if (!status.ok) return status;
   // The damaged map becomes the previous one. If the renderer refuses the
   // other map, its rollback names what is still on screen.
-  status = switchToInstalledMap(w->map, w->manifest, shown);
-  if (!status.ok) return status;
-  return readActiveMap(shown);
+  return switchToInstalledMap(w->map, w->manifest, shown);
 }
 
 InstallStatus MapTransferInstaller::switchToInstalledMap(
     const InstalledMap &map, const MapManifest &manifest,
-    const ActiveMapSelection &previous) const {
+    ActiveMapSelection &selection) const {
   // The metadata is built in place, off this task's small stack.
   struct Workspace {
     explicit Workspace(const MapManifest &source) : target(targetMetadata(source)) {}
@@ -4705,7 +5350,8 @@ InstallStatus MapTransferInstaller::switchToInstalledMap(
   if (!map.signedManifestReceipt.empty()) {
     next.manifestReceipt = map.manifestReceipt; next.signedManifestReceipt = map.signedManifestReceipt;
   }
-  if (!previous.root.empty()) {
+  if (!selection.root.empty()) {
+    const auto &previous = selection;
     next.previousMapId = previous.mapId; next.previousSessionId = previous.sessionId;
     next.previousRoot = previous.root; next.previousTarget = previous.target;
     next.previousManifestReceipt = previous.manifestReceipt;
@@ -4713,15 +5359,22 @@ InstallStatus MapTransferInstaller::switchToInstalledMap(
   }
   // Reuse the canonical selection's readback, atomic backup and predecessor
   // anchors. There is no file move and no new upload/installation receipt.
-  if (writeActiveMap(next)) return {true, "selected", ""};
+  if (writeActiveMap(next)) {
+    selection = std::move(next);
+    return {true, "selected", ""};
+  }
   // A failed readback is ambiguous: reconcile the canonical pointer before
   // reporting failure, so a completed write cannot strand the old renderer.
   const auto recovered = recoverActiveSelection();
   if (!recovered.ok) return recovered;
   auto &actual = w->actual;
-  if (readActiveMap(actual).ok && actual.root == next.root && actual.mapId == next.mapId &&
-      actual.manifestReceipt == next.manifestReceipt && actual.signedManifestReceipt == next.signedManifestReceipt)
+  const auto actualStatus = readActiveMap(actual);
+  if (actualStatus.code == "active_read") return actualStatus;
+  if (actualStatus.ok && actual.root == next.root && actual.mapId == next.mapId &&
+      actual.manifestReceipt == next.manifestReceipt && actual.signedManifestReceipt == next.signedManifestReceipt) {
+    selection = std::move(actual);
     return {true, "selected", ""};
+  }
   return fail("library_selection", "map selection did not complete");
 }
 
@@ -4745,7 +5398,14 @@ InstallStatus MapTransferInstaller::removeInstalledMap(
       own->root = map.root; own->mapId = map.mapId;
       own->manifestReceipt = map.manifestReceipt;
       own->signedManifestReceipt = map.signedManifestReceipt;
-      if (anchorSelectionVerified(*own))
+      const auto check = checkAnchorSelection(*own);
+      if (check == RootCheck::Ready) {
+        clearSustainedReadFailure(ReadFailureKind::AnchorTarget, map.root);
+        return fail("library_in_use", "map is retained until a map is selected");
+      }
+      if (check == RootCheck::IoError &&
+          !noteSustainedReadFailure(ReadFailureKind::AnchorTarget, map.root,
+                                    lastReadError))
         return fail("library_in_use", "map is retained until a map is selected");
     } else if (selected.root != shownRoot) {
       return fail("library_in_use", "map is retained until the selected map is shown");
@@ -4766,8 +5426,9 @@ InstallStatus MapTransferInstaller::removeInstalledMap(
 bool MapTransferInstaller::automaticMapSelection() const {
   std::string value;
   const auto path = joinPath(storageRoot_, "/VECTMAP/.library-automatic");
-  if (!fileExists(path) && !fileExists(path + ".bak")) return true;
-  return (readTextFile(path, value, 8) || readTextFile(path + ".bak", value, 8)) && value == "auto\n";
+  auto read = readBoundedText(path, value, 8);
+  if (read == TextRead::Missing) read = readBoundedText(path + ".bak", value, 8);
+  return read == TextRead::Missing || (read == TextRead::Complete && value == "auto\n");
 }
 
 bool MapTransferInstaller::setAutomaticMapSelection(bool enabled) const {
@@ -4787,7 +5448,7 @@ bool MapTransferInstaller::writeManualSelectionIntent(const std::string &session
 
 bool MapTransferInstaller::manualSelectionIntentPending() const {
   const auto path = joinPath(storageRoot_, kManualSelectionIntentFile);
-  return fileExists(path) || fileExists(path + ".bak");
+  return !selectionFileMissing(path) || !selectionFileMissing(path + ".bak");
 }
 
 bool MapTransferInstaller::discardManualSelectionIntent() const {
@@ -4797,19 +5458,75 @@ bool MapTransferInstaller::discardManualSelectionIntent() const {
 
 InstallStatus MapTransferInstaller::reconcileManualSelectionIntent() const {
   const auto path = joinPath(storageRoot_, kManualSelectionIntentFile);
-  if (!manualSelectionIntentPending()) return {true, "library_intent_none", ""};
+  const auto validIntent = [&](const std::string &text) {
+    return safeId(jsonStringValue(text, "sessionId")) &&
+           safeActiveRoot(jsonStringValue(text, "root")) &&
+           isHexSha256(jsonStringValue(text, "manifestReceipt"));
+  };
   std::string intent;
-  const bool readable = readTextFile(path, intent, 1024) ||
-                        readTextFile(path + ".bak", intent, 1024);
+  auto read = readBoundedText(path, intent, 1024);
+  if (read == TextRead::Missing || read == TextRead::Oversized ||
+      (read == TextRead::Complete && !validIntent(intent))) {
+    std::string backupText;
+    const auto backup = readBoundedText(path + ".bak", backupText, 1024);
+    if (read == TextRead::Missing && backup == TextRead::Missing)
+      return {true, "library_intent_none", ""};
+    if (backup == TextRead::Error)
+      return fail("library_policy_write", "manual selection journal must be retried");
+    if (backup == TextRead::Complete && validIntent(backupText)) {
+      intent = std::move(backupText);
+      read = TextRead::Complete;
+    } else {
+      read = TextRead::Oversized;
+    }
+  }
+  if (read == TextRead::Error)
+    return fail("library_policy_write", "manual selection journal must be retried");
+  if (hasInterruptedActivation())
+    return fail("library_policy_write", "manual selection awaits activation recovery");
   ActiveMapSelection active;
   const auto status = readActiveMap(active);
+  if (status.code == "active_read")
+    return fail("library_policy_write", "manual selection must be retried");
   // The canonical pointer is still under recovery: keep the journal so the
   // manual pin is neither lost nor applied to a pointer that may roll back.
   if (!status.ok && status.code != "active_missing") return status;
+  if (status.code == "active_missing") {
+    const std::string activeBackup = joinPath(storageRoot_, kActiveMapFile) + ".bak";
+    if (!selectionFileMissing(activeBackup))
+      return fail("library_policy_write", "manual selection awaits active pointer recovery");
+    for (unsigned slot = 0; slot < 2; ++slot) {
+      const auto anchorPath =
+          joinPath(storageRoot_, "/VECTMAP/.selection-anchor-" + std::to_string(slot));
+      std::string bytes;
+      const auto anchorRead =
+          readBoundedText(anchorPath, bytes, selection_anchor::kMaximumBytes);
+      if (anchorRead == TextRead::Missing) continue;
+      if (anchorRead != TextRead::Complete)
+        return fail("library_policy_write", "manual selection awaits anchor recovery");
+      selection_anchor::Record record;
+      const auto decoded = selection_anchor::decode(bytes, record);
+      if (decoded == selection_anchor::Decode::Unsupported)
+        return fail("library_policy_write", "manual selection awaits anchor recovery");
+      if (decoded != selection_anchor::Decode::Valid) continue;
+      if (!record.device.empty() && record.device != operationDeviceID_) continue;
+      const auto anchored = makeActivationWorkspace<ActiveMapSelection>();
+      if (read == TextRead::Complete &&
+          parseActiveMapText(record.selection, *anchored).ok &&
+          anchored->sessionId == jsonStringValue(intent, "sessionId") &&
+          anchored->root == jsonStringValue(intent, "root") &&
+          (anchored->manifestReceipt.empty() ||
+           anchored->manifestReceipt == jsonStringValue(intent, "manifestReceipt"))) {
+        const auto check = checkAnchorSelection(*anchored);
+        if (check == RootCheck::Ready || check == RootCheck::IoError)
+          return fail("library_policy_write", "manual selection awaits anchor recovery");
+      }
+    }
+  }
   // The pointer is the durable outcome of Use. Only the journaled exact target
   // pins manual selection; any other pointer means Use never took effect or
   // was rolled back, so the earlier automatic/manual policy stays unchanged.
-  const bool selected = readable && status.ok &&
+  const bool selected = read == TextRead::Complete && status.ok &&
       active.sessionId == jsonStringValue(intent, "sessionId") &&
       active.root == jsonStringValue(intent, "root") &&
       (active.manifestReceipt.empty() ||
@@ -4829,6 +5546,11 @@ bool MapTransferInstaller::pruneObsoleteInstalledMaps(
   InstallStatus status = readActiveMap(selected);
   if (!status.ok && status.code != "active_missing")
     return false;
+  if (status.code == "active_missing" &&
+      !selectionFileMissing(joinPath(storageRoot_, kActiveMapFile) + ".bak"))
+    return false;
+  const bool preserveUnverifiedRoots =
+      status.code == "active_missing" && hasQuarantinedActivePointer();
   const std::string root = joinPath(storageRoot_, "VECTMAP/.maps");
   std::string pendingRoot;
   std::string pending;
@@ -4872,21 +5594,38 @@ bool MapTransferInstaller::pruneObsoleteInstalledMaps(
     }
     const std::string candidate = std::string("/VECTMAP/.maps/") + name;
     const std::string candidatePath = joinPath(root, name);
-    auto rootState = rootMarkers(candidatePath);
-    const bool consumed = rootState.has(root_state::Marker::Consumed);
-    ReadyStreamMap recoverableReady;
-    const bool freshReady =
-        !consumed && rootState.uploadFinished() &&
-        readReadyStreamMap(name, recoverableReady).ok;
+    // Keep a single view of each marker. A second failed lookup must never
+    // turn a known library map into apparently abandoned staging.
+    bool uncertain = false;
+    auto rootState = root_state::markers([&](const std::string &path) {
+      const auto probe = probePath(path, false);
+      if (probe == PathProbe::IoError || probe == PathProbe::WrongType)
+        uncertain = true;
+      return probe == PathProbe::Present;
+    }, candidatePath);
+    const auto receipt = probePath(joinPath(candidatePath, kInstalledReceiptFile), false);
+    if (receipt != PathProbe::Missing)
+      continue;
+    const bool keepInstalling = keepInstallingSessionId.empty() ||
+                                name == keepInstallingSessionId;
+    if (rootState.pruneKeepsByMarkers(keepInstalling) || uncertain)
+      continue;
+    const bool finished = rootState.uploadFinished();
+    const bool prepared = rootState.has(root_state::Marker::OperationPrepared);
+    const bool installing = rootState.has(root_state::Marker::Installing);
+    if (uncertain)
+      continue;
+    if (finished) {
+      ReadyStreamMap recoverableReady;
+      const auto ready = readReadyStreamMap(name, recoverableReady);
+      if (ready.ok || ready.code == "stream_ready_read")
+        continue;
+    }
+    const bool explicitlyAbandonedStaging = installing && !finished && !prepared;
     if (candidate == selected.root || candidate == selected.previousRoot ||
         candidate == pendingRoot || candidate == transactionRoot ||
         candidate == transactionPreviousRoot || selectionAnchorProtectsRoot(candidate) ||
-        freshReady ||
-        // Completed maps form the persistent SD library. Cleanup may reclaim
-        // abandoned staging, never another city that the rider installed.
-        rootState.pruneKeepsByMarkers(keepInstallingSessionId.empty() ||
-                                      name == keepInstallingSessionId) ||
-        fileExists(joinPath(candidatePath, kInstalledReceiptFile))) {
+        (preserveUnverifiedRoots && !explicitlyAbandonedStaging)) {
       continue;
     }
     // Only delete directories that belong to our map-session namespace.
@@ -5048,7 +5787,7 @@ bool MapTransferInstaller::copyFile(const std::string &from,
 bool MapTransferInstaller::copyTree(const std::string &from,
                                     const std::string &to) const {
   struct stat st;
-  if (::stat(from.c_str(), &st) != 0)
+  if (statStoragePath(from.c_str(), &st) != 0)
     return false;
   if (!S_ISDIR(st.st_mode))
     return copyFile(from, to);
@@ -5082,6 +5821,10 @@ bool MapTransferInstaller::movePath(const std::string &from,
   return removeTree(from);
 }
 
+int MapTransferInstaller::statStoragePath(const char *path, struct stat *info) const {
+  return ::stat(path, info);
+}
+
 int MapTransferInstaller::renameStoragePath(const char *from, const char *to) const {
   storageMutationBoundary("rename", to, false);
   const int result = ::rename(from, to);
@@ -5094,8 +5837,8 @@ bool MapTransferInstaller::removeTree(const std::string &path) const {
   if (startsWith(path, mapsPrefix) && path.find('/', mapsPrefix.size()) == std::string::npos &&
       selectionAnchorProtectsRoot(path.substr(storageRoot_.size()))) return false;
   struct stat st;
-  if (::stat(path.c_str(), &st) != 0)
-    return true;
+  if (statStoragePath(path.c_str(), &st) != 0)
+    return errno == ENOENT;
   if (!S_ISDIR(st.st_mode)) {
     storageMutationBoundary("unlink", path, false);
     const bool removed = ::unlink(path.c_str()) == 0;
@@ -5246,12 +5989,21 @@ InstallStatus
 MapTransferInstaller::readInstalledManifest(const std::string &root,
                                             MapManifest &manifest,
                                             const std::string *expectedReceipt) const {
-  if (!safeActiveRoot(root) || !activeRootExists(root))
+  if (!safeActiveRoot(root))
+    return fail("installed_root", "installed map root is missing");
+  const auto rootCheck = checkActiveRoot(root);
+  if (rootCheck == RootCheck::IoError)
+    return fail("installed_root_read", "installed map root could not be read");
+  if (rootCheck != RootCheck::Ready)
     return fail("installed_root", "installed map root is missing");
   std::string text;
-  if (!readTextFile(
-          joinPath(joinPath(storageRoot_, root), kInstalledManifestFile), text,
-          kMaxManifestBytes)) {
+  const auto read = readBoundedText(
+      joinPath(joinPath(storageRoot_, root), kInstalledManifestFile), text,
+      kMaxManifestBytes);
+  if (read == TextRead::Error)
+    return fail("installed_manifest_read",
+                "installed map manifest could not be read");
+  if (read != TextRead::Complete) {
     return fail("installed_manifest", "installed map manifest is missing");
   }
   // Bind the exact parsed text, even when the earlier metadata probe
@@ -5262,27 +6014,39 @@ MapTransferInstaller::readInstalledManifest(const std::string &root,
   return validateManifestText(text, manifest);
 }
 
-bool MapTransferInstaller::streamPayloadMatches(
+MapTransferInstaller::RootCheck MapTransferInstaller::checkStreamPayload(
     const std::string &root, const MapManifest &manifest,
     const ActivationProgressCallback &onProgress) const {
   const auto directory = joinPath(storageRoot_, root);
   uint64_t verified = 0;
   const uint64_t total = manifest.files.size();
   for (const auto &file : manifest.files) {
-    if (!startsWith(file.publishPath, kVectMapPrefix)) return false;
+    if (!startsWith(file.publishPath, kVectMapPrefix))
+      return RootCheck::MissingOrInvalid;
     const auto path = joinPath(directory, file.publishPath.substr(std::strlen(kVectMapPrefix)));
+    struct stat st{};
+    const auto probe = probePath(path, false, &st);
+    if (probe == PathProbe::IoError) return RootCheck::IoError;
+    if (probe != PathProbe::Present || static_cast<uint64_t>(st.st_size) != file.bytes)
+      return RootCheck::MissingOrInvalid;
     std::string digest;
-    uint64_t bytes = 0;
-    // fileSha256Hex streams 1 KiB at a time and services the storage
+    // hashFileSha256 streams 1 KiB at a time and services the storage
     // heartbeat every 64 KiB, including in large font and terrain files.
-    if (!fileSize(path, bytes) || bytes != file.bytes ||
-        !fileSha256Hex(path, digest, HashSource::Payload) || digest != file.sha256)
-      return false;
+    const auto hashed = hashFileSha256(path, digest, HashSource::Payload);
+    if (hashed == FileHash::IoError) return RootCheck::IoError;
+    if (hashed != FileHash::Ok || digest != file.sha256)
+      return RootCheck::MissingOrInvalid;
     ++verified;
     if (onProgress && verified * 100 / total != (verified - 1) * 100 / total)
       onProgress({3, 3, verified, total * 6});
   }
-  return verified != 0;
+  return verified != 0 ? RootCheck::Ready : RootCheck::MissingOrInvalid;
+}
+
+bool MapTransferInstaller::streamPayloadMatches(
+    const std::string &root, const MapManifest &manifest,
+    const ActivationProgressCallback &onProgress) const {
+  return checkStreamPayload(root, manifest, onProgress) == RootCheck::Ready;
 }
 
 InstallStatus MapTransferInstaller::validateLabelContracts(
@@ -5576,93 +6340,173 @@ catch (const std::bad_alloc &) {
   return {false, "out_of_memory", ""};
 }
 
-bool MapTransferInstaller::installedMapReceiptMatches(
-    const std::string &root, const MapManifest &manifest) const {
-  if (!activeRootExists(root))
-    return false;
-  MapManifest installedManifest;
-  if (!readInstalledManifest(root, installedManifest).ok ||
-      manifestReceipt(installedManifest) != manifestReceipt(manifest)) {
-    return false;
+MapTransferInstaller::RootCheck MapTransferInstaller::checkInstalledMapReceipt(
+    const std::string &root, const MapManifest &manifest,
+    bool verifyInstalledManifest) const {
+  const std::string expectedReceipt = manifestReceipt(manifest);
+  if (verifyInstalledManifest) {
+    MapManifest installedManifest;
+    const InstallStatus status = readInstalledManifest(root, installedManifest);
+    if (!status.ok) {
+      return (status.code == "installed_root_read" ||
+              status.code == "installed_manifest_read")
+                 ? RootCheck::IoError
+                 : RootCheck::MissingOrInvalid;
+    }
+    if (manifestReceipt(installedManifest) != expectedReceipt)
+      return RootCheck::MissingOrInvalid;
   }
+  const std::string rootPath = joinPath(storageRoot_, root);
   std::string receipt;
-  if (!readTextFile(
-          joinPath(joinPath(storageRoot_, root), kInstalledReceiptFile),
-          receipt, 64) ||
-      receipt != manifestReceipt(manifest)) {
-    return false;
-  }
+  const auto receiptRead =
+      readBoundedText(joinPath(rootPath, kInstalledReceiptFile), receipt, 64);
+  if (receiptRead == TextRead::Error)
+    return RootCheck::IoError;
+  if (receiptRead != TextRead::Complete || receipt != expectedReceipt)
+    return RootCheck::MissingOrInvalid;
   const std::string publishPrefix = kVectMapPrefix;
   for (const ManifestFile &file : manifest.files) {
     if (!startsWith(file.publishPath, publishPrefix))
-      return false;
+      return RootCheck::MissingOrInvalid;
     const std::string relative = file.publishPath.substr(publishPrefix.size());
-    const std::string path = joinPath(joinPath(storageRoot_, root), relative);
-    uint64_t size = 0;
-    if (!fileSize(path, size) || size != file.bytes)
-      return false;
+    const std::string path = joinPath(rootPath, relative);
+    struct stat st{};
+    const auto probe = probePath(path, false, &st);
+    if (probe == PathProbe::IoError)
+      return RootCheck::IoError;
+    if (probe != PathProbe::Present || st.st_size < 0 ||
+        static_cast<uint64_t>(st.st_size) != file.bytes)
+      return RootCheck::MissingOrInvalid;
   }
-  return true;
+  return RootCheck::Ready;
 }
 
-bool MapTransferInstaller::installedMapContentsMatch(
-    const std::string &root, const MapManifest &manifest) const {
-  if (!installedMapReceiptMatches(root, manifest))
-    return false;
+MapTransferInstaller::RootCheck MapTransferInstaller::checkInstalledMapContents(
+    const std::string &root, const MapManifest &manifest,
+    bool verifyInstalledManifest) const {
+  const RootCheck receiptCheck =
+      checkInstalledMapReceipt(root, manifest, verifyInstalledManifest);
+  if (receiptCheck != RootCheck::Ready)
+    return receiptCheck;
+  const std::string rootPath = joinPath(storageRoot_, root);
   const std::string publishPrefix = kVectMapPrefix;
   for (const ManifestFile &file : manifest.files) {
     const std::string relative = file.publishPath.substr(publishPrefix.size());
-    const std::string path = joinPath(joinPath(storageRoot_, root), relative);
+    const std::string path = joinPath(rootPath, relative);
     std::string actual;
-    if (!fileSha256Hex(path, actual, HashSource::Payload))
-      return false;
+    const auto hashed = hashFileSha256(path, actual, HashSource::Payload);
+    if (hashed == FileHash::IoError)
+      return RootCheck::IoError;
+    if (hashed != FileHash::Ok)
+      return RootCheck::MissingOrInvalid;
     std::transform(actual.begin(), actual.end(), actual.begin(), ::tolower);
     std::string expected = file.sha256;
     std::transform(expected.begin(), expected.end(), expected.begin(),
                    ::tolower);
     if (actual != expected)
-      return false;
+      return RootCheck::MissingOrInvalid;
   }
-  return true;
+  return RootCheck::Ready;
+}
+
+bool MapTransferInstaller::installedMapReceiptMatches(
+    const std::string &root, const MapManifest &manifest) const {
+  return checkInstalledMapReceipt(root, manifest, true) == RootCheck::Ready;
+}
+
+bool MapTransferInstaller::installedMapContentsMatch(
+    const std::string &root, const MapManifest &manifest) const {
+  return checkInstalledMapContents(root, manifest, true) == RootCheck::Ready;
+}
+
+MapTransferInstaller::RootCheck MapTransferInstaller::checkAnchorSelection(
+    const ActiveMapSelection &selection, AnchorPayload payload,
+    std::string *failedRoot) const {
+  if (failedRoot) failedRoot->clear();
+  const auto verified = [&](const std::string &root, const std::string &mapId,
+                            const std::string &receipt, const std::string &signedReceipt,
+                            const MapTargetMetadata &target) -> RootCheck {
+    const std::string prefix="/VECTMAP/.maps/";
+    if (!startsWith(root,prefix) || !isHexSha256(receipt) || !isHexSha256(signedReceipt))
+      return RootCheck::MissingOrInvalid;
+    const auto rootState = checkActiveRoot(root);
+    if (rootState != RootCheck::Ready) return rootState;
+    struct Workspace { ReadyStreamMap ready; MapManifest manifest; };
+    const auto workspace = makeActivationWorkspace<Workspace>();
+    auto &ready = workspace->ready;
+    const auto readyStatus = readReadyStreamMap(root.substr(prefix.size()), ready);
+    if (!readyStatus.ok)
+      return readyStatus.code == "stream_ready_read"
+                 ? RootCheck::IoError : RootCheck::MissingOrInvalid;
+    if (ready.root!=root || ready.mapId!=mapId ||
+        ready.manifestReceipt!=receipt || ready.signedManifestReceipt!=signedReceipt)
+      return RootCheck::MissingOrInvalid;
+    auto &manifest = workspace->manifest;
+    const auto manifestStatus = readInstalledManifest(root, manifest, &receipt);
+    if (!manifestStatus.ok)
+      return (manifestStatus.code == "installed_root_read" ||
+              manifestStatus.code == "installed_manifest_read")
+                 ? RootCheck::IoError : RootCheck::MissingOrInvalid;
+    if (manifest.mapId!=mapId ||
+        (!targetMetadataEmpty(target) && !targetMetadataMatches(target,targetMetadata(manifest))))
+      return RootCheck::MissingOrInvalid;
+    const std::string rootPath = joinPath(storageRoot_, root);
+    const auto contentsProbe = probeMarker(rootPath, root_state::Marker::ContentsCheck);
+    if (contentsProbe == MarkerProbe::IoError) return RootCheck::IoError;
+    if (contentsProbe == MarkerProbe::Present) {
+      const std::string markerPath =
+          root_state::markerPath(rootPath, root_state::Marker::ContentsCheck);
+      std::string text;
+      auto read = readBoundedText(markerPath, text, 16);
+      if (read == TextRead::Missing)
+        read = readBoundedText(markerPath + ".bak", text, 16);
+      if (read == TextRead::Error) return RootCheck::IoError;
+      if (read == TextRead::Complete &&
+          root_state::parseContentsMarker(text) == root_state::ContentsState::Damaged)
+        return RootCheck::MissingOrInvalid;
+    }
+    if (payload == AnchorPayload::Contents)
+      return checkStreamPayload(root, manifest);
+    for (const auto &file : manifest.files) {
+      if (!startsWith(file.publishPath, kVectMapPrefix))
+        return RootCheck::MissingOrInvalid;
+      struct stat st{};
+      const auto probe = probePath(
+          joinPath(rootPath, file.publishPath.substr(std::strlen(kVectMapPrefix))),
+          false, &st);
+      if (probe == PathProbe::IoError) return RootCheck::IoError;
+      if (probe != PathProbe::Present || static_cast<uint64_t>(st.st_size) != file.bytes)
+        return RootCheck::MissingOrInvalid;
+    }
+    return RootCheck::Ready;
+  };
+  const auto primary = verified(selection.root,selection.mapId,selection.manifestReceipt,
+                                selection.signedManifestReceipt,selection.target);
+  if (primary != RootCheck::Ready) {
+    if (failedRoot) *failedRoot = selection.root;
+    return primary;
+  }
+  if (selection.previousRoot.empty()) return RootCheck::Ready;
+  const auto previous = verified(selection.previousRoot,selection.previousMapId,
+                                 selection.previousManifestReceipt,
+                                 selection.previousSignedManifestReceipt,
+                                 selection.previousTarget);
+  if (previous != RootCheck::Ready && failedRoot) *failedRoot = selection.previousRoot;
+  return previous;
 }
 
 bool MapTransferInstaller::anchorSelectionVerified(const ActiveMapSelection &selection,
                                                    AnchorPayload payload) const {
-  const auto verified = [&](const std::string &root, const std::string &mapId,
-                            const std::string &receipt, const std::string &signedReceipt,
-                            const MapTargetMetadata &target) {
-    const std::string prefix="/VECTMAP/.maps/";
-    if (!startsWith(root,prefix) || !isHexSha256(receipt) || !isHexSha256(signedReceipt)) return false;
-    struct Workspace { ReadyStreamMap ready; MapManifest manifest; };
-    const auto workspace = makeActivationWorkspace<Workspace>();
-    auto &ready = workspace->ready;
-    if (!readReadyStreamMap(root.substr(prefix.size()),ready).ok || ready.root!=root ||
-        ready.mapId!=mapId || ready.manifestReceipt!=receipt || ready.signedManifestReceipt!=signedReceipt)
-      return false;
-    auto &manifest = workspace->manifest;
-    if (!readInstalledManifest(root,manifest,&receipt).ok || manifest.mapId!=mapId ||
-        (!targetMetadataEmpty(target) && !targetMetadataMatches(target,targetMetadata(manifest)))) return false;
-    if (payload == AnchorPayload::Contents) return streamPayloadMatches(root, manifest);
-    if (contentsState(root) == root_state::ContentsState::Damaged) return false;
-    const auto map = makeActivationWorkspace<InstalledMap>();
-    map->root = root;
-    size_t nextFile = 0;
-    return finishInstalledMapAvailability(*map, manifest, nextFile, nullptr) && map->available;
-  };
-  return verified(selection.root,selection.mapId,selection.manifestReceipt,
-                  selection.signedManifestReceipt,selection.target) &&
-      (selection.previousRoot.empty() || verified(selection.previousRoot,selection.previousMapId,
-           selection.previousManifestReceipt,selection.previousSignedManifestReceipt,selection.previousTarget));
+  return checkAnchorSelection(selection, payload) == RootCheck::Ready;
 }
 
 bool MapTransferInstaller::selectionAnchorProtectsRoot(const std::string &root) const {
   for (unsigned slot=0;slot<2;++slot) {
     std::string bytes;
     const auto path=joinPath(storageRoot_,"/VECTMAP/.selection-anchor-"+std::to_string(slot));
-    if (!readTextFile(path,bytes,selection_anchor::kMaximumBytes)) {
-      if (fileExists(path)) return true; // Oversized/unreadable evidence is not disposable.
-      continue;
-    }
+    const auto read = readBoundedText(path, bytes, selection_anchor::kMaximumBytes);
+    if (read == TextRead::Missing) continue;
+    if (read != TextRead::Complete) return true; // Oversized/unreadable evidence is not disposable.
     selection_anchor::Record record;
     const auto decoded=selection_anchor::decode(bytes,record);
     if (decoded==selection_anchor::Decode::Unsupported) return true; // No destructive downgrade.
@@ -5677,7 +6521,8 @@ bool MapTransferInstaller::selectionAnchorProtectsRoot(const std::string &root) 
 }
 
 // The canonical bytes of the pointer and of the selection inside an anchor.
-__attribute__((noinline)) static std::string activeMapText(const ActiveMapSelection &selection) {
+static std::string activeMapText(const ActiveMapSelection &selection,
+                                 const std::string &anchorStamp) {
   std::string json = std::string("{\"mapId\":\"") +
                      jsonEscape(selection.mapId) + "\",\"sessionId\":\"" +
                      jsonEscape(selection.sessionId) + "\",\"root\":\"" +
@@ -5701,6 +6546,11 @@ __attribute__((noinline)) static std::string activeMapText(const ActiveMapSelect
             "\",\"signedManifestReceipt\":\"" +
             selection.signedManifestReceipt + "\"";
   }
+  if (!anchorStamp.empty()) {
+    const auto bytes = anchorStamp + json;
+    json += ",\"anchorStamp\":\"" +
+            sha256Hex(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size()) + "\"";
+  }
   json += "}\n";
   return json;
 }
@@ -5720,13 +6570,11 @@ bool MapTransferInstaller::readAnchorSlots(AnchorSlots &slots) const {
     const auto path=joinPath(storageRoot_,"/VECTMAP/.selection-anchor-"+std::to_string(slot));
     // An oversized or short file fails without a failed call; it reports 0.
     errno=0;
-    if (!readTextFile(path,bytes,selection_anchor::kMaximumBytes)) {
-      const int error=errno;
-      if (fileExists(path)) {
-        noteStorageWriteFailure("anchor_slot_read", error);
-        return false;
-      }
-      continue;
+    const auto read = readBoundedText(path, bytes, selection_anchor::kMaximumBytes);
+    if (read == TextRead::Missing) continue;
+    if (read != TextRead::Complete) {
+      noteStorageWriteFailure("anchor_slot_read", read == TextRead::Error ? errno : 0);
+      return false;
     }
     selection_anchor::Record record;
     const auto decoded=selection_anchor::decode(bytes,record);
@@ -5789,7 +6637,8 @@ bool MapTransferInstaller::writeSelectionAnchor(
   return consistent;
 }
 
-bool MapTransferInstaller::persistPredecessorAnchor(const ActiveMapSelection &incoming) const {
+bool MapTransferInstaller::persistPredecessorAnchor(
+    const ActiveMapSelection &incoming, std::string &anchorStamp) const {
   // Same-root refreshes and rollback writes cannot bless a provisional map as
   // a predecessor. Only preserve the canonical predecessor explicitly named
   // by a replacement transaction; never scan ready roots to manufacture one.
@@ -5814,8 +6663,16 @@ bool MapTransferInstaller::persistPredecessorAnchor(const ActiveMapSelection &in
   // A map that still owes its full read takes no slot from another record of
   // this board. A quick series of switches would otherwise replace both good
   // records with maps nobody has read.
-  if (!slots.selection[slots.newest^1U].empty() &&
-      contentsState(prior.root) != root_state::ContentsState::Settled) return true;
+  if (!slots.selection[slots.newest ^ 1U].empty()) {
+    const auto state = contentsState(prior.root);
+    if (state != root_state::ContentsState::Settled) {
+      if (state == root_state::ContentsState::Pending &&
+          slots.highest > slots.foreign && !incoming.manifestReceipt.empty())
+        anchorStamp = anchorGeneration(operationDeviceID_, slots.highest,
+                                       slots.selection[slots.newest]);
+      return true;
+    }
+  }
   const bool alone = !prior.previousRoot.empty() &&
       contentsState(prior.previousRoot) != root_state::ContentsState::Settled;
   if (alone) {
@@ -5938,57 +6795,387 @@ InstallStatus MapTransferInstaller::releaseRetainedMap(const std::string &root) 
   return recovered.ok ? fail("library_remove", "could not release the map from the selection") : recovered;
 }
 
-InstallStatus MapTransferInstaller::recoverSelectionAnchor() const {
-  uint64_t highest=0, observedSequence=0, own=0, foreign=0;
-  std::string selectedText, observedSelection;
-  bool present=false, anotherBoard=false;
-  for(unsigned slot=0;slot<2;++slot) {
-    const auto path=joinPath(storageRoot_,"/VECTMAP/.selection-anchor-"+std::to_string(slot));
-    if(!fileExists(path)) continue;
-    present=true;
+bool MapTransferInstaller::recoveryMemoryAvailable() const {
+#if defined(ESP_PLATFORM)
+  // Like the recorder, leave enough DMA memory for an SDMMC bounce buffer.
+  // An allocation failure in the SD stack can surface as an ordinary EIO.
+  return ride_diagnostics::storage_policy::admitsBackgroundIo({
+      static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_DMA)),
+      static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_DMA))});
+#else
+  return true;
+#endif
+}
+
+bool MapTransferInstaller::noteSustainedReadFailure(
+    ReadFailureKind kind, const std::string &target, int errorNumber) const {
+  // Resource pressure (especially an exhausted VFS descriptor pool) can
+  // prevent every open on a healthy card. Never quarantine on that evidence.
+  if ((errorNumber != EIO && errorNumber != EACCES && errorNumber != EPERM &&
+       errorNumber != EISDIR) || !recoveryMemoryAvailable()) {
+    clearSustainedReadFailure(kind, target);
+    return false;
+  }
+  auto &table = sustainedReadFailureTable();
+  std::lock_guard<std::mutex> lock(table.mutex);
+  const uint8_t kindValue = static_cast<uint8_t>(kind);
+  size_t evictIndex = 0;
+  uint64_t oldestTouch = std::numeric_limits<uint64_t>::max();
+  for (size_t i = 0; i < table.entries.size(); ++i) {
+    auto &entry = table.entries[i];
+    if (entry.count != 0 && entry.storageRoot == storageRoot_ &&
+        entry.kind == kindValue && entry.target == target) {
+      if (entry.errorNumber == errorNumber) {
+        if (entry.count < kSustainedReadFailureThreshold)
+          ++entry.count;
+      } else {
+        entry.errorNumber = errorNumber;
+        entry.count = 1;
+      }
+      entry.lastTouched = ++table.clock;
+      return entry.count >= kSustainedReadFailureThreshold;
+    }
+    if (entry.count == 0) {
+      evictIndex = i;
+      oldestTouch = 0;
+    } else if (oldestTouch != 0 && entry.lastTouched < oldestTouch) {
+      oldestTouch = entry.lastTouched;
+      evictIndex = i;
+    }
+  }
+  auto &slot = table.entries[evictIndex];
+  slot.storageRoot = storageRoot_;
+  slot.kind = kindValue;
+  slot.target = target;
+  slot.errorNumber = errorNumber;
+  slot.count = 1;
+  slot.lastTouched = ++table.clock;
+  return slot.count >= kSustainedReadFailureThreshold;
+}
+
+void MapTransferInstaller::clearSustainedReadFailure(
+    ReadFailureKind kind, const std::string &target) const {
+  auto &table = sustainedReadFailureTable();
+  std::lock_guard<std::mutex> lock(table.mutex);
+  const uint8_t kindValue = static_cast<uint8_t>(kind);
+  for (auto &entry : table.entries) {
+    if (entry.count != 0 && entry.storageRoot == storageRoot_ &&
+        entry.kind == kindValue && entry.target == target) {
+      entry = {};
+    }
+  }
+}
+
+// Each store has one selection and one activation journal. End their retry
+// streaks only after recovery commits, even if a later install reuses the ID.
+// Anchor and metadata reads have separate lifetimes and retry policies.
+void MapTransferInstaller::clearRootRecoveryFailures() const {
+  auto &table = sustainedReadFailureTable();
+  std::lock_guard<std::mutex> lock(table.mutex);
+  for (auto &entry : table.entries) {
+    if (!entry.count || entry.storageRoot != storageRoot_)
+      continue;
+    const auto kind = static_cast<ReadFailureKind>(entry.kind);
+    if (kind == ReadFailureKind::ActiveRoot || kind == ReadFailureKind::RollbackRoot ||
+        kind == ReadFailureKind::TransactionNewPayload)
+      entry = {};
+  }
+}
+
+bool MapTransferInstaller::isSustainedReadFailure(
+    ReadFailureKind kind, const std::string &target) const {
+  auto &table = sustainedReadFailureTable();
+  std::lock_guard<std::mutex> lock(table.mutex);
+  const uint8_t kindValue = static_cast<uint8_t>(kind);
+  for (const auto &entry : table.entries) {
+    if (entry.count >= kSustainedReadFailureThreshold &&
+        entry.storageRoot == storageRoot_ && entry.kind == kindValue &&
+        entry.target == target) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Keep every affected file or directory. Search for a free suffix rather
+// than rotating away another incident. Exponential probing followed by binary
+// subdivision bounds the number of FAT lookups even on a well-used card.
+// Gaps from manual cleanup are fine: only the chosen name must be absent.
+bool MapTransferInstaller::moveToQuarantine(
+    const std::string &path, const std::string &prefix) const {
+  uint32_t low = 0, high = 0;
+  for (;;) {
+    const auto probe = probePath(prefix + std::to_string(high), false);
+    if (probe == PathProbe::IoError)
+      return false;
+    if (probe == PathProbe::Missing)
+      break;
+    if (high > UINT32_MAX / 2)
+      return false;
+    low = high + 1;
+    high = high ? high * 2 : 1;
+  }
+  while (low < high) {
+    const auto mid = low + (high - low) / 2;
+    const auto probe = probePath(prefix + std::to_string(mid), false);
+    if (probe == PathProbe::IoError)
+      return false;
+    if (probe == PathProbe::Missing)
+      high = mid;
+    else
+      low = mid + 1;
+  }
+  const auto destination = prefix + std::to_string(high);
+  return renameStoragePath(path.c_str(), destination.c_str()) == 0;
+}
+
+bool MapTransferInstaller::quarantineUnreadableFileByRename(
+    const std::string &path) const {
+  return moveToQuarantine(path, path + ".unreadable-");
+}
+
+bool MapTransferInstaller::quarantineUnreadableBytes(
+    const std::string &path, const std::string &bytes) const {
+  // Preserve the original first slot. For later records a stable name makes
+  // a retry after an interrupted cleanup idempotent without scanning the card.
+  const auto prefix = path + ".unreadable-";
+  for (bool first : {true, false}) {
+    const auto destination = prefix + (first ? "0" : sha256Hex(
+        reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size()));
+    const auto probe = probePath(destination, false);
+    if (probe == PathProbe::IoError)
+      return false;
+    if (probe == PathProbe::WrongType)
+      continue;
+    if (probe == PathProbe::Missing && !writeTextFileAtomic(destination, bytes))
+      return false;
+    std::string preserved;
+    if (readBoundedText(destination, preserved, kActivationTransactionBytes) ==
+            TextRead::Complete &&
+        preserved == bytes)
+      return true;
+    if (probe == PathProbe::Missing)
+      return false;
+  }
+  return false;
+}
+
+bool MapTransferInstaller::quarantineUnreadableStreamRoot(
+    const std::string &sessionId) const {
+  if (!safeId(sessionId))
+    return false;
+  const std::string source =
+      joinPath(storageRoot_, std::string("/VECTMAP/.maps/") + sessionId);
+  const auto sourceProbe = probePath(source, true);
+  if (sourceProbe == PathProbe::Missing)
+    return true;
+  if (sourceProbe != PathProbe::Present)
+    return false;
+  const std::string quarantineDir =
+      joinPath(storageRoot_, "/VECTMAP/.unreadable-maps");
+  if (!mkdirs(quarantineDir))
+    return false;
+  return moveToQuarantine(source, joinPath(quarantineDir, sessionId + "-"));
+}
+
+bool MapTransferInstaller::hasQuarantinedActivePointer() const {
+  const auto directory = joinPath(storageRoot_, "/VECTMAP");
+  std::unique_ptr<DIR, DirectoryCloser> entries(::opendir(directory.c_str()));
+  if (!entries)
+    return errno != ENOENT;
+  for (;;) {
+    errno = 0;
+    const auto *entry = ::readdir(entries.get());
+    if (!entry)
+      return errno != 0;
+    if (startsWith(entry->d_name, "active-map.json.unreadable-"))
+      return true;
+  }
+}
+
+void MapTransferInstaller::evaluateSelectionAnchors(AnchorEvaluation &eval) const {
+  eval = {};
+  struct Workspace {
+    struct DecodedSlot {
+      bool valid = false;
+      selection_anchor::Record record;
+    };
+    DecodedSlot slots[2];
+    ActiveMapSelection candidate;
+    ReadyStreamMap ready;
+    std::string observedSelection;
+    std::string notedTarget;
+  };
+  const auto w = makeActivationWorkspace<Workspace>();
+  uint64_t observedSequence = 0, own = 0, foreign = 0;
+  bool anotherBoard = false;
+
+  // Pass 1: validate both anchor envelopes, schema, foreign-device authority,
+  // and same-sequence conflicts before reading target map payloads.
+  for (unsigned slot = 0; slot < 2; ++slot) {
+    const auto path = joinPath(storageRoot_,
+                               "/VECTMAP/.selection-anchor-" + std::to_string(slot));
     std::string bytes;
-    if(!readTextFile(path,bytes,selection_anchor::kMaximumBytes))
-      return fail("selection_anchor_read","selection anchor is oversized or unreadable");
+    const auto read = readBoundedText(path, bytes, selection_anchor::kMaximumBytes);
+    if (read == TextRead::Missing) continue;
+    eval.present = true;
+    if (read != TextRead::Complete) {
+      eval.status = fail("selection_anchor_read",
+                         "selection anchor is oversized or unreadable");
+      return;
+    }
     selection_anchor::Record record;
-    const auto decoded=selection_anchor::decode(bytes,record);
-    if(decoded==selection_anchor::Decode::Unsupported)
-      return fail("selection_anchor_schema","selection anchor requires newer firmware");
-    if(decoded!=selection_anchor::Decode::Valid) continue;
+    const auto decoded = selection_anchor::decode(bytes, record);
+    if (decoded == selection_anchor::Decode::Unsupported) {
+      eval.status = fail("selection_anchor_schema",
+                         "selection anchor requires newer firmware");
+      return;
+    }
+    if (decoded != selection_anchor::Decode::Valid) continue;
     // Another board's anchor is never restored here. It only shows whether
     // this board's own anchor is still the newest evidence on the card.
-    if(!record.device.empty() && record.device!=operationDeviceID_) {
-      anotherBoard=true; foreign=std::max(foreign,record.sequence);
+    if (!record.device.empty() && record.device != operationDeviceID_) {
+      anotherBoard = true;
+      foreign = std::max(foreign, record.sequence);
       continue;
     }
-    own=std::max(own,record.sequence);
-    if(record.sequence==observedSequence && record.selection!=observedSelection)
-      return fail("selection_anchor_conflict","same-sequence selection anchors disagree");
-    observedSequence=record.sequence; observedSelection=record.selection;
-    ActiveMapSelection candidate;
-    if(!parseActiveMapText(record.selection,candidate).ok || !anchorSelectionVerified(candidate)) continue;
-    ReadyStreamMap ready;
-    if(!readReadyStreamMap(candidate.sessionId,ready).ok || ready.operationID!=record.operation) continue;
-    if(record.sequence==highest && record.selection!=selectedText)
-      return fail("selection_anchor_conflict","same-sequence selection anchors disagree");
-    if(record.sequence>highest) { highest=record.sequence; selectedText=record.selection; }
+    own = std::max(own, record.sequence);
+    if (record.sequence == observedSequence &&
+        record.selection != w->observedSelection) {
+      eval.status = fail("selection_anchor_conflict",
+                         "same-sequence selection anchors disagree");
+      return;
+    }
+    observedSequence = record.sequence;
+    w->observedSelection = record.selection;
+    w->slots[slot].valid = true;
+    w->slots[slot].record = std::move(record);
   }
-  if(anotherBoard && foreign>=own)
-    return fail("selection_anchor_device","selection anchor belongs to another device");
-  // Anchors whose maps are all damaged restore nothing, but they must not keep
-  // the rider from installing or selecting another map. They stay on the card:
-  // a later start tries them again, and later selections replace them.
-  if(highest==0)
-    return present ? InstallStatus{true,"selection_anchor_unusable","no recorded map can be restored"}
-                   : InstallStatus{true,"selection_anchor_none",""};
-  const auto activePath=joinPath(storageRoot_,kActiveMapFile);
-  if(!writeTextFileAtomic(activePath,selectedText))
-    return fail("selection_anchor_write","predecessor selection recovery must retry");
+  if (anotherBoard && foreign >= own) {
+    eval.status = fail("selection_anchor_device",
+                       "selection anchor belongs to another device");
+    return;
+  }
+
+  // Pass 2: verify target map identity and payload for own valid slots.
+  bool hasNotedTarget = false;
+  for (unsigned slot = 0; slot < 2; ++slot) {
+    if (!w->slots[slot].valid) continue;
+    const auto &record = w->slots[slot].record;
+    auto &candidate = w->candidate;
+    if (!parseActiveMapText(record.selection, candidate).ok) continue;
+    if (!eval.hasNewestOwnSelection ||
+        record.sequence >= eval.ownHighestSequence) {
+      eval.ownHighestSequence = record.sequence;
+      eval.newestOwnSelection = candidate;
+      eval.hasNewestOwnSelection = true;
+    }
+    std::string failedRoot;
+    const auto verified =
+        checkAnchorSelection(candidate, AnchorPayload::Contents, &failedRoot);
+    if (verified == RootCheck::IoError) {
+      const std::string &targetKey =
+          failedRoot.empty() ? candidate.root : failedRoot;
+      const bool alreadyNoted = hasNotedTarget && w->notedTarget == targetKey;
+      const bool sustained = alreadyNoted
+          ? isSustainedReadFailure(ReadFailureKind::AnchorTarget, targetKey)
+          : noteSustainedReadFailure(ReadFailureKind::AnchorTarget, targetKey,
+                                     lastReadError);
+      if (!alreadyNoted) {
+        w->notedTarget = targetKey;
+        hasNotedTarget = true;
+      }
+      if (!sustained) {
+        eval.status = fail("selection_anchor_read",
+                           "selection anchor target could not be read");
+        return;
+      }
+      continue;
+    }
+    if (verified != RootCheck::Ready) {
+      // Validation stops at the first invalid root. A damaged slot can
+      // name the other slot's map without ever having read it.
+      clearSustainedReadFailure(ReadFailureKind::AnchorTarget, candidate.root);
+      if (!failedRoot.empty() && failedRoot == candidate.previousRoot)
+        clearSustainedReadFailure(ReadFailureKind::AnchorTarget,
+                                  candidate.previousRoot);
+      continue;
+    }
+    auto &ready = w->ready;
+    const auto readyStatus = readReadyStreamMap(candidate.sessionId, ready);
+    if (!readyStatus.ok) {
+      if (readyStatus.code == "stream_ready_read") {
+        const std::string &targetKey = candidate.root;
+        const bool alreadyNoted = hasNotedTarget && w->notedTarget == targetKey;
+        const bool sustained = alreadyNoted
+            ? isSustainedReadFailure(ReadFailureKind::AnchorTarget, targetKey)
+            : noteSustainedReadFailure(ReadFailureKind::AnchorTarget, targetKey,
+                                       lastReadError);
+        if (!alreadyNoted) {
+          w->notedTarget = targetKey;
+          hasNotedTarget = true;
+        }
+        if (!sustained) {
+          eval.status = fail("selection_anchor_read",
+                             "selection anchor target could not be read");
+          return;
+        }
+      }
+      continue;
+    }
+    clearSustainedReadFailure(ReadFailureKind::AnchorTarget, candidate.root);
+    if (!candidate.previousRoot.empty())
+      clearSustainedReadFailure(ReadFailureKind::AnchorTarget,
+                                candidate.previousRoot);
+    if (ready.operationID != record.operation) continue;
+    if (record.sequence == eval.verifiedHighestSequence &&
+        record.selection != eval.verifiedSelectionText) {
+      eval.status = fail("selection_anchor_conflict",
+                         "same-sequence selection anchors disagree");
+      return;
+    }
+    if (record.sequence > eval.verifiedHighestSequence) {
+      eval.verifiedHighestSequence = record.sequence;
+      eval.verifiedSelectionText = record.selection;
+    }
+  }
+  // Anchors whose maps are all damaged or persistently unreadable restore
+  // nothing, but they must not keep the rider from installing or selecting
+  // another map. They stay on the card: a later start tries them again, and
+  // later selections replace them.
+  if (eval.verifiedHighestSequence == 0) {
+    eval.status = eval.present
+        ? InstallStatus{true, "selection_anchor_unusable",
+                        "no recorded map can be restored"}
+        : InstallStatus{true, "selection_anchor_none", ""};
+    return;
+  }
+  eval.status = {true, "selection_anchor_ready", ""};
+}
+
+InstallStatus MapTransferInstaller::commitSelectionAnchor(
+    const std::string &selectedText) const {
+  const auto activePath = joinPath(storageRoot_, kActiveMapFile);
+  if (!writeTextFileAtomic(activePath, selectedText))
+    return fail("selection_anchor_write",
+                "predecessor selection recovery must retry");
   std::string readback;
-  if(!readTextFile(activePath,readback,kActiveMapBytes) || readback!=selectedText)
-    return fail("selection_anchor_readback","predecessor selection readback must retry");
+  if (!readTextFile(activePath, readback, kActiveMapBytes) ||
+      readback != selectedText)
+    return fail("selection_anchor_readback",
+                "predecessor selection readback must retry");
   // This is availability recovery only. It issues no commit grant, renderer
   // acknowledgement, terminal receipt, or new-operation installed result.
-  return {true,"recovered_anchor","restored exact verified predecessor selection"};
+  return {true, "recovered_anchor",
+          "restored exact verified predecessor selection"};
+}
+
+InstallStatus MapTransferInstaller::recoverSelectionAnchor() const {
+  const auto eval = makeActivationWorkspace<AnchorEvaluation>();
+  evaluateSelectionAnchors(*eval);
+  if (!eval->status.ok || eval->verifiedHighestSequence == 0)
+    return eval->status;
+  return commitSelectionAnchor(eval->verifiedSelectionText);
 }
 
 bool MapTransferInstaller::writeActiveMap(
@@ -6023,16 +7210,19 @@ bool MapTransferInstaller::writeActiveMap(
   }
   // Predecessor validation/rehashing must finish before canonical serialization
   // and readback reserve their frames. The anchor still precedes pointer writes.
-  if (!persistPredecessorAnchor(selection)) {
+  std::string anchorStamp;
+  if (!persistPredecessorAnchor(selection, anchorStamp)) {
     noteStorageWriteFailure("pointer_anchor", 0);
     return false;
   }
-  return writeCanonicalActiveMap(selection);
+  return writeCanonicalActiveMap(selection, anchorStamp);
 }
 
 bool MapTransferInstaller::writeCanonicalActiveMap(
-    const ActiveMapSelection &selection) const {
-  const std::string json = activeMapText(selection);
+    const ActiveMapSelection &selection, const std::string &anchorStamp) const {
+  std::string json = activeMapText(selection, anchorStamp);
+  if (!anchorStamp.empty() && json.size() > kActiveMapBytes)
+    json = activeMapText(selection);
   if (json.size() > kActiveMapBytes) {
     noteStorageWriteFailure("pointer_size", 0);
     return false;
@@ -6062,73 +7252,213 @@ bool MapTransferInstaller::writeCanonicalActiveMap(
   return matches;
 }
 
-bool MapTransferInstaller::activeRootExists(const std::string &root) const {
+MapTransferInstaller::RootCheck
+MapTransferInstaller::checkActiveRoot(const std::string &root) const {
   if (!safeActiveRoot(root))
-    return false;
+    return RootCheck::MissingOrInvalid;
   const std::string path = joinPath(storageRoot_, root);
-  if (!dirExists(path))
-    return false;
+  const auto dir = probePath(path, true);
+  if (dir == PathProbe::IoError)
+    return RootCheck::IoError;
+  if (dir != PathProbe::Present)
+    return RootCheck::MissingOrInvalid;
   if (root == "/VECTMAP")
-    return true;
-  auto rootState = rootMarkers(path);
-  if (rootState.unusableActiveRoot()) {
-    return false;
-  }
-  if (rootState.uploadFinished()) {
+    return RootCheck::Ready;
+  const auto installing = probeMarker(path, root_state::Marker::Installing);
+  const auto opReady = probeMarker(path, root_state::Marker::OperationReady);
+  const auto legacyReady = probeMarker(path, root_state::Marker::Ready);
+  if (installing == MarkerProbe::IoError || opReady == MarkerProbe::IoError ||
+      legacyReady == MarkerProbe::IoError)
+    return RootCheck::IoError;
+  const bool finished =
+      opReady == MarkerProbe::Present || legacyReady == MarkerProbe::Present;
+  if (installing == MarkerProbe::Present && !finished)
+    return RootCheck::MissingOrInvalid;
+  if (finished) {
     const std::string prefix = "/VECTMAP/.maps/";
     ReadyStreamMap ready;
-    return readReadyStreamMap(root.substr(prefix.size()), ready).ok;
+    const auto status = readReadyStreamMap(root.substr(prefix.size()), ready);
+    if (status.ok)
+      return RootCheck::Ready;
+    return status.code == "stream_ready_read" ? RootCheck::IoError
+                                              : RootCheck::MissingOrInvalid;
   }
   // Protocol-v1 roots predate `.ready`; their transaction path retains its
   // existing compatibility validation.
-  return true;
+  return RootCheck::Ready;
+}
+
+bool MapTransferInstaller::activeRootExists(const std::string &root) const {
+  return checkActiveRoot(root) == RootCheck::Ready;
+}
+
+MapTransferInstaller::RootCheck MapTransferInstaller::checkRecoveryPredecessor(
+    const std::string &root, const std::string &mapId,
+    const std::string &receipt, const std::string &signedReceipt,
+    bool &persistentReadError, bool allowSustainedRollback) const {
+  RootCheck status;
+  if (persistentReadError && !receipt.empty() && !signedReceipt.empty()) {
+    // When abandoning the selected map, verify the actual fallback bytes,
+    // including the damage marker. Matching metadata alone is insufficient.
+    const auto previous = makeActivationWorkspace<ActiveMapSelection>();
+    previous->root = root;
+    previous->mapId = mapId;
+    previous->manifestReceipt = receipt;
+    previous->signedManifestReceipt = signedReceipt;
+    status = checkAnchorSelection(*previous, AnchorPayload::Contents);
+  } else {
+    status = checkRollbackRoot(root, mapId, receipt, signedReceipt);
+  }
+  // The predecessor can be unreadable even when the new map is definitively
+  // missing or corrupt. Only an unresolved operation forbids giving up on it.
+  if (status != RootCheck::IoError || !allowSustainedRollback) {
+    clearSustainedReadFailure(ReadFailureKind::RollbackRoot, root);
+    return status;
+  }
+  if (!noteSustainedReadFailure(ReadFailureKind::RollbackRoot, root, lastReadError))
+    return RootCheck::IoError;
+  // Preserve the selection or journal before abandoning either unreadable root.
+  persistentReadError = true;
+  return RootCheck::MissingOrInvalid;
+}
+
+MapTransferInstaller::RootCheck MapTransferInstaller::checkRollbackRoot(
+    const std::string &root, const std::string &mapId,
+    const std::string &manifestReceipt,
+    const std::string &signedManifestReceipt) const {
+  const auto active = checkActiveRoot(root);
+  if (active != RootCheck::Ready)
+    return active;
+  if (manifestReceipt.empty() && signedManifestReceipt.empty())
+    return RootCheck::Ready;
+  const std::string prefix = "/VECTMAP/.maps/";
+  if (!startsWith(root, prefix))
+    return RootCheck::MissingOrInvalid;
+  ReadyStreamMap ready;
+  const auto status = readReadyStreamMap(root.substr(prefix.size()), ready);
+  if (!status.ok)
+    return status.code == "stream_ready_read" ? RootCheck::IoError
+                                              : RootCheck::MissingOrInvalid;
+  return (ready.mapId == mapId && ready.manifestReceipt == manifestReceipt &&
+          ready.signedManifestReceipt == signedManifestReceipt)
+             ? RootCheck::Ready
+             : RootCheck::MissingOrInvalid;
 }
 
 bool MapTransferInstaller::rollbackRootMatches(
     const std::string &root, const std::string &mapId,
     const std::string &manifestReceipt,
     const std::string &signedManifestReceipt) const {
-  if (!activeRootExists(root))
-    return false;
-  if (manifestReceipt.empty() && signedManifestReceipt.empty())
-    return true;
-  const std::string prefix = "/VECTMAP/.maps/";
-  if (!startsWith(root, prefix))
-    return false;
-  ReadyStreamMap ready;
-  return readReadyStreamMap(root.substr(prefix.size()), ready).ok &&
-         ready.mapId == mapId && ready.manifestReceipt == manifestReceipt &&
-         ready.signedManifestReceipt == signedManifestReceipt;
+  return checkRollbackRoot(root, mapId, manifestReceipt, signedManifestReceipt) ==
+         RootCheck::Ready;
+}
+
+MapTransferInstaller::PathProbe
+MapTransferInstaller::probePath(const std::string &path, bool wantDir,
+                                struct stat *out) const {
+  struct stat st{};
+  if (statStoragePath(path.c_str(), &st) != 0) {
+    const int err = errno;
+    if (err == ENOENT)
+      return PathProbe::Missing;
+    lastReadError = err != 0 ? err : EIO;
+    return PathProbe::IoError;
+  }
+  if (out)
+    *out = st;
+  const bool matches = wantDir ? S_ISDIR(st.st_mode) : S_ISREG(st.st_mode);
+  return matches ? PathProbe::Present : PathProbe::WrongType;
+}
+
+MapTransferInstaller::MarkerProbe
+MapTransferInstaller::probeMarker(const std::string &root,
+                                  root_state::Marker marker) const {
+  const std::string path = root_state::markerPath(root, marker);
+  const auto primary = probePath(path, false);
+  if (primary == PathProbe::Present)
+    return MarkerProbe::Present;
+  if (primary == PathProbe::IoError)
+    return MarkerProbe::IoError;
+  if (!root_state::backupCounts(marker))
+    return MarkerProbe::Missing;
+  const auto backup = probePath(path + ".bak", false);
+  if (backup == PathProbe::Present)
+    return MarkerProbe::Present;
+  if (backup == PathProbe::IoError)
+    return MarkerProbe::IoError;
+  return MarkerProbe::Missing;
+}
+
+bool MapTransferInstaller::selectionFileMissing(const std::string &path) const {
+  struct stat info{};
+  return statStoragePath(path.c_str(), &info) != 0 && errno == ENOENT;
+}
+
+MapTransferInstaller::TextRead
+MapTransferInstaller::readBoundedText(const std::string &path,
+                                      std::string &text,
+                                      size_t maxBytes) const {
+  struct stat info{};
+  if (statStoragePath(path.c_str(), &info) != 0) {
+    const int err = errno;
+    if (err == ENOENT)
+      return TextRead::Missing;
+    lastReadError = err != 0 ? err : EIO;
+    return TextRead::Error;
+  }
+  if (!S_ISREG(info.st_mode) || info.st_size < 0) {
+    lastReadError = S_ISDIR(info.st_mode) ? EISDIR : EIO;
+    return TextRead::Error;
+  }
+  if (static_cast<uint64_t>(info.st_size) > maxBytes)
+    return TextRead::Oversized;
+  errno = 0;
+  MapReadFile input(path);
+  if (!input) {
+    lastReadError = errno != 0 ? errno : EIO;
+    return TextRead::Error;
+  }
+  if (!input.readAll(text, static_cast<size_t>(info.st_size))) {
+    lastReadError = errno != 0 ? errno : EIO;
+    return TextRead::Error;
+  }
+  return TextRead::Complete;
 }
 
 bool MapTransferInstaller::fileExists(const std::string &path) const {
-  struct stat st;
-  return ::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+  return probePath(path, false) == PathProbe::Present;
 }
 
 bool MapTransferInstaller::dirExists(const std::string &path) const {
-  struct stat st;
-  return ::stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+  return probePath(path, true) == PathProbe::Present;
 }
 
 bool MapTransferInstaller::fileSize(const std::string &path,
                                     uint64_t &size) const {
-  struct stat st;
-  if (::stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+  struct stat st{};
+  if (probePath(path, false, &st) != PathProbe::Present)
     return false;
   size = static_cast<uint64_t>(st.st_size);
   return true;
 }
 
-bool MapTransferInstaller::fileSha256Hex(const std::string &path,
-                                         std::string &hex, HashSource source) const {
+MapTransferInstaller::FileHash
+MapTransferInstaller::hashFileSha256(const std::string &path, std::string &hex,
+                                     HashSource source) const {
   struct Workspace {
     Sha256Hasher sha;
     std::array<uint8_t, 1024> buffer;
   };
   const auto workspace = makeActivationWorkspace<Workspace>();
+  errno = 0;
   FileHandle input(path.c_str(), O_RDONLY);
-  if (!input) return false;
+  if (!input) {
+    const int err = errno;
+    if (err == ENOENT)
+      return FileHash::Missing;
+    lastReadError = err != 0 ? err : EIO;
+    return FileHash::IoError;
+  }
   auto &sha = workspace->sha;
   auto &buffer = workspace->buffer;
   size_t progressBytes = 0;
@@ -6143,11 +7473,19 @@ bool MapTransferInstaller::fileSha256Hex(const std::string &path,
       progressBytes = 0;
     }
   }
-  if (count < 0) return false;
+  if (count < 0) {
+    lastReadError = errno != 0 ? errno : EIO;
+    return FileHash::IoError;
+  }
   if (storageProgressCallback_ != nullptr && progressBytes != 0)
     storageProgressCallback_(storageProgressContext_);
   hex = sha.finalHex();
-  return true;
+  return FileHash::Ok;
+}
+
+bool MapTransferInstaller::fileSha256Hex(const std::string &path,
+                                         std::string &hex, HashSource source) const {
+  return hashFileSha256(path, hex, source) == FileHash::Ok;
 }
 
 void MapTransferInstaller::noteStorageWriteFailure(const char *step,
@@ -6233,19 +7571,39 @@ bool MapTransferInstaller::writeTextFileAtomic(const std::string &path,
   // then keep its backup until publication is read back. This also works on
   // FAT implementations that cannot replace an existing destination.
   const auto expected=sha256Hex(reinterpret_cast<const uint8_t *>(text.data()),text.size());
-  const bool hadPrevious = fileExists(path);
-  bool preserveBackup=fileExists(backupPath);
+  const auto primaryProbe = probePath(path, false);
+  if (primaryProbe == PathProbe::IoError) {
+    noteStorageWriteFailure("atomic_primary_stat", errno);
+    removeTree(temporaryPath);
+    return false;
+  }
+  const bool hadPrevious = primaryProbe == PathProbe::Present;
+  const auto backupProbe = probePath(backupPath, false);
+  if (backupProbe == PathProbe::IoError) {
+    noteStorageWriteFailure("atomic_backup_stat", errno);
+    removeTree(temporaryPath);
+    return false;
+  }
+  bool preserveBackup = backupProbe == PathProbe::Present;
   std::string digest;
-  if (hadPrevious && preserveBackup && (!fileSha256Hex(backupPath, digest, HashSource::Metadata) || digest!=expected)) {
-    // Both survive only after an interrupted publication, whose primary is the
-    // newer version. Drop the stale backup; refusing here would fail every
-    // later write of this file.
-    if (!removeTree(backupPath)) {
-      noteStorageWriteFailure("atomic_stale_backup", errno);
+  if (hadPrevious && preserveBackup) {
+    const auto backupHash = hashFileSha256(backupPath, digest, HashSource::Metadata);
+    if (backupHash == FileHash::IoError) {
+      noteStorageWriteFailure("atomic_backup_hash", errno);
       removeTree(temporaryPath);
       return false;
     }
-    preserveBackup=false;
+    if (backupHash != FileHash::Ok || digest != expected) {
+      // Both survive only after an interrupted publication, whose primary is the
+      // newer version. Drop the stale backup; refusing here would fail every
+      // later write of this file.
+      if (!removeTree(backupPath)) {
+        noteStorageWriteFailure("atomic_stale_backup", errno);
+        removeTree(temporaryPath);
+        return false;
+      }
+      preserveBackup = false;
+    }
   }
   if (hadPrevious && (preserveBackup ? !removeTree(path) :
       renameStoragePath(path.c_str(), backupPath.c_str()) != 0)) {
@@ -6280,13 +7638,7 @@ bool MapTransferInstaller::writeTextFileAtomic(const std::string &path,
 bool MapTransferInstaller::readTextFile(const std::string &path,
                                         std::string &text,
                                         size_t maxBytes) const {
-  uint64_t size = 0;
-  if (!fileSize(path, size) || size > maxBytes)
-    return false;
-  MapReadFile input(path);
-  if (!input)
-    return false;
-  return input.readAll(text, static_cast<size_t>(size));
+  return readBoundedText(path, text, maxBytes) == TextRead::Complete;
 }
 
 } // namespace map_transfer

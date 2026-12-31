@@ -1766,8 +1766,9 @@ static bool queueMapInput(Recipient sender, PendingMapInputType type, const uint
   if (type == PendingMapInputType::Gps) {
     power_metrics::noteBlePacket(power_metrics::BlePacketClass::Gps);
     if (!gps_input_freshness::acceptsPayload(data, len)) {
-      Serial.printf("BLE: Rejected %s GPS position: expected at least 8 bytes\n",
-                    source == nullptr ? "unknown" : source);
+      Serial.printf("BLE: Rejected malformed %s GPS position (%u bytes)\n",
+                    source == nullptr ? "unknown" : source,
+                    static_cast<unsigned>(len));
       return false;
     }
     // Capture transport freshness on the authenticated NimBLE callback task,
@@ -7910,36 +7911,45 @@ static void processPendingMapInputs() {
   // Bound each UI turn even when callbacks continuously refill settings.
   // Round-robin selection also prevents a busy low ID starving older slots.
   constexpr size_t kSettingsPerTurn = 4;
+  constexpr size_t kScreenMask = 13;
+  constexpr size_t kDefaultScreen = 14;
+  auto takeSettingLocked = [](size_t id) {
+    pendingSettingMask[id / 8] &= static_cast<uint8_t>(~(1U << (id % 8)));
+    PendingMapInput input = pendingSettingInputs[id];
+    pendingSettingInputs[id] = {};
+    pendingMapInputCount.fetch_sub(1, std::memory_order_release);
+    return input;
+  };
   static size_t nextSettingId = 0; // Main-loop owner only.
   for (size_t applied = 0; applied < kSettingsPerTurn; ++applied) {
-    PendingMapInput input{};
+    PendingMapInput input{}, screenMask{};
     if (xSemaphoreTake(pendingMapInputMutex, portMAX_DELAY) != pdTRUE) {
       break;
     }
-    int16_t pendingSettingId = -1;
     for (size_t offset = 0; offset < MAP_SETTING_SLOT_COUNT; ++offset) {
       const size_t id = (nextSettingId + offset) % MAP_SETTING_SLOT_COUNT;
       const uint8_t bit = static_cast<uint8_t>(1U << (id % 8));
-      if ((pendingSettingMask[id / 8] & bit) != 0) {
-        pendingSettingId = static_cast<int16_t>(id);
+      if ((pendingSettingMask[id / 8] & bit) == 0) continue;
+      if (pendingSettingInputs == nullptr) {
         pendingSettingMask[id / 8] &= static_cast<uint8_t>(~bit);
-        nextSettingId = (id + 1) % MAP_SETTING_SLOT_COUNT;
         break;
       }
-    }
-    if (pendingSettingId >= 0 && pendingSettingInputs != nullptr) {
-      PendingMapInput &slot = pendingSettingInputs[pendingSettingId];
-      input = slot;
-      slot = {};
-      pendingMapInputCount.fetch_sub(1, std::memory_order_release);
-    } else if (pendingSettingId >= 0) {
-      pendingSettingMask[pendingSettingId / 8] &=
-          static_cast<uint8_t>(~(1U << (pendingSettingId % 8)));
-      pendingSettingId = -1;
+      // A turn can start between the mask and its default. Normalizing the
+      // default against the old mask would persist the wrong fallback. Take
+      // both slots under this lock so a refill cannot starve the default.
+      if (id == kDefaultScreen && pendingSettingInputs[kScreenMask].pending) {
+        if (applied + 1 == kSettingsPerTurn) break;
+        screenMask = takeSettingLocked(kScreenMask);
+      }
+      input = takeSettingLocked(id);
+      nextSettingId = (id + 1) % MAP_SETTING_SLOT_COUNT;
+      break;
     }
     xSemaphoreGive(pendingMapInputMutex);
-    if (pendingSettingId < 0) {
-      break;
+    if (!input.pending) break;
+    if (screenMask.pending) {
+      processInput(screenMask);
+      ++applied;
     }
     processInput(input);
   }

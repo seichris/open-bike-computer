@@ -1054,6 +1054,7 @@ void MapTransferHttpServer::executeLibraryTask() try {
       if (!keepsPointerMaps) result = std::move(settled);
     }
   }
+  ActiveMapSelection selected;
   if (result.ok && selecting) {
     // Persist the chosen identity in RAM before any pointer write. A retry
     // after allocation failure must hand this exact map to the renderer,
@@ -1067,7 +1068,9 @@ void MapTransferHttpServer::executeLibraryTask() try {
       });
     }
     installer_.clearStorageWriteFailure();
-    result = installer_.selectInstalledMap(session, receipt, contentsProven);
+    // A second SD read can fail after the pointer has already moved. Hand
+    // the installer-verified selection directly to the renderer instead.
+    result = installer_.selectInstalledMap(session, receipt, contentsProven, &selected);
     // Use reconciles a pointer that was written although the write reported
     // failure, so record the step even when the selection completed. A plain
     // C string: building a std::string here could fail a completed Use.
@@ -1138,8 +1141,7 @@ void MapTransferHttpServer::executeLibraryTask() try {
       (!libraryIndexSaved_ || !std::equal(maps.begin(), maps.end(), known.begin(), known.end(),
           [](const InstalledMap &a, const InstalledMap &b) { return a.sameInstallation(b); })))
     libraryIndexSaved_ = installer_.writeLibraryIndex(maps);
-  ActiveMapSelection selected;
-  const bool changed = result.ok && selecting && installer_.readActiveMap(selected).ok;
+  const bool changed = result.ok && selecting;
   const bool contentsPending = changed &&
       installer_.contentsState(selected.root) == root_state::ContentsState::Pending;
   const bool manualPending = installer_.manualSelectionIntentPending();
