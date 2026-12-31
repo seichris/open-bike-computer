@@ -43,8 +43,9 @@
 #include "renderer_stack_metrics.hpp"
 #include "../../runtime_watchdog_diagnostics/runtime_watchdog_diagnostics.hpp"
 #include "../../utils/src/line_rasterizer.hpp"
-#include "mapDesignReplay.hpp"
+#include "mapDetailRaster.hpp"
 #include "mapRoadRaster.hpp"
+#include "mapVisualPalette.hpp"
 #include "../../ui_scheduler/ui_scheduler.hpp"
 
 #ifndef FIRMWARE_DIAGNOSTICS
@@ -1109,6 +1110,23 @@ Maps::Maps() {}
 // Map canvas background: white on a monochrome panel, black elsewhere.
 static constexpr uint16_t kMapBackgroundColor =
     board::display::monochrome ? 0xFFFF : 0x0000;
+
+// A monochrome panel has its own line and hatch drawing and no palette.
+static_assert(!board::display::monochrome ||
+                  !map_visual_style::kBuildStyle.occludedRoute(),
+              "Route occlusion needs a color panel");
+static constexpr map_visual_style::Style
+mapVisualStyle(renderer_tuning::Profile profile) {
+  return board::display::monochrome ? map_visual_style::Style{}
+                                    : map_visual_style::forProfile(profile);
+}
+// What shows beside a map frame that is being pinched.
+static constexpr uint32_t mapBackdropRgb888(renderer_tuning::Profile profile) {
+  const auto visual = mapVisualStyle(profile);
+  return visual.enhancedPalette()
+             ? map_visual_palette::forTheme(visual.theme).landRgb888
+             : kMapBackgroundColor;
+}
 
 // Vector Map Private section
 
@@ -2418,10 +2436,9 @@ bool Maps::drawStreetPreview(const RenderRequest &request, RenderResult &result,
   const auto cancelled = [started] {
     return millis() - started >= 1750U || shouldCancelMapRenderWork();
   };
-  const bool design = renderer_tuning::isDesignReplay(request.context.tuning.profile);
-  const bool day = request.context.tuning.profile == renderer_tuning::Profile::DesignDay;
-  surface.clear(design ? map_design_replay::rgb565(day ? 0xDCD5C6 : 0x080D14)
-                       : kMapBackgroundColor);
+  const auto visual = mapVisualStyle(request.context.tuning.profile);
+  const auto &palette = map_visual_palette::forTheme(visual.theme);
+  surface.clear(visual.enhancedPalette() ? palette.land : kMapBackgroundColor);
   std::unique_ptr<uint8_t, decltype(&free)> bytes(
       static_cast<uint8_t *>(heap_caps_malloc(StreetPrefixReader::kBufferBytes,
                                              MALLOC_CAP_SPIRAM)), &free);
@@ -2463,8 +2480,10 @@ bool Maps::drawStreetPreview(const RenderRequest &request, RenderResult &result,
             !map_line_style::isStreet(line.type, line.color, line.width) ||
             !isLineVisible(line.type, line.color, line.width, request.context.style))
           return false;
-        color = design ? map_design_replay::rgb565(day ? 0x82796D : 0x64747E)
-                       : map_line_style::displayColor(line.type, line.color, line.width, true);
+        color = visual.outlinedStreets() ? palette.previewStreet
+              : visual.enhancedPalette()
+                  ? palette.line(line.type, line.color, line.width, true)
+                  : map_line_style::displayColor(line.type, line.color, line.width, true);
         width = line.width >= 5 ? 3 : 1;
         return true;
       };
@@ -3631,15 +3650,15 @@ bool Maps::readVectorMap(
   const uint32_t drawStartMs = MAPIO_TIME_MS();
   const auto stageTime = [diagnostics]() { return diagnostics ? millis() : 0U; };
   const uint32_t drawProfileStart = stageTime();
-  const bool designReplay = !board::display::monochrome &&
-      renderer_tuning::isDesignReplay(context.tuning.profile);
-  const bool referenceCoverage = designReplay &&
+  const auto visual = mapVisualStyle(context.tuning.profile);
+  const auto &palette = map_visual_palette::forTheme(visual.theme);
+  const bool enhanced = visual.enhancedPalette();
+  // Replay-only comparison of the coverage mask with a full-frame reference.
+  const bool referenceCoverage = !board::display::monochrome &&
+      renderer_tuning::isDesignReplay(context.tuning.profile) &&
       context.tuning.profile == renderer_tuning::Profile::DesignNightReference;
   std::shared_ptr<BuildingCoverage> coverage;
-  const bool dayPalette = context.tuning.profile == renderer_tuning::Profile::DesignDay;
-  surface.clear(designReplay
-                    ? map_design_replay::rgb565(dayPalette ? 0xDCD5C6 : 0x080D14)
-                    : kMapBackgroundColor);
+  surface.clear(enhanced ? palette.land : kMapBackgroundColor);
   poiReservedRegions.clear();
   poiLayoutSignature = 1469598103934665603ULL;
 
@@ -3936,16 +3955,8 @@ bool Maps::readVectorMap(
 
       projectedPolygon.points.clear();
       projectedPolygon.points.reserve(projectedGround->size() + 1U);
-      projectedPolygon.color = polygon.color;
-      if (dayPalette && designReplay) {
-        const auto category = polygon.typeId
-            ? visibilityClassForTypeId(polygon.typeId)
-            : legacyPolygonVisibilityClass(polygon.color);
-        if (category == VisibilityClass::Water)
-          projectedPolygon.color = map_design_replay::rgb565(0xA5BFCA);
-        if (category == VisibilityClass::GreenSpace)
-          projectedPolygon.color = map_design_replay::rgb565(0xA5B496);
-      }
+      projectedPolygon.color =
+          enhanced ? palette.area(polygon.color) : polygon.color;
       if constexpr (board::display::monochrome) {
         // Sparse diagonal area hatching is distinct from roads and route weight.
         projectedPolygon.color = 0xFFFF;
@@ -4094,17 +4105,14 @@ bool Maps::readVectorMap(
     uint8_t width;
     bool street;
   };
-  const uint16_t casingColor =
-      map_design_replay::rgb565(dayPalette ? 0xACA498 : 0x555D60);
-  const uint16_t streetFillColor =
-      map_design_replay::rgb565(dayPalette ? 0xF3ECDF : 0x343C42);
-  const uint16_t pathColor = designReplay ? casingColor
-                                         : map_line_style::kWhiteRgb565;
+  // Balanced keeps the single solid stroke and the Enhanced street colors.
+  const bool widthsByClass = visual.streetWidthsByClass();
+  const bool outlinedStreets = visual.outlinedStreets();
   const auto drawRoadStroke = [&](const ProjectedRoadStroke &stroke, bool casing) {
     if (stroke.street) {
       map_road_raster::drawStreet(surface, stroke.x0, stroke.y0,
           stroke.x1, stroke.y1, stroke.width,
-          casing ? casingColor : stroke.color, casing);
+          casing ? palette.streetOutline : stroke.color, casing);
     } else {
       // The projected stroke stores the same int16_t coordinates previously
       // passed to drawLine. A float represents every int16_t exactly.
@@ -4121,7 +4129,7 @@ bool Maps::readVectorMap(
   RoadStrokes fillStrokes;
   const size_t maxRoadStrokeCount =
       ((zoom >= 3 ? 160U : 64U) * 1024U) / sizeof(ProjectedRoadStroke);
-  bool reuseFillProjection = designReplay && !exitPreview;
+  bool reuseFillProjection = outlinedStreets && !exitPreview;
   if (reuseFillProjection) {
     try {
       fillStrokes.reserve(maxRoadStrokeCount);
@@ -4130,8 +4138,7 @@ bool Maps::readVectorMap(
     }
   }
 
-  const uint16_t exitStreetColor =
-      map_design_replay::rgb565(dayPalette ? 0x82796D : 0x64747E);
+  const uint16_t exitStreetColor = palette.previewStreet;
   const auto drawRoads = [&](
       bool casing, renderer_diagnostics::DrawStageSample::RoadPass &timing) {
     const uint32_t passStartedUs = roadTime();
@@ -4153,22 +4160,25 @@ bool Maps::readVectorMap(
             !isLineVisible(line.typeId, line.color, line.width, blockStyle)) {
           continue;
         }
-        const bool street = (designReplay || exitPreview) &&
+        const bool street = (widthsByClass || outlinedStreets || exitPreview) &&
             map_line_style::isStreet(line.typeId, line.color, line.width);
         if (exitPreview && !street)
           continue;
-        const bool replayStreet = designReplay && street;
-        if (casing && !replayStreet && !reuseFillProjection)
+        const bool outlinedStreet = outlinedStreets && street;
+        if (casing && !outlinedStreet && !reuseFillProjection)
           continue;
         const uint16_t displayColor =
             board::display::monochrome
                 ? 0x0000
+            : enhanced
+                ? palette.line(line.typeId, line.color, line.width,
+                               mapNavigationActive)
                 : map_line_style::displayColor(line.typeId, line.color,
-                                               line.width, mapNavigationActive,
-                                               pathColor);
+                                               line.width, mapNavigationActive);
         uint8_t baseWidth = static_cast<uint8_t>(std::max<int32_t>(line.width, 1));
-        if (replayStreet)
-          baseWidth = map_profile_protocol::streetWidthForClass(baseWidth, blockStyle.streetLineWidth);
+        if (map_line_style::useClassWidth(visual, street, line.typeId))
+          baseWidth = map_profile_protocol::streetWidthForClass(
+              baseWidth, blockStyle.streetLineWidth);
         else if (shouldBoostLineWidth(line.typeId, line.width))
           baseWidth = blockStyle.streetLineWidth;
         auto tailGround = projection.groundForWorld(worldPoint(line.points[0]));
@@ -4222,19 +4232,18 @@ bool Maps::readVectorMap(
           const uint8_t width = projection.scaledLineWidth(
               baseWidth,
               (projectedStart.depthScale + projectedEnd.depthScale) * 0.5, 24);
-          const auto coordinate = [replayStreet](double value) -> float {
-            return replayStreet ? static_cast<float>(value) :
-                static_cast<int16_t>(map_transform::quantizePixel(value));
+          const auto coordinate = [visual, street](double value) {
+            return map_line_style::projectedCoordinate(value, visual, street);
           };
           const ProjectedRoadStroke stroke{
               coordinate(projectedStart.x), coordinate(projectedStart.y),
               coordinate(projectedEnd.x), coordinate(projectedEnd.y),
-              replayStreet ? streetFillColor : displayColor, width, replayStreet};
+              outlinedStreet ? palette.outlinedStreet : displayColor, width, outlinedStreet};
           // Use the raster coordinates, including legacy rounding. This
           // margin exceeds the outline, feather and cap reach in either
           // stroke kernel. Keep the original endpoints for actual drawing.
           const float margin = stroke.width + 4.f;
-          if (designReplay &&
+          if (outlinedStreets &&
               (std::max(stroke.x0, stroke.x1) < -margin ||
                std::min(stroke.x0, stroke.x1) > float(surface.width - 1) + margin ||
                std::max(stroke.y0, stroke.y1) < -margin ||
@@ -4248,7 +4257,7 @@ bool Maps::readVectorMap(
               fillStrokes.push_back(stroke);
           }
 
-          if (casing && !replayStreet)
+          if (casing && !outlinedStreet)
             continue;
           const uint32_t rasterStartedUs = roadTime();
           drawRoadStroke(stroke, casing);
@@ -4264,7 +4273,7 @@ bool Maps::readVectorMap(
   // The full pass will paint joined streets, buildings and annotations.
   if (exitPreview)
     return drawRoads(false, roadTiming.fill) && *exitPreviewSegments != 0;
-  if (designReplay && !drawRoads(true, roadTiming.casing))
+  if (outlinedStreets && !drawRoads(true, roadTiming.casing))
     return false;
   roadTiming.fillWorkspaceBytes = fillStrokes.capacity() * sizeof(ProjectedRoadStroke);
   if (!reuseFillProjection)
@@ -4288,15 +4297,24 @@ bool Maps::readVectorMap(
   roadTiming.measured = timeRoads;
   const uint32_t canopySetupStart = stageTime();
 
-  struct ReplayCanopy {
+  // Fog follows the ground depth between the rider and the top of the visible
+  // map. A flat map has no depth and stays clear.
+  const map_visual_palette::Fog fog =
+      enhanced && projection.isBirdsEye()
+          ? map_visual_palette::Fog::upTo(
+                projection.groundForScreen(projection.anchorX(),
+                                           context.labelGutter).forward)
+          : map_visual_palette::Fog{};
+
+  struct MappedCanopy {
     double depth;
     float x, y, baseX, baseY, diameter;
   };
-  std::vector<ReplayCanopy, PsramAllocator<ReplayCanopy>> canopies;
-  if (designReplay) {
-    // A mapped Orchard fixture for the test build and a reproducible route.
+  std::vector<MappedCanopy, PsramAllocator<MappedCanopy>> canopies;
+  if (visual.mappedTrees()) {
+    // Trees mapped along Orchard Road, drawn only at their own coordinates.
     static constexpr std::array<int32_t, 2> points[] = {
-#include "mapDesignOrchardTrees.inc"
+#include "mapOrchardTrees.inc"
     };
     try {
       for (const auto &point : points) {
@@ -4319,7 +4337,7 @@ bool Maps::readVectorMap(
       }
     } catch (const std::bad_alloc &) {
       canopies.clear();
-      MAPIO_LOG("MAPIO: design canopy workspace allocation failed\n");
+      MAPIO_LOG("MAPIO: tree canopy workspace allocation failed\n");
     }
     std::sort(canopies.begin(), canopies.end(), [](const auto &a, const auto &b) {
       if (a.depth != b.depth) return a.depth > b.depth;
@@ -4334,8 +4352,8 @@ bool Maps::readVectorMap(
       if (shouldCancelMapRenderWork())
         return false;
       const auto &tree = canopies[nextCanopy++];
-      using map_design_replay::rgb565;
-      using map_design_replay::smoothLine;
+      using map_detail_raster::smoothLine;
+      const auto &colors = palette.trees[fog.band(tree.depth)];
       const auto clearBuilding = [&](int x, int y) {
         if (coverage && referenceCoverage)
           coverage->paintSpan(y, x, x + 1, false);
@@ -4343,13 +4361,13 @@ bool Maps::readVectorMap(
           coverage->clearPixel(x, y);
       };
       smoothLine(surface, tree.baseX, tree.baseY, tree.x, tree.y, 1.3f,
-                 rgb565(0x545243), clearBuilding);
+                 colors.trunk, clearBuilding);
       smoothLine(surface, tree.x, tree.y, tree.x, tree.y, tree.diameter,
-                 rgb565(0x4E6547), clearBuilding);
+                 colors.crown, clearBuilding);
       const float x = tree.x - tree.diameter * 0.10f;
       const float y = tree.y - tree.diameter * 0.09f;
       smoothLine(surface, x, y, x, y, tree.diameter * 0.73f,
-                 rgb565(0x658054), clearBuilding);
+                 colors.highlight, clearBuilding);
     }
     return true;
   };
@@ -4408,7 +4426,7 @@ bool Maps::readVectorMap(
           context.buildings3DEnabled);
 
   // Keep coverage for every source pixel the translated viewport can show.
-  if (buildingCoverage && designReplay &&
+  if (buildingCoverage && visual.occludedRoute() &&
       (extrusionRequested || (mapNavigationActive && drawLabels &&
                               style.labelDensity != 0)) &&
       map_profile_protocol::STABLE_CAMERA_ENABLED) {
@@ -4551,12 +4569,6 @@ bool Maps::readVectorMap(
                   return map_building_admission::nearer(left.key, right.key);
                 });
 
-      const auto rgb565 = [](uint32_t rgb) -> uint16_t {
-        return static_cast<uint16_t>(((rgb >> 8U) & 0xf800U) |
-                                     ((rgb >> 5U) & 0x07e0U) |
-                                     ((rgb >> 3U) & 0x001fU));
-      };
-      const uint16_t roofColor = rgb565(0xB9B2A8);
       size_t selectedRecords = 0;
       size_t selectedPoints = 0;
       uint64_t selectedPixels = 0;
@@ -4587,6 +4599,10 @@ bool Maps::readVectorMap(
         if (!resident)
           continue;
         const auto &building = *resident;
+        const uint16_t roofColor =
+            (enhanced ? palette.building(building.heightDm, 0)
+                      : map_visual_palette::kClassicBuilding)
+                .color(map_building_renderer::Surface::Roof);
         bool rendered = false;
         bool drewFootprint = false;
         try {
@@ -4922,16 +4938,6 @@ bool Maps::readVectorMap(
                        right.block->offset.y, right.recordIndex});
                 });
 
-      const auto rgb565 = [](uint32_t rgb) -> uint16_t {
-        return static_cast<uint16_t>(((rgb >> 8U) & 0xf800U) |
-                                     ((rgb >> 5U) & 0x07e0U) |
-                                     ((rgb >> 3U) & 0x001fU));
-      };
-      const bool useDayBuildingColors = designReplay && dayPalette;
-      const uint16_t roofColor = rgb565(useDayBuildingColors ? 0xC4B8AA : 0xB9B2A8);
-      const uint16_t wallLight = rgb565(useDayBuildingColors ? 0xA79D8F : 0x958E84);
-      const uint16_t wallMiddle = rgb565(useDayBuildingColors ? 0x91867A : 0x827B72);
-      const uint16_t wallDark = rgb565(useDayBuildingColors ? 0x7B7168 : 0x6D665E);
       constexpr size_t kMaximumCourtyardWorkspacePixels = 180000;
 
       Polygon buildingPolygon;
@@ -4961,6 +4967,10 @@ bool Maps::readVectorMap(
 
         const auto building =
             item.building;
+        const auto &shades =
+            enhanced ? palette.building(building.heightDm,
+                                        fog.band(item.painterDepth))
+                     : map_visual_palette::kClassicBuilding;
         size_t projectedCourtyardPixels = 0;
         size_t courtyardCount = 0;
         const double roofHeight = item.extruded
@@ -5099,22 +5109,7 @@ bool Maps::readVectorMap(
                     });
               }
 
-              uint16_t color = roofColor;
-              switch (kind) {
-              case map_building_renderer::Surface::WallLight:
-                color = wallLight;
-                break;
-              case map_building_renderer::Surface::WallMiddle:
-                color = wallMiddle;
-                break;
-              case map_building_renderer::Surface::WallDark:
-                color = wallDark;
-                break;
-              case map_building_renderer::Surface::Roof:
-              case map_building_renderer::Surface::CourtyardCapture:
-              case map_building_renderer::Surface::Courtyard:
-                break;
-              }
+              const uint16_t color = shades.color(kind);
               if (points.size() < 3)
                 return true;
               screenPoints.clear();
@@ -5142,10 +5137,10 @@ bool Maps::readVectorMap(
                   buildingPolygon, surface, polygonScanlineNodes, coverage.get(),
                   item.extruded);
               buildingSurfaces.polygonFillUs += surfaceTime() - fillStartedUs;
-              if (filled && designReplay &&
+              if (filled && visual.facadeWindows() &&
                   kind != map_building_renderer::Surface::Roof) {
                 const uint32_t windowsStartedUs = surfaceTime();
-                windowMarks += map_design_replay::drawWindows(surface, points, color);
+                windowMarks += map_detail_raster::drawWindows(surface, points, color);
                 buildingSurfaces.windowDrawUs += surfaceTime() - windowsStartedUs;
               }
               if (!filled && !shouldCancelMapRenderWork()) {
@@ -5171,7 +5166,9 @@ bool Maps::readVectorMap(
               paintingUs += surfaceTime() - paintStartedUs;
               return painted;
             },
-            &surfaceStats, shouldCancelMapRenderWork, &surfaceWorkspace);
+            &surfaceStats, shouldCancelMapRenderWork, &surfaceWorkspace,
+            enhanced ? map_building_renderer::WallLighting::Map
+                     : map_building_renderer::WallLighting::Screen);
         buildingSurfaces.projectionUs +=
             surfaceTime() - geometryStartedUs - paintingUs;
         if (!rendered)
@@ -5283,8 +5280,8 @@ bool Maps::readVectorMap(
 
   if (!paintCanopies(-std::numeric_limits<double>::infinity()))
     return false;
-  if (designReplay) {
-    MAPIO_LOG("MAPIO: design profile=%s canopyCount=%u windowMarks=%u\n",
+  if (visual.mappedTrees() || visual.facadeWindows()) {
+    MAPIO_LOG("MAPIO: detail profile=%s canopyCount=%u windowMarks=%u\n",
               context.tuning.name, (unsigned)nextCanopy, windowMarks);
   }
   const uint32_t annotationStart = stageTime();
@@ -5525,7 +5522,7 @@ Maps::RenderContext Maps::captureRenderContextForScreen(
       isRouteOverlayVisible(mapRenderSettings) &&
       (!RouteReferenceTrack::ENABLED || !routeReferenceTrack.hasTrack()) &&
       (context.style.visibilityMask & map_terrain::MASK) == 0 &&
-      renderer_tuning::isDesignReplay(context.tuning.profile);
+      mapVisualStyle(context.tuning.profile).occludedRoute();
   context.navigationSessionActive =
       routeOverlay.hasRoute() || hasCurrentNavigationData();
   context.followPosition = followGps || guidanceScreenActive;
@@ -5772,8 +5769,8 @@ void Maps::cancelActiveRenderWork(bool discardPending) {
 
 void Maps::releaseRouteCoverageOnScreenExit() {
   restoreBakedRoute();
-  const bool canHoldRouteCoverage = !board::display::monochrome &&
-      renderer_tuning::isDesignReplay(rendererTuningProfile_);
+  const bool canHoldRouteCoverage =
+      mapVisualStyle(rendererTuningProfile_).occludedRoute();
   if (!visibleRenderResult.buildingCoverage && !canHoldRouteCoverage)
     return;
 
@@ -8036,8 +8033,8 @@ void Maps::renderLiveForeground() {
   // UI task. Terrain may subdivide a segment. Preserve its direct drawing
   // path, as well as composited reference tracks, gestures and smooth edges.
   static BICINO_TASK_DATA LiveRouteCache cache;
-  const bool smooth = !board::display::monochrome &&
-      renderer_tuning::isDesignReplay(visibleRenderResult.tuningProfile);
+  const bool smooth =
+      mapVisualStyle(visibleRenderResult.tuningProfile).occludedRoute();
   auto action = LiveRouteCache::Action::Direct;
   if (!board::display::monochrome && !smooth && !viewOwnsPlacement) {
     const bool canvasValid = lastForegroundPresentationSignature != 0 &&
@@ -10630,7 +10627,8 @@ bool Maps::beginPinchPreview(int16_t midpointX, int16_t midpointY,
       if (Maps::canvasForeground != nullptr)
         lv_obj_add_flag(Maps::canvasForeground, LV_OBJ_FLAG_HIDDEN);
       lastForegroundPresentationSignature = 0;
-      lv_obj_set_style_bg_color(mapTile, lv_color_hex(kMapBackgroundColor), 0);
+      lv_obj_set_style_bg_color(
+          mapTile, lv_color_hex(mapBackdropRgb888(rendererTuningProfile_)), 0);
       lv_obj_set_style_bg_opa(mapTile, LV_OPA_COVER, 0);
       applyViewPresentation();
 #ifdef WAVESHARE_TOUCH_DIAGNOSTICS
@@ -10733,7 +10731,8 @@ bool Maps::beginPinchPreview(int16_t midpointX, int16_t midpointY,
   }
 
   lv_obj_clear_flag(mapTile, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
-  lv_obj_set_style_bg_color(mapTile, lv_color_hex(kMapBackgroundColor), 0);
+  lv_obj_set_style_bg_color(
+      mapTile, lv_color_hex(mapBackdropRgb888(rendererTuningProfile_)), 0);
   lv_obj_set_style_bg_opa(mapTile, LV_OPA_COVER, 0);
   lv_image_set_pivot(Maps::canvasMap, pinchPresentation.pivotLocalX,
                      pinchPresentation.pivotLocalY);
@@ -11353,11 +11352,9 @@ bool Maps::generateVectorMap(uint8_t requestedZoom) {
 bool Maps::prepareVectorMapForScreen(uint8_t requestedZoom,
                                      bool guidanceScreenActive) {
   // An occlusion mask belongs to a visible map. Wait for the map screen
-  // before rendering a profile that would retain a new mask in PSRAM.
-  if (!board::display::monochrome &&
-      renderer_tuning::isDesignReplay(rendererTuningProfile_)) {
+  // before rendering a style that would retain a new mask in PSRAM.
+  if (mapVisualStyle(rendererTuningProfile_).occludedRoute())
     return false;
-  }
   (void)recoverRenderWorkerIfNeeded();
   if (canvasMap == nullptr || canvasMapTemp == nullptr ||
       renderWorkerTaskHandle == nullptr) {

@@ -16,7 +16,7 @@
 #include "../maps/src/mapRouteGeometry.hpp"
 #include "../maps/src/mapPresentation.hpp"
 #include "../utils/src/line_rasterizer.hpp"
-#include "../maps/src/mapDesignReplay.hpp"
+#include "../maps/src/mapDetailRaster.hpp"
 #include "../../utils/src/gpsMath.hpp"
 #include <Arduino.h>
 #include <algorithm>
@@ -419,7 +419,7 @@ void RouteOverlay::drawSnapshot(
       [&](int16_t x1, int16_t y1, int16_t x2, int16_t y2,
           uint8_t lineWidth) {
         if (smoothEdges) {
-          map_design_replay::smoothRoute(surface, x1, y1, x2, y2, lineWidth,
+          map_detail_raster::smoothRoute(surface, x1, y1, x2, y2, lineWidth,
                                          navigation_visual_style::ROUTE_BLUE_RGB565,
                                          occlusion);
           return;
@@ -490,7 +490,7 @@ std::shared_ptr<const BakedRoute> RouteOverlay::bakeSnapshot(
   drawRouteSnapshotImpl(
       snapshot, projection, baseLineWidth, &rider, nullptr,
       [&](int16_t x1, int16_t y1, int16_t x2, int16_t y2, uint8_t width) {
-        map_design_replay::accumulateRouteInk(ink.get(), surface.width,
+        map_detail_raster::accumulateRouteInk(ink.get(), surface.width,
                                             surface.height, x1, y1, x2, y2, width);
       });
   auto route = std::allocate_shared<BakedRoute>(PsramAllocator<BakedRoute>{});
@@ -503,7 +503,7 @@ std::shared_ptr<const BakedRoute> RouteOverlay::bakeSnapshot(
   // Reserve before changing any map pixels, so allocation failure leaves the
   // original raster available to the live overlay.
   route->underlay.reserve(inkPixels);
-  map_design_replay::compositeRouteInk(
+  map_detail_raster::compositeRouteInk(
       surface, ink.get(), navigation_visual_style::ROUTE_BLUE_RGB565, occlusion,
       [&](size_t index, uint16_t baseColor) {
         route->underlay.push_back({static_cast<uint32_t>(index), baseColor});

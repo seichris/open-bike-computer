@@ -524,6 +524,51 @@ for environment, production_profile in personal_profiles.items():
     assert "-DDEVICE_REMOTE_DEBUG=1" not in flags
     assert inherited_option(environment, "board_build.partitions") == "partitions.csv"
 
+# Map style comparison images are the production profile plus one compile-time
+# override. Both production sizes and the GNSS variant use the AMOLED default.
+for board, macro in (("175", "175"), ("175_GNSS", "175"), ("206", "206")):
+    production = f"env:WAVESHARE_AMOLED_{board}_PRODUCTION"
+    flags = inherited_option(production, "build_flags").split()
+    assert f"-DWAVESHARE_AMOLED_{macro}" in flags
+    assert "-DMAP_STABLE_CAMERA=1" in flags
+
+map_style_flags = {
+    "_MAP_CLASSIC": ["-DMAP_VISUAL_DETAIL=0"],
+    "_MAP_ENHANCED": ["-DMAP_VISUAL_DETAIL=1"],
+    "_MAP_ENHANCED_DAY": ["-DMAP_VISUAL_DETAIL=1", "-DMAP_VISUAL_DAY=1"],
+    "_MAP_BALANCED": ["-DMAP_VISUAL_DETAIL=3"],
+    "_MAP_BALANCED_DAY": ["-DMAP_VISUAL_DETAIL=3", "-DMAP_VISUAL_DAY=1"],
+    "_MAP_FULL": ["-DMAP_VISUAL_DETAIL=2"],
+    "_MAP_FULL_DAY": ["-DMAP_VISUAL_DETAIL=2", "-DMAP_VISUAL_DAY=1"],
+}
+map_style_profiles = {
+    f"env:WAVESHARE_AMOLED_{board}{suffix}": (board, style)
+    for board in ("175", "206")
+    for suffix, style in map_style_flags.items()
+}
+for environment, (board, style) in map_style_profiles.items():
+    production = f"env:WAVESHARE_AMOLED_{board}_PRODUCTION"
+    assert config.get(environment, "extends") == production
+    # Nothing but the style differs, so an A/B result is about the style.
+    assert set(config.options(environment)) == {"extends", "build_flags"}
+    assert inherited_option(environment, "build_flags").split() == [
+        *inherited_option(production, "build_flags").split(), *style
+    ]
+    for privilege in (
+        "-DDEVICE_REMOTE_DEBUG=1",
+        "-DMAP_STREAM_DEVELOPMENT_TRUST=1",
+        "-DMAP_STREAM_QUALIFICATION_TRUST=1",
+        "-DMAP_NAVIGATION_DESIGN_REPLAY=1",
+        "-DMAP_POIS_RUNTIME_ENABLED=1",
+        "-DFIRMWARE_DIAGNOSTICS=1",
+    ):
+        assert privilege not in inherited_option(environment, "build_flags")
+for environment in config.sections():
+    if environment.startswith("env:"):
+        assert (
+            "-DMAP_VISUAL_" in inherited_option(environment, "build_flags")
+        ) == (environment in map_style_profiles), environment
+
 simulator_profile = "env:WAVESHARE_AMOLED_175_SIMULATOR"
 assert config.get(simulator_profile, "extends") == "env:WAVESHARE_AMOLED_175"
 assert inherited_option(simulator_profile, "custom_firmware_target") == "WAVESHARE_AMOLED_175"
@@ -598,6 +643,7 @@ production_behaviour = (
     "_LIFECYCLE_QUALIFICATION",
     "_PERSONAL",
     "_USB_RECOVERY_VALIDATION",
+    *map_style_flags,
 )
 waveshare_profiles = [
     section
@@ -862,6 +908,10 @@ assert "firmware_release_candidate.py record" in release_candidate_workflow
 for environment in remote_debug_profiles:
     assert environment.removeprefix("env:") not in release_candidate_workflow
 for environment in personal_profiles:
+    profile = environment.removeprefix("env:")
+    assert profile not in release_candidate_workflow
+    assert profile not in firmware_routing
+for environment in map_style_profiles:
     profile = environment.removeprefix("env:")
     assert profile not in release_candidate_workflow
     assert profile not in firmware_routing
