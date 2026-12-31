@@ -7287,9 +7287,10 @@ MapTransferInstaller::RootCheck MapTransferInstaller::checkRecoveryPredecessor(
   } else {
     status = checkRollbackRoot(root, mapId, receipt, signedReceipt);
   }
-  // A failure of the new map says nothing about the previous one. Give the
-  // fallback its own retry budget before allowing an empty selection.
-  if (status != RootCheck::IoError || !persistentFailure) {
+  // The state of the new map says nothing about the previous one. Give the
+  // fallback its own retry budget before allowing an empty selection, also
+  // when the new map is missing or damaged rather than unreadable.
+  if (status != RootCheck::IoError) {
     clearSustainedReadFailure(ReadFailureKind::RollbackRoot, root);
     return status;
   }

@@ -3781,6 +3781,77 @@ static void testUnavailablePredecessorRecovery() {
   }
 }
 
+// A missing or damaged selected map must not wait forever for a previous map
+// that cannot be read. The previous map gets its own three attempts.
+static void testUnreadablePredecessorOfDamagedSelection() {
+  for (const std::string journal : {"none", "stream", "legacy", "malformed"}) {
+    for (bool missing : {false, true}) {
+      for (bool transient : {false, true}) {
+        const auto root = tempRoot();
+        const auto pointer = root + "/VECTMAP/active-map.json";
+        const auto journalPath = root + "/VECTMAP/.activation-transaction.json";
+        std::string current, previous, payload;
+        if (journal == "legacy") {
+          prepareInterruptedSelectedVersion(root, validFmb());
+          current = "/VECTMAP/.maps/session-commit";
+          previous = "/VECTMAP/.maps/session-old";
+          payload = root + current + "/+0032+0008/new.fmb";
+        } else {
+          const auto a = buildReadyStreamFixture(root, "current", "map-a", 1);
+          const auto b = buildReadyStreamFixture(root, "previous", "map-b", 2);
+          current = a.root;
+          previous = b.root;
+          payload = root + a.root + "/+0000+0000/0.fmb";
+          writeFile(pointer, selectionWithPrevious(a, b));
+          if (journal == "stream")
+            writeFile(journalPath,
+                      "{\"protocolVersion\":2,\"sessionId\":\"" + a.sessionId +
+                          "\",\"mapId\":\"" + a.mapId + "\",\"root\":\"" + a.root +
+                          "\",\"manifestReceipt\":\"" + a.manifestReceipt +
+                          "\",\"signedManifestReceipt\":\"" + a.signedManifestReceipt +
+                          "\",\"previousMapId\":\"" + b.mapId +
+                          "\",\"previousSessionId\":\"" + b.sessionId +
+                          "\",\"previousRoot\":\"" + b.root +
+                          "\",\"previousManifestReceipt\":\"" + b.manifestReceipt +
+                          "\",\"previousSignedManifestReceipt\":\"" +
+                          b.signedManifestReceipt + "\",\"phase\":\"ready\"}\n");
+          if (journal == "malformed")
+            writeFile(journalPath, "{torn");
+        }
+        const auto original = readFile(pointer);
+        if (missing)
+          assert(::rename((root + current).c_str(),
+                          (root + current + "-missing").c_str()) == 0);
+        else if (journal == "none")
+          writeFile(root + current + "/.manifest.json", "{bad");
+        else
+          writeFile(payload, "damaged");
+        for (int attempt = 1; attempt <= 3; ++attempt) {
+          StorageFaultInstaller boot(root);
+          if (!transient || attempt < 3)
+            boot.armStatFault(previous, 10);
+          const auto recovery = boot.recoverInterruptedActivation();
+          if (attempt < 3) {
+            assert(recovery.code == "active_read");
+            assert(readFile(pointer) == original);
+          } else {
+            assert(recovery.ok);
+          }
+        }
+        MapTransferInstaller boot(root);
+        ActiveMapSelection selected;
+        const auto active = boot.readActiveMap(selected);
+        if (transient)
+          assert(active.ok && selected.root == previous);
+        else
+          assert(active.code == "active_missing");
+        assert(exists(root + previous) && !exists(journalPath));
+        assert(boot.recoverInterruptedActivation().ok);
+      }
+    }
+  }
+}
+
 static void testInterruptedInstallWithoutUsablePredecessor() {
   for (bool malformed : {false, true}) {
     const auto root = tempRoot();
@@ -4518,6 +4589,7 @@ int main() {
   testPersistentReadFailuresRecoverSafelyWithoutTrappingUser();
   testIndependentAnchorRetries();
   testUnavailablePredecessorRecovery();
+  testUnreadablePredecessorOfDamagedSelection();
   testInterruptedInstallWithoutUsablePredecessor();
   testLowDmaReadFailuresAndQuarantineCapacity();
   testRecentVerifiedBackupPriorityOverOlderAnchor();
