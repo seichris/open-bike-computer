@@ -3264,11 +3264,15 @@ InstallStatus MapTransferInstaller::recoverStreamActivationTransaction(
   }
   auto &active = workspace->active;
   InstallStatus activeStatus = readActiveMap(active);
-  if (activeStatus.code == "active_read")
+  const bool unreadable = activeStatus.code == "active_read";
+  if (unreadable &&
+      (!allowSustainedRollback || !ready.operationID.empty() ||
+       !noteSustainedReadFailure(ReadFailureKind::ActivePointer,
+                                 kActiveMapFile, lastReadError)))
     return activeStatus;
   if (!activeStatus.ok &&
       (activeStatus.code == "active_invalid" ||
-       (activeStatus.code == "active_missing" && !previousRoot.empty()))) {
+       ((unreadable || activeStatus.code == "active_missing") && !previousRoot.empty()))) {
     // A pointer that was accepted by the filesystem but cannot be read back
     // must not strand the previous, verified map. Keep the journal intact if
     // rollback cannot be proved or written, so a later recovery can retry.
@@ -3282,6 +3286,12 @@ InstallStatus MapTransferInstaller::recoverStreamActivationTransaction(
     if (previousCheck != RootCheck::Ready) {
       return fail("stream_transaction_recovery",
                   "invalid active pointer and no verified previous map");
+    }
+    if (unreadable) {
+      if (!quarantineUnreadableFileByRename(joinPath(storageRoot_, kActiveMapFile)))
+        return fail("stream_transaction_recovery",
+                    "could not preserve unreadable active map metadata");
+      clearSustainedReadFailure(ReadFailureKind::ActivePointer, kActiveMapFile);
     }
     auto &rollback = workspace->rollback;
     rollback.mapId = previousMapId;
@@ -3305,6 +3315,15 @@ InstallStatus MapTransferInstaller::recoverStreamActivationTransaction(
                                    "restored previous map after invalid pointer"}
                    : fail("stream_transaction_cleanup",
                           "restored previous map but could not clean transaction");
+  }
+  // First install with no predecessor. The payload passed verification above.
+  // Preserve the damaged pointer, then resume exactly as after a missing file.
+  if (unreadable) {
+    if (!quarantineUnreadableFileByRename(joinPath(storageRoot_, kActiveMapFile)))
+      return fail("stream_transaction_recovery",
+                  "could not preserve unreadable active map metadata");
+    clearSustainedReadFailure(ReadFailureKind::ActivePointer, kActiveMapFile);
+    activeStatus = fail("active_missing", "active map metadata was quarantined");
   }
   if (!previousRoot.empty() && targetMetadataEmpty(selected.previousTarget) &&
       activeStatus.ok) {
