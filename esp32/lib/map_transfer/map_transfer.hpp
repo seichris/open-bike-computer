@@ -477,6 +477,7 @@ public:
       PresentationCursor &cursor, const InventoryYield &shouldYield) const;
 
 protected:
+  virtual bool recoveryMemoryAvailable() const;
   virtual int statStoragePath(const char *path, struct stat *info) const;
   virtual int renameStoragePath(const char *from, const char *to) const;
   // Exact mutation boundary seam for crash qualification. Production is a
@@ -585,10 +586,12 @@ private:
   bool installedMapContentsMatch(const std::string &root,
                                  const MapManifest &manifest) const;
   __attribute__((noinline)) bool writeActiveMap(const ActiveMapSelection &selection) const;
-  __attribute__((noinline)) bool writeCanonicalActiveMap(const ActiveMapSelection &selection) const;
+  __attribute__((noinline)) bool writeCanonicalActiveMap(
+      const ActiveMapSelection &selection, const std::string &anchorStamp) const;
   __attribute__((noinline)) bool clearActiveMapSelection() const;
   InstallStatus parseActiveMapText(const std::string &text, ActiveMapSelection &selection) const;
-  __attribute__((noinline)) bool persistPredecessorAnchor(const ActiveMapSelection &incoming) const;
+  __attribute__((noinline)) bool persistPredecessorAnchor(
+      const ActiveMapSelection &incoming, std::string &anchorStamp) const;
   struct AnchorSlots;
   struct AnchorEvaluation;
   __attribute__((noinline)) bool readAnchorSlots(AnchorSlots &slots) const;
@@ -606,6 +609,7 @@ private:
   enum class ReadFailureKind : uint8_t {
     ActivePointer,
     ActiveRoot,
+    RollbackRoot,
     ActiveBackup,
     AnchorTarget,
     TransactionNewPayload,
@@ -616,6 +620,8 @@ private:
       ReadFailureKind kind, const std::string &target) const;
   __attribute__((noinline)) bool isSustainedReadFailure(
       ReadFailureKind kind, const std::string &target) const;
+  __attribute__((noinline)) bool moveToQuarantine(
+      const std::string &path, const std::string &prefix) const;
   __attribute__((noinline)) bool quarantineUnreadableFileByRename(
       const std::string &path) const;
   __attribute__((noinline)) bool quarantineUnreadableBytes(
@@ -649,6 +655,10 @@ private:
                                       const MapManifest &manifest,
                                       bool verifyInstalledManifest = true) const;
   RootCheck checkActiveRoot(const std::string &root) const;
+  __attribute__((noinline)) RootCheck checkRecoveryPredecessor(
+      const std::string &root, const std::string &mapId,
+      const std::string &receipt, const std::string &signedReceipt,
+      bool persistentFailure) const;
   RootCheck checkRollbackRoot(const std::string &root, const std::string &mapId,
                               const std::string &manifestReceipt,
                               const std::string &signedManifestReceipt) const;

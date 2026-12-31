@@ -3696,6 +3696,157 @@ static void testActiveSelectionRecoveryPropagatesTransientIoErrors() {
   }
 }
 
+static std::string selectionWithPrevious(const StreamFixture &current,
+                                         const StreamFixture &previous) {
+  return std::string("{\"mapId\":\"") + current.mapId + "\",\"sessionId\":\"" +
+         current.sessionId + "\",\"root\":\"" + current.root +
+         "\",\"previousMapId\":\"" + previous.mapId +
+         "\",\"previousSessionId\":\"" + previous.sessionId +
+         "\",\"previousRoot\":\"" + previous.root +
+         "\",\"previousManifestReceipt\":\"" + previous.manifestReceipt +
+         "\",\"previousSignedManifestReceipt\":\"" +
+         previous.signedManifestReceipt + "\",\"manifestReceipt\":\"" +
+         current.manifestReceipt + "\",\"signedManifestReceipt\":\"" +
+         current.signedManifestReceipt + "\"}\n";
+}
+
+static void testIndependentAnchorRetries() {
+  namespace anchor = map_transfer::selection_anchor;
+  const std::string device(32, 'a');
+  for (int slot : {0, 1}) {
+    const auto root = tempRoot();
+    const auto damaged = buildReadyStreamFixture(root, "bad", "damaged", 1);
+    const auto denied = buildReadyStreamFixture(root, "denied", "unreadable", 2);
+    const auto backup = buildReadyStreamFixture(root, "good", "healthy", 3);
+    const auto pointer = root + "/VECTMAP/active-map.json";
+    const auto prefix = root + "/VECTMAP/.selection-anchor-";
+    writeFile(pointer, "{torn");
+    writeFile(pointer + ".bak", backup.selectionJson);
+    writeFile(prefix + std::to_string(slot),
+              anchor::encode({2, device, "", selectionWithPrevious(damaged, denied)}));
+    writeFile(prefix + std::to_string(slot ^ 1),
+              anchor::encode({1, device, "", denied.selectionJson}));
+    writeFile(root + damaged.root + "/+0000+0000/0.fmb", validFmb(4));
+    for (int attempt = 1; attempt <= 3; ++attempt) {
+      StorageFaultInstaller boot(root);
+      boot.setOperationDeviceID(device);
+      boot.armStatFault(denied.root + "/+0000+0000/0.fmb", 10);
+      const auto recovery = boot.recoverInterruptedActivation();
+      if (attempt < 3) {
+        assert(recovery.code == "selection_anchor_read");
+        assert(readFile(pointer) == "{torn");
+      } else {
+        assert(recovery.ok && readFile(pointer) == backup.selectionJson);
+        assert(boot.selectInstalledMap(backup.sessionId, backup.manifestReceipt).ok);
+      }
+    }
+  }
+}
+
+static void testUnavailablePredecessorRecovery() {
+  for (const std::string state : {"missing", "corrupt", "damaged", "unreadable", "transient"}) {
+    const auto root = tempRoot();
+    const auto a = buildReadyStreamFixture(root, "current", "map-a", 1);
+    const auto b = buildReadyStreamFixture(root, "previous", "map-b", 2);
+    const auto pointer = root + "/VECTMAP/active-map.json";
+    const auto original = selectionWithPrevious(a, b);
+    writeFile(pointer, original);
+    const auto previous = root + b.root;
+    if (state == "missing")
+      assert(::rename(previous.c_str(), (previous + "-missing").c_str()) == 0);
+    if (state == "corrupt")
+      writeFile(previous + "/.manifest.json", "{bad");
+    if (state == "damaged")
+      writeFile(previous + "/+0000+0000/0.fmb", validFmb(4));
+    assert(::chmod((root + a.root + "/.manifest.json").c_str(), 0) == 0);
+    const int limit = state == "unreadable" ? 5 : state == "transient" ? 4 : 3;
+    for (int attempt = 1; attempt <= limit; ++attempt) {
+      StorageFaultInstaller boot(root);
+      if (state == "unreadable" || (state == "transient" && attempt == 3))
+        boot.armStatFault(b.root, 10);
+      const auto recovery = boot.recoverInterruptedActivation();
+      if (attempt < limit) {
+        assert(!recovery.ok && readFile(pointer) == original);
+      } else if (state == "transient") {
+        ActiveMapSelection restored;
+        assert(recovery.ok && boot.readActiveMap(restored).ok && restored.root == b.root);
+      } else {
+        assert(recovery.ok && !exists(pointer));
+        assert(readFile(pointer + ".unreadable-0") == original);
+        assert(boot.recoverInterruptedActivation().ok);
+        assert(boot.pruneObsoleteInstalledMaps(""));
+        assert(exists(root + a.root + "/+0000+0000/0.fmb"));
+      }
+    }
+  }
+}
+
+static void testInterruptedInstallWithoutUsablePredecessor() {
+  for (bool malformed : {false, true}) {
+    const auto root = tempRoot();
+    prepareInterruptedSelectedVersion(root, validFmb());
+    const auto dir = root + "/VECTMAP";
+    const auto journal = dir + "/.activation-transaction.json";
+    const auto previous = dir + "/.maps/session-old";
+    assert(::rename(previous.c_str(), (previous + "-missing").c_str()) == 0);
+    if (malformed)
+      writeFile(journal, "{torn");
+    const auto original = readFile(journal);
+    for (int attempt = 1; attempt <= 3; ++attempt) {
+      StorageFaultInstaller boot(root);
+      boot.armStatFault("/new.fmb", 10);
+      assert(boot.recoverInterruptedActivation().ok == (attempt == 3));
+    }
+    assert(!exists(journal) && !exists(dir + "/active-map.json"));
+    assert(readFile(journal + ".unreadable-0") == original);
+    assert(exists(dir + "/.maps/session-commit/+0032+0008/new.fmb"));
+    assert(MapTransferInstaller(root).recoverInterruptedActivation().ok);
+  }
+}
+
+static void testLowDmaReadFailuresAndQuarantineCapacity() {
+  class LowMemoryInstaller : public StorageFaultInstaller {
+  public:
+    using StorageFaultInstaller::StorageFaultInstaller;
+    bool recoveryMemoryAvailable() const override { return false; }
+  };
+  for (bool journal : {false, true}) {
+    const auto root = tempRoot();
+    if (journal)
+      prepareInterruptedSelectedVersion(root, validFmb());
+    else
+      buildLibrary(root, 3);
+    const auto pointer = root + "/VECTMAP/active-map.json";
+    const auto original = readFile(pointer);
+    for (int i = 0; i < 6; ++i) {
+      LowMemoryInstaller boot(root);
+      boot.armStatFault(journal ? "/new.fmb" : "/active-map.json", 10);
+      assert(boot.recoverInterruptedActivation().code == "active_read");
+      assert(readFile(pointer) == original && !exists(pointer + ".unreadable-0"));
+      if (journal)
+        assert(exists(root + "/VECTMAP/.activation-transaction.json"));
+    }
+    assert(MapTransferInstaller(root).recoverInterruptedActivation().ok);
+  }
+
+  const auto root = tempRoot();
+  buildLibrary(root, 3);
+  const auto pointer = root + "/VECTMAP/active-map.json";
+  const auto original = readFile(pointer);
+  for (int incident = 0; incident < 6; ++incident) {
+    writeFile(pointer, original + std::string(incident, ' '));
+    for (int attempt = 1; attempt <= 3; ++attempt) {
+      StorageFaultInstaller boot(root);
+      boot.armStatFault("/active-map.json", 10);
+      assert(boot.recoverInterruptedActivation().ok == (attempt == 3));
+    }
+    assert(!exists(pointer));
+    for (int saved = 0; saved <= incident; ++saved)
+      assert(readFile(pointer + ".unreadable-" + std::to_string(saved)) ==
+             original + std::string(saved, ' '));
+  }
+}
+
 // Persistent read failures across fresh installer instances must keep one-shot
 // and two-shot transient errors fail-closed (no mutations), then recover safely
 // on the third consecutive identical error while preserving unreadable evidence,
@@ -4034,7 +4185,7 @@ static void testPersistentReadFailuresRecoverSafelyWithoutTrappingUser() {
   // Mode 3b: interrupted non-operation stream v2 activation with unreadable
   // new payload rolls back to valid old selection on attempt 3 and quarantines
   // both journal and unreadable stream root without deleting evidence.
-  {
+  for (bool full : {false, true}) {
     const auto root = tempRoot();
     const auto oldMap = buildReadyStreamFixture(root, "stream-old", "map-old", 1);
     const auto newMap = buildReadyStreamFixture(root, "stream-new", "map-new", 2);
@@ -4052,6 +4203,17 @@ static void testPersistentReadFailuresRecoverSafelyWithoutTrappingUser() {
         "\",\"previousManifestReceipt\":\"" + oldMap.manifestReceipt +
         "\",\"previousSignedManifestReceipt\":\"" + oldMap.signedManifestReceipt +
         "\",\"phase\":\"ready\"}\n";
+    const auto prefix = root + "/VECTMAP/.unreadable-maps/" + newMap.sessionId + "-";
+    if (full) {
+      writeFile(activePath, selectionWithPrevious(newMap, oldMap));
+      writeFile(root + oldMap.root + "/.manifest.json", "{corrupt");
+      for (int i = 0; i < 4; ++i) {
+        const auto dir = prefix + std::to_string(i);
+        assert(::system(("mkdir -p " + dir).c_str()) == 0);
+        writeFile(dir + "/prior", "retained");
+        writeFile(txPath + ".unreadable-" + std::to_string(i), "prior");
+      }
+    }
     writeFile(txPath, txJson);
     const std::string badPayload = root + newMap.root + "/+0000+0000/0.fmb";
     denyRead(badPayload);
@@ -4066,14 +4228,20 @@ static void testPersistentReadFailuresRecoverSafelyWithoutTrappingUser() {
       const auto rec = boot.recoverInterruptedActivation();
       assert(rec.ok && rec.code == "recovered_rollback");
       assert(!exists(txPath));
-      assert(readFile(txPath + ".unreadable-0") == txJson);
+      assert(readFile(txPath + ".unreadable-" + (full ? sha(txJson) : "0")) == txJson);
       ActiveMapSelection selected;
-      assert(boot.readActiveMap(selected).ok &&
-             selected.sessionId == oldMap.sessionId);
+      if (full) {
+        assert(!exists(activePath));
+        for (int i = 0; i < 4; ++i) {
+          assert(readFile(prefix + std::to_string(i) + "/prior") == "retained");
+          assert(readFile(txPath + ".unreadable-" + std::to_string(i)) == "prior");
+        }
+      } else {
+        assert(boot.readActiveMap(selected).ok && selected.sessionId == oldMap.sessionId);
+      }
       assert(!exists(root + newMap.root));
       const std::string quarantined =
-          root + "/VECTMAP/.unreadable-maps/" + newMap.sessionId +
-          "-0/+0000+0000/0.fmb";
+          prefix + (full ? "4" : "0") + "/+0000+0000/0.fmb";
       assert(exists(quarantined));
       restoreRead(quarantined);
       assert(readFile(quarantined) == validFmb(2));
@@ -4127,21 +4295,6 @@ static void testRecentVerifiedBackupPriorityOverOlderAnchor() {
   const std::string device(32, 'a');
   const std::string foreignDevice(32, 'b');
 
-  // Helper: build a selection JSON with explicit predecessor lineage.
-  const auto selectionWithPrevious = [](const StreamFixture &current,
-                                        const StreamFixture &previous) {
-    return std::string("{\"mapId\":\"") + current.mapId + "\",\"sessionId\":\"" +
-           current.sessionId + "\",\"root\":\"" + current.root +
-           "\",\"previousMapId\":\"" + previous.mapId +
-           "\",\"previousSessionId\":\"" + previous.sessionId +
-           "\",\"previousRoot\":\"" + previous.root +
-           "\",\"previousManifestReceipt\":\"" + previous.manifestReceipt +
-           "\",\"previousSignedManifestReceipt\":\"" +
-           previous.signedManifestReceipt + "\",\"manifestReceipt\":\"" +
-           current.manifestReceipt + "\",\"signedManifestReceipt\":\"" +
-           current.signedManifestReceipt + "\"}\n";
-  };
-
   // 1. Two quick switches with contents checks pending, then corrupt primary
   // (and interrupted-write missing primary): .bak names mapA with lineage from
   // newest anchor mapOld -> mapA wins instead of reverting to mapOld.
@@ -4194,6 +4347,44 @@ static void testRecentVerifiedBackupPriorityOverOlderAnchor() {
            selected.sessionId == mapA.sessionId &&
            selected.previousSessionId == mapOld.sessionId);
     assert(!exists(activePath + ".bak"));
+  }
+
+  // O -> A -> B -> C. Neither pending predecessor may displace O.
+  // Only an intact backup bound to this board and generation can supersede it.
+  for (const std::string mode : {"valid", "damaged", "tampered", "stale"}) {
+    const auto root = tempRoot();
+    const auto old = buildReadyStreamFixture(root, "original", "old", 1);
+    const auto a = buildReadyStreamFixture(root, "first", "a", 2);
+    const auto b = buildReadyStreamFixture(root, "second", "b", 3);
+    const auto c = buildReadyStreamFixture(root, "third", "c", 4);
+    const auto pointer = root + "/VECTMAP/active-map.json";
+    const auto slot = root + "/VECTMAP/.selection-anchor-";
+    writeFile(pointer, old.selectionJson);
+    for (int index : {0, 1})
+      writeFile(slot + std::to_string(index),
+                anchor::encode({uint64_t(index + 1), device, "", old.selectionJson}));
+    MapTransferInstaller writer(root);
+    writer.setOperationDeviceID(device);
+    assert(writer.selectInstalledMap(a.sessionId, a.manifestReceipt).ok);
+    assert(writer.selectInstalledMap(b.sessionId, b.manifestReceipt).ok);
+    auto backup = readFile(pointer);
+    assert(writer.selectInstalledMap(c.sessionId, c.manifestReceipt).ok);
+    const auto stamp = backup.find("anchorStamp");
+    assert(stamp != std::string::npos);
+    if (mode == "tampered")
+      backup.at(stamp + 14) = 'z';
+    if (mode == "stale")
+      writeFile(slot + "0", anchor::encode({10, device, "", old.selectionJson}));
+    if (mode == "damaged")
+      writeFile(root + b.root + "/+0000+0000/0.fmb", validFmb(5));
+    writeFile(pointer + ".bak", backup);
+    writeFile(pointer, "{torn");
+    MapTransferInstaller boot(root);
+    boot.setOperationDeviceID(device);
+    assert(boot.recoverInterruptedActivation().ok);
+    ActiveMapSelection selected;
+    assert(boot.readActiveMap(selected).ok);
+    assert(selected.root == (mode == "valid" ? b.root : old.root));
   }
 
   // 2. Rapid two-map ping-pong (mapOld -> mapA -> mapOld with corrupt write):
@@ -4325,6 +4516,10 @@ int main() {
   testPruningDefersWhileActiveBackupAwaitsRecovery();
   testActiveSelectionRecoveryPropagatesTransientIoErrors();
   testPersistentReadFailuresRecoverSafelyWithoutTrappingUser();
+  testIndependentAnchorRetries();
+  testUnavailablePredecessorRecovery();
+  testInterruptedInstallWithoutUsablePredecessor();
+  testLowDmaReadFailuresAndQuarantineCapacity();
   testRecentVerifiedBackupPriorityOverOlderAnchor();
   testHasPendingSelectionActivationUsesExistingDurableState();
   testNearbyIndexReadsYieldBetweenBatches();

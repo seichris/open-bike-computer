@@ -105,6 +105,34 @@ They do not prove arbitrary controller ordering, torn-sector behavior, operation
 ledger power persistence, or any real FAT32 card's behavior. Physical per-board,
 per-card qualification and rollout approval remain separate.
 
+## Rapid switches and persistent read errors
+
+A pending background contents check can leave both trusted anchors unchanged
+across several switches. When the installer skips writing a pending predecessor
+in that case, it adds an optional `anchorStamp` to the new signed-map selection
+if the field fits the existing size limit. The checksum binds the pointer bytes
+to the board and the newest local anchor’s sequence and selection. Recovery can
+then recognize a newer `.bak` even after three or more switches. It still checks
+the backup’s identity and payload. The stamp conveys no operation authority.
+Older pointers without a stamp retain the direct-predecessor check.
+
+Recovery counts repeated storage errors in RAM during a single boot. It retries
+a failing root three times and gives a failing predecessor its own three
+attempts. A missing or corrupt predecessor needs no read retries. When both
+paths fail, a non-operation install can release the selection while retaining
+evidence for inspection. An unresolved operation still requires reconciliation.
+Descriptor exhaustion and insufficient DMA headroom interrupt a failure streak.
+The DMA check samples available memory and cannot reserve it.
+
+Recovery retains unreadable metadata under `/VECTMAP/*.unreadable-*` and moves
+unfinished stream roots into `/VECTMAP/.unreadable-maps/`. These are additional
+to normal selection retention. The firmware does not rotate away older evidence
+after four incidents. If the card cannot store evidence, recovery stops.
+To reclaim space, power down, copy the complete card including hidden files
+and verify the copy. Once the affected incidents have been resolved, archive
+their quarantine files and directories off-card. Leave live selections,
+anchors, journals, backups and installed map directories intact.
+
 ## Running
 
 From `esp32/`, compile this test with the same sources and mbedcrypto dependency
