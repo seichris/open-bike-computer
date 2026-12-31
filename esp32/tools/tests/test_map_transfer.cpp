@@ -3926,6 +3926,37 @@ static void testBrokenStreamWithUnreadablePredecessor() {
   }
 }
 
+static void testBackupAndAnchorRetriesAfterRecovery() {
+  namespace anchor = map_transfer::selection_anchor;
+  for (bool useAnchor : {false, true}) {
+    const auto root = tempRoot();
+    const std::string device(32, 'a');
+    const auto a = buildReadyStreamFixture(root, "first", "map-a", 1);
+    const auto b = buildReadyStreamFixture(root, "second", "map-b", 2);
+    const auto pointer = root + "/VECTMAP/active-map.json";
+    const auto backup = useAnchor ? b.selectionJson : a.selectionJson;
+    if (useAnchor)
+      writeFile(root + "/VECTMAP/.selection-anchor-0",
+                anchor::encode({1, device, "", a.selectionJson}));
+    for (int incident = 0; incident < 2; ++incident) {
+      writeFile(pointer, "{invalid");
+      writeFile(pointer + ".bak", backup);
+      for (int attempt = 1; attempt <= 3; ++attempt) {
+        StorageFaultInstaller boot(root);
+        boot.setOperationDeviceID(device);
+        boot.armStatFault(a.root, 10);
+        const auto result = boot.recoverInterruptedActivation();
+        if (attempt < 3) {
+          assert(!result.ok && result.code == (useAnchor ? "selection_anchor_read" : "active_read"));
+          assert(readFile(pointer) == "{invalid" && readFile(pointer + ".bak") == backup);
+        } else {
+          assert(result.ok && result.code == "recovered_rollback");
+        }
+      }
+    }
+  }
+}
+
 static void testNewRecoveryIncidentGetsFreshRetries() {
   for (bool journal : {false, true}) {
     const auto root = tempRoot();
@@ -4688,6 +4719,7 @@ int main() {
   testUnreadablePredecessorOfDamagedSelection();
   testReadyStreamUnreadablePointer();
   testBrokenStreamWithUnreadablePredecessor();
+  testBackupAndAnchorRetriesAfterRecovery();
   testNewRecoveryIncidentGetsFreshRetries();
   testInterruptedInstallWithoutUsablePredecessor();
   testLowDmaReadFailuresAndQuarantineCapacity();
