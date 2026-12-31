@@ -37,6 +37,7 @@ enum class Theme : uint8_t { Night = 0, Day = 1 };
 struct Style {
   Detail detail = Detail::Classic;
   Theme theme = Theme::Night;
+  bool show3DDetails = true;
 
   // The features are named separately so that each drawing site states what it
   // needs. Both Balanced variants use the same single-pass road drawing.
@@ -52,10 +53,10 @@ struct Style {
   }
   constexpr bool outlinedStreets() const { return detail == Detail::Full; }
   constexpr bool mappedTrees() const {
-    return detail == Detail::BalancedWithDepth || detail == Detail::Full;
+    return show3DDetails && (detail == Detail::BalancedWithDepth || detail == Detail::Full);
   }
   constexpr bool occludedRoute() const {
-    return detail == Detail::BalancedWithDepth || detail == Detail::Full;
+    return show3DDetails && (detail == Detail::BalancedWithDepth || detail == Detail::Full);
   }
   constexpr bool denserLabelDefaults() const { return detail == Detail::Full; }
 };
@@ -75,15 +76,16 @@ constexpr Style kBuildStyle{kBuildDetail,
 
 // The design replay profiles keep their full look in the builds that contain
 // them. Every other profile, and so every other build, uses the build style.
-constexpr Style forProfile(renderer_tuning::Profile profile) {
+constexpr Style forProfile(renderer_tuning::Profile profile, bool show3DDetails = true) {
   if (renderer_tuning::isDesignReplay(profile)) {
-    return {Detail::Full, profile == renderer_tuning::Profile::DesignDay
-                              ? Theme::Day
-                              : Theme::Night};
+    const auto theme = profile == renderer_tuning::Profile::DesignDay ? Theme::Day : Theme::Night;
+    return {Detail::Full, theme, show3DDetails};
   }
-  return kBuildStyle;
+  return {kBuildStyle.detail, kBuildStyle.theme, show3DDetails};
 }
 
 constexpr Style kDefaultStyle = forProfile(renderer_tuning::kDefaultProfile);
+constexpr bool kSupports3DDetails = board::maps::colorDisplay &&
+                                    kDefaultStyle.mappedTrees() && kDefaultStyle.occludedRoute();
 
 } // namespace map_visual_style

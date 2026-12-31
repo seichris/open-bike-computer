@@ -1116,9 +1116,9 @@ static_assert(!board::display::monochrome ||
                   !map_visual_style::kBuildStyle.occludedRoute(),
               "Route occlusion needs a color panel");
 static constexpr map_visual_style::Style
-mapVisualStyle(renderer_tuning::Profile profile) {
+mapVisualStyle(renderer_tuning::Profile profile, bool show3DDetails = true) {
   return board::display::monochrome ? map_visual_style::Style{}
-                                    : map_visual_style::forProfile(profile);
+                                    : map_visual_style::forProfile(profile, show3DDetails);
 }
 // What shows beside a map frame that is being pinched.
 static constexpr uint32_t mapBackdropRgb888(renderer_tuning::Profile profile) {
@@ -2436,7 +2436,8 @@ bool Maps::drawStreetPreview(const RenderRequest &request, RenderResult &result,
   const auto cancelled = [started] {
     return millis() - started >= 1750U || shouldCancelMapRenderWork();
   };
-  const auto visual = mapVisualStyle(request.context.tuning.profile);
+  const auto visual = mapVisualStyle(request.context.tuning.profile,
+                                     request.context.style.show3DDetails);
   const auto &palette = map_visual_palette::forTheme(visual.theme);
   surface.clear(visual.enhancedPalette() ? palette.land : kMapBackgroundColor);
   std::unique_ptr<uint8_t, decltype(&free)> bytes(
@@ -3650,7 +3651,7 @@ bool Maps::readVectorMap(
   const uint32_t drawStartMs = MAPIO_TIME_MS();
   const auto stageTime = [diagnostics]() { return diagnostics ? millis() : 0U; };
   const uint32_t drawProfileStart = stageTime();
-  const auto visual = mapVisualStyle(context.tuning.profile);
+  const auto visual = mapVisualStyle(context.tuning.profile, context.style.show3DDetails);
   const auto &palette = map_visual_palette::forTheme(visual.theme);
   const bool enhanced = visual.enhancedPalette();
   // Replay-only comparison of the coverage mask with a full-frame reference.
@@ -5522,7 +5523,7 @@ Maps::RenderContext Maps::captureRenderContextForScreen(
       isRouteOverlayVisible(mapRenderSettings) &&
       (!RouteReferenceTrack::ENABLED || !routeReferenceTrack.hasTrack()) &&
       (context.style.visibilityMask & map_terrain::MASK) == 0 &&
-      mapVisualStyle(context.tuning.profile).occludedRoute();
+      mapVisualStyle(context.tuning.profile, context.style.show3DDetails).occludedRoute();
   context.navigationSessionActive =
       routeOverlay.hasRoute() || hasCurrentNavigationData();
   context.followPosition = followGps || guidanceScreenActive;
@@ -5587,6 +5588,7 @@ uint64_t Maps::styleSignature(const ScreenMapRenderSettings &style) const {
   hash = fnvMix64(hash, style.positionMarkerScale);
   hash = fnvMix64(hash, style.zoomLevel);
   hash = fnvMix64(hash, style.visibilityMask);
+  hash = fnvMix64(hash, style.show3DDetails);
   hash = fnvMix64(hash, style.labelDensity);
   hash = fnvMix64(hash, style.labelLanguageMode);
   hash = fnvMix64(hash, style.labelTextSize);
@@ -7883,7 +7885,8 @@ void Maps::renderLiveForeground() {
   if constexpr (RouteReferenceTrack::ENABLED)
     reference = routeReferenceTrack.state();
   if (visibleRenderResult.bakedRoute) {
-    if (isMapGuidanceScreenActive() && movesMapWithRider() &&
+    if (currentMapStyleSettings().show3DDetails &&
+        isMapGuidanceScreenActive() && movesMapWithRider() &&
         route.hasRoute() &&
         route.revision == visibleRenderResult.version.routeRevision &&
         visibleRenderResult.bakedRoute->width ==
@@ -8034,7 +8037,8 @@ void Maps::renderLiveForeground() {
   // path, as well as composited reference tracks, gestures and smooth edges.
   static BICINO_TASK_DATA LiveRouteCache cache;
   const bool smooth =
-      mapVisualStyle(visibleRenderResult.tuningProfile).occludedRoute();
+      mapVisualStyle(visibleRenderResult.tuningProfile,
+                     currentMapStyleSettings().show3DDetails).occludedRoute();
   auto action = LiveRouteCache::Action::Direct;
   if (!board::display::monochrome && !smooth && !viewOwnsPlacement) {
     const bool canvasValid = lastForegroundPresentationSignature != 0 &&
@@ -8076,7 +8080,7 @@ void Maps::renderLiveForeground() {
                                         &presentation);
   }
   map_building_coverage::RouteOcclusion occlusion;
-  if (visibleRenderResult.buildingCoverage) {
+  if (smooth && visibleRenderResult.buildingCoverage) {
     occlusion = {visibleRenderResult.buildingCoverage->view(),
                  visibleRenderResult.overscanPixels,
                  static_cast<int>(stableViewportShift.x),
@@ -11353,7 +11357,10 @@ bool Maps::prepareVectorMapForScreen(uint8_t requestedZoom,
                                      bool guidanceScreenActive) {
   // An occlusion mask belongs to a visible map. Wait for the map screen
   // before rendering a style that would retain a new mask in PSRAM.
-  if (mapVisualStyle(rendererTuningProfile_).occludedRoute())
+  const auto &targetStyle = map_profile_protocol::select(
+      mapRenderSettings.mapStyle, mapRenderSettings.mapNavigationStyle,
+      guidanceScreenActive);
+  if (mapVisualStyle(rendererTuningProfile_, targetStyle.show3DDetails).occludedRoute())
     return false;
   (void)recoverRenderWorkerIfNeeded();
   if (canvasMap == nullptr || canvasMapTemp == nullptr ||

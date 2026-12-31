@@ -164,6 +164,12 @@ inline bool supportsMapNavigationGuidanceSize(uint8_t clientVersion,
          clientVersion >= ride_ble_protocol_generated::
                               EXTENDED_MAP_NAVIGATION_GUIDANCE_SIZE_MINIMUM_CLIENT_VERSION;
 }
+inline bool supportsMap3DDetails(uint8_t clientVersion, bool screenConfiguration,
+                                 bool styleSupportsDetails) {
+  return screenConfiguration && styleSupportsDetails &&
+         clientVersion >= ride_ble_protocol_generated::
+                              EXTENDED_MAP_3D_DETAILS_MINIMUM_CLIENT_VERSION;
+}
 // The device's languages (CAP2 record 7, map setting 42, two-part turn
 // instructions). Every CAP2 client gets the record: earlier clients skip an
 // unknown record and bit, and a Watch at its own client version still needs
@@ -231,6 +237,7 @@ constexpr uint32_t SUPPORTED_FEATURES =
     generated::SCREEN_CONFIGURATION_V1_FEATURE | generated::WORLD_RADIO_FEATURE |
     generated::WORKOUT_ZONES_V1_FEATURE | generated::TOPOGRAPHIC_CONTOURS_FEATURE;
 constexpr uint32_t UNSUPPORTED_EXTENDED_FEATURES =
+    generated::EXTENDED_MAP_3D_DETAILS_FEATURE |
     generated::EXTENDED_MUSIC_LIFECYCLE_FEATURE |
     generated::EXTENDED_MAP_POIS_FEATURE |
     generated::EXTENDED_FINE_HILLSHADE_FEATURE |

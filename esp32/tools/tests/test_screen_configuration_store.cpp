@@ -208,5 +208,51 @@ int main(int argc, char **argv) {
     assert(initialize(mapRenderSettings));
     const auto restored = activeSnapshot().document;
     assert(restored.instanceCount == 6 && !restored.instances[5].enabled);
+
+    // Independent per-screen opt-outs survive a reboot and a v43 app edit.
+    document = restored;
+    document.instances[document.instanceCount++] = duplicate;
+    const auto originalLength = encodeDocument(document, bytes.data(), bytes.size());
+    assert(document.instances[0].mapProfile.shows3DMapDetails());
+    assert(document.instances[2].mapProfile.shows3DMapDetails());
+    document.instances[0].mapProfile.visibilityMask |= DISABLE_3D_MAP_DETAILS;
+    document.instances[6].mapProfile.visibilityMask |= DISABLE_3D_MAP_DETAILS;
+    length = encodeDocument(document, bytes.data(), bytes.size());
+    assert(length != 0 && length == originalLength);
+    assert(commit(5, activeSnapshot().revision, bytes.data(), length, {}, false).result ==
+           CommitResult::Unsupported);
+    assert(commit(6, activeSnapshot().revision, bytes.data(), length).published);
+    ready = false;
+    assert(readLegacyProjection(mapRenderSettings));
+    assert(initialize(mapRenderSettings));
+    const auto &saved = activeSnapshot().document;
+    projectDocument(saved, projected);
+    assert(!projected.mapNavigationStyle.show3DDetails && projected.mapStyle.show3DDetails);
+    assert(!saved.instances[6].mapProfile.shows3DMapDetails());
+    assert(!isValidMapProfile(saved.instances[6].mapProfile, ScreenType::Nearby));
+    length = encodeDocument(saved, bytes.data(), bytes.size(), false);
+    Document older{};
+    assert(decodeDocument(bytes.data(), length, older) == DecodeResult::Complete);
+    assert(older.instances[0].mapProfile.shows3DMapDetails());
+    assert(older.instances[6].mapProfile.shows3DMapDetails());
+    std::swap(older.instances[2], older.instances[6]);
+    older.instances[2].mapProfile.zoomLevel = 4;
+    length = encodeDocument(older, bytes.data(), bytes.size());
+    const auto revision = activeSnapshot().revision;
+    const auto ack = commit(7, revision, bytes.data(), length, {}, false);
+    assert(ack.published && ack.documentCRC == documentCRC(bytes.data(), length));
+    assert(commit(7, revision, bytes.data(), length, {}, false).revision == ack.revision);
+    ready = false;
+    assert(readLegacyProjection(mapRenderSettings));
+    assert(initialize(mapRenderSettings));
+    const auto &edited = activeSnapshot().document;
+    assert(!edited.instances[0].mapProfile.shows3DMapDetails());
+    assert(!edited.instances[2].mapProfile.shows3DMapDetails());
+    assert(edited.instances[2].mapProfile.zoomLevel == 4);
+    assert(edited.instances[6].mapProfile.shows3DMapDetails());
+    assert(activeSnapshot().revision == ack.revision);
+    const auto before = contentChangeCount();
+    assert(commit(8, ack.revision, bytes.data(), length, {}, false).published);
+    assert(contentChangeCount() == before);
   }
 }

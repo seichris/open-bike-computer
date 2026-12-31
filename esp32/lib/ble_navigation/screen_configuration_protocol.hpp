@@ -33,7 +33,13 @@ constexpr uint8_t MAX_CHUNKS = 160;
 constexpr uint32_t REASSEMBLY_TIMEOUT_MS = 5000;
 constexpr uint8_t INSTANCE_ENABLED_FLAG = 1U << 0;
 constexpr uint32_t APP_INSTANCE_ID_MASK = 1UL << 31;
+// SCV1 only. Existing documents have this bit clear and keep the build default.
+constexpr uint32_t DISABLE_3D_MAP_DETAILS = 1UL << 23;
+static_assert((DISABLE_3D_MAP_DETAILS &
+               (map_profile_protocol::VISIBILITY_RENDER_FEATURE_MASK |
+                map_profile_protocol::VISIBILITY_OVERLAY_MASK)) == 0);
 constexpr uint32_t ALLOWED_VISIBILITY_MASK =
+    DISABLE_3D_MAP_DETAILS |
     map_profile_protocol::MAP_DEFAULT_VISIBILITY_MASK |
     map_profile_protocol::VISIBILITY_OVERLAY_MASK |
     map_profile_protocol::VISIBILITY_CONTOURS |
@@ -96,6 +102,9 @@ struct MapProfile {
   uint8_t positionMarkerScale = 2;
   uint8_t zoomLevel = map_profile_protocol::MAP_DEFAULT_ZOOM_LEVEL;
   uint32_t visibilityMask = DEFAULT_VISIBILITY_MASK;
+  bool shows3DMapDetails() const {
+    return (visibilityMask & DISABLE_3D_MAP_DETAILS) == 0;
+  }
   uint8_t labelDensity = map_profile_protocol::DEFAULT_LABEL_DENSITY;
   uint8_t labelLanguageMode =
       map_profile_protocol::DEFAULT_LABEL_LANGUAGE_MODE;
@@ -290,6 +299,8 @@ inline bool isValidMapProfile(const MapProfile &profile, ScreenType type) {
       profile.labelDensity > 3 || profile.labelLanguageMode > 2 ||
       profile.labelTextSize > 2 || profile.labelOrientation > 1)
     return false;
+  if (type == ScreenType::Nearby && !profile.shows3DMapDetails())
+    return false;
   if (type == ScreenType::Map || type == ScreenType::Nearby)
     return profile.rotationMode <= 1;
   if (type == ScreenType::MapNavigation)
@@ -473,7 +484,9 @@ inline std::size_t payloadSize(ScreenType type) {
 }
 
 inline bool encodeMapProfile(Writer &writer, const MapProfile &profile,
-                             ScreenType type) {
+                             ScreenType type, bool includeMapDetails = true) {
+  const uint32_t mask = includeMapDetails ? profile.visibilityMask
+                                         : profile.visibilityMask & ~DISABLE_3D_MAP_DETAILS;
   if (!writer.byte(PAYLOAD_VERSION) ||
       !writer.byte(profile.minPolygonSize) ||
       !writer.byte(profile.detailLevel) ||
@@ -481,7 +494,7 @@ inline bool encodeMapProfile(Writer &writer, const MapProfile &profile,
       !writer.byte(profile.streetLineWidth) ||
       !writer.byte(profile.positionMarkerScale) ||
       !writer.byte(profile.zoomLevel) ||
-      !writer.uint32(profile.visibilityMask) ||
+      !writer.uint32(mask) ||
       !writer.byte(profile.labelDensity) ||
       !writer.byte(profile.labelLanguageMode) ||
       !writer.byte(profile.labelTextSize) ||
@@ -497,12 +510,13 @@ inline bool encodeMapProfile(Writer &writer, const MapProfile &profile,
          writer.byte(profile.guidanceSize);
 }
 
-inline bool encodePayload(Writer &writer, const ScreenInstance &instance) {
+inline bool encodePayload(Writer &writer, const ScreenInstance &instance,
+                          bool includeMapDetails = true) {
   switch (instance.type) {
   case ScreenType::Map:
   case ScreenType::Nearby:
   case ScreenType::MapNavigation:
-    return encodeMapProfile(writer, instance.mapProfile, instance.type);
+    return encodeMapProfile(writer, instance.mapProfile, instance.type, includeMapDetails);
   case ScreenType::RideStats:
     if (!writer.byte(PAYLOAD_VERSION) ||
         !writer.byte(RIDE_STATS_LAYOUT_KIND) ||
@@ -527,7 +541,7 @@ inline bool encodePayload(Writer &writer, const ScreenInstance &instance) {
 }
 
 inline std::size_t encodeDocument(const Document &document, uint8_t *output,
-                                  std::size_t capacity) {
+                                  std::size_t capacity, bool includeMapDetails = true) {
   if (validate(document) != ValidationError::None || output == nullptr ||
       capacity < DOCUMENT_HEADER_BYTES + DOCUMENT_CRC_BYTES)
     return 0;
@@ -545,7 +559,7 @@ inline std::size_t encodeDocument(const Document &document, uint8_t *output,
         !writer.byte(instance.nameLength) ||
         !writer.uint16(static_cast<uint16_t>(size)) ||
         !writer.bytes(instance.name.data(), instance.nameLength) ||
-        !encodePayload(writer, instance))
+        !encodePayload(writer, instance, includeMapDetails))
       return 0;
   }
   if (writer.size() > MAX_DOCUMENT_BYTES - DOCUMENT_CRC_BYTES)

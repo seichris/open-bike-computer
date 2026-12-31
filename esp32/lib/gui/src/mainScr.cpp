@@ -246,6 +246,7 @@ void hashScreenMapSettings(uint64_t &hash,
   hashScalar(hash, settings.positionMarkerScale);
   hashScalar(hash, settings.zoomLevel);
   hashScalar(hash, settings.visibilityMask);
+  hashScalar(hash, settings.show3DDetails);
 }
 
 uint64_t settingsSignature() {
@@ -611,6 +612,7 @@ static void applyMapInstanceProfile(
       map_profile_protocol::VISIBILITY_RENDER_FEATURE_MASK &
       (instance.type == screen_configuration_protocol::ScreenType::Nearby
            ? ~map_profile_protocol::VISIBILITY_POI_MASK : UINT32_MAX);
+  target.show3DDetails = source.shows3DMapDetails();
   target.labelDensity = source.labelDensity;
   target.labelLanguageMode = source.labelLanguageMode;
   target.labelTextSize = source.labelTextSize;

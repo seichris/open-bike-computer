@@ -285,6 +285,13 @@ final class DeviceScreenConfigurationController: ObservableObject {
         if !preserveDraftOnSnapshot {
             draft = editableDraft(from: acknowledgedDocument)
             draftDeviceID = deviceID
+        } else if !capabilities.supportsMap3DDetails, var retained = draft {
+            // A firmware change can hide the switch while an edit is pending.
+            // Keep the remaining edits saveable on the newly connected device.
+            for index in retained.instances.indices {
+                retained.instances[index].mapProfile?.shows3DMapDetails = true
+            }
+            draft = retained
         }
         download.reset()
         cancelRequestTimeout()

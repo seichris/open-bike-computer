@@ -100,6 +100,8 @@ struct DeviceScreenConfigurationCapabilities: Equatable, Sendable {
     /// CAP2 extended bit 11: the Bicino reads the Map + Navigation turn panel
     /// size after the street-name byte. Without it the app leaves the size out.
     var supportsMapNavigationGuidanceSize = false
+    /// CAP2 extended bit 15 allows the per-screen opt-out in SCV1.
+    var supportsMap3DDetails = false
 
     static let v1: DeviceScreenConfigurationCapabilities = {
         var capabilities = DeviceScreenConfigurationCapabilities(
@@ -113,6 +115,7 @@ struct DeviceScreenConfigurationCapabilities: Equatable, Sendable {
         )
         capabilities.supportsMapNavigationStreetName = true
         capabilities.supportsMapNavigationGuidanceSize = true
+        capabilities.supportsMap3DDetails = true
         return capabilities
     }()
 
@@ -182,8 +185,11 @@ struct DeviceScreenMapProfile: Equatable, Codable, Sendable {
     /// Size 5 by default, also for a profile read without the size: at size 6
     /// the panel with the street name covers part of the rider's moving arrow.
     static let defaultGuidanceSize: UInt8 = 5
+    // A clear bit keeps existing Map and Map + Navigation profiles enabled.
+    static let disable3DMapDetailsMask: UInt32 = 1 << 23
     static let allowedVisibilityMask: UInt32 =
-        defaultVisibilityMask | contoursVisibilityMask | terrainVisibilityMask | poiVisibilityMask
+        defaultVisibilityMask | contoursVisibilityMask | terrainVisibilityMask | poiVisibilityMask |
+        disable3DMapDetailsMask
 
     var minimumPolygonSize: UInt8 = 0
     var detailLevel: UInt8 = 2
@@ -217,6 +223,9 @@ struct DeviceScreenMapProfile: Equatable, Codable, Sendable {
 
     func supported(by capabilities: DeviceScreenConfigurationCapabilities) -> Self {
         var profile = self
+        if !capabilities.supportsMap3DDetails {
+            profile.shows3DMapDetails = true
+        }
         if !capabilities.supports(.nearby) {
             profile.visibilityMask &= ~Self.poiVisibilityMask
         }
@@ -232,6 +241,14 @@ struct DeviceScreenMapProfile: Equatable, Codable, Sendable {
         profile.labelDensity = 0
         profile.rotationMode = 1
         return profile
+    }
+
+    var shows3DMapDetails: Bool {
+        get { visibilityMask & Self.disable3DMapDetailsMask == 0 }
+        set {
+            if newValue { visibilityMask &= ~Self.disable3DMapDetailsMask }
+            else { visibilityMask |= Self.disable3DMapDetailsMask }
+        }
     }
 
     var shows3DTerrain: Bool {
@@ -257,7 +274,7 @@ struct DeviceScreenMapProfile: Equatable, Codable, Sendable {
         switch type {
         case .map: return rotationMode <= 1
         case .nearby:
-            return visibilityMask & Self.terrainVisibilityMask == 0 && rotationMode <= 1
+            return shows3DMapDetails && visibilityMask & Self.terrainVisibilityMask == 0 && rotationMode <= 1
         case .mapPlusNavigation:
             return visibilityMask & (Self.terrainVisibilityMask & ~Self.terrain3DVisibilityMask) == 0 &&
                 birdsEyePerspective <= 4 && rotationMode <= 1 &&
@@ -386,6 +403,7 @@ struct DeviceScreenConfigurationDocument: Equatable, Codable, Sendable {
             case .map, .mapPlusNavigation, .nearby:
                 guard let profile = instance.mapProfile,
                       profile.isValid(for: instance.type),
+                      (profile.shows3DMapDetails || capabilities.supportsMap3DDetails),
                       (profile.visibilityMask & DeviceScreenMapProfile.poiVisibilityMask == 0 ||
                        capabilities.supports(.nearby)),
                       instance.rideStatsLayout == nil else {
