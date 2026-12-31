@@ -228,7 +228,8 @@ void drawRouteSnapshotImpl(
     const Snapshot &snapshot,
     const map_projection::Projection &projection, uint8_t baseLineWidth,
     const map_transform::WorldPoint *presentedWorld,
-    const RoutePresentationTransform *presentation, DrawSegment drawSegment) {
+    const RoutePresentationTransform *presentation, DrawSegment drawSegment,
+    const map_transform::WorldPoint *world = nullptr) {
   if (snapshot.count < 2)
     return;
 
@@ -237,7 +238,7 @@ void drawRouteSnapshotImpl(
   std::array<map_transform::WorldPoint, capacity + 1> path{};
   size_t pathCount = 0;
   const auto pointAt = [&](size_t index) {
-    return routeWorldPoint(snapshot.points[index]);
+    return world ? world[index] : routeWorldPoint(snapshot.points[index]);
   };
   if (presentedWorld != nullptr) {
     size_t storedCount = 0;
@@ -378,6 +379,19 @@ void RouteOverlay::drawSnapshot(
       });
 }
 
+static void drawOpaqueStroke(map_surface::Rgb565A8Surface surface,
+                             int16_t x1, int16_t y1, int16_t x2, int16_t y2,
+                             uint8_t lineWidth) {
+  line_rasterizer::drawFilledLine(
+      surface.pixels, surface.width, surface.height,
+      static_cast<uint32_t>(surface.colorStridePixels), x1, y1, x2, y2,
+      navigation_visual_style::ROUTE_BLUE_RGB565, lineWidth);
+  line_rasterizer::drawFilledLine(
+      surface.alpha, surface.width, surface.height,
+      static_cast<uint32_t>(surface.alphaStrideBytes), x1, y1, x2, y2,
+      uint8_t{255}, lineWidth);
+}
+
 void RouteOverlay::drawSnapshot(
     const RouteSnapshot &snapshot, map_surface::Rgb565A8Surface surface,
     const map_projection::Projection &projection, uint8_t baseLineWidth,
@@ -410,15 +424,53 @@ void RouteOverlay::drawSnapshot(
                                          occlusion);
           return;
         }
-        line_rasterizer::drawFilledLine(
-            surface.pixels, surface.width, surface.height,
-            static_cast<uint32_t>(surface.colorStridePixels), x1, y1, x2, y2,
-            navigation_visual_style::ROUTE_BLUE_RGB565, lineWidth);
-        line_rasterizer::drawFilledLine(
-            surface.alpha, surface.width, surface.height,
-            static_cast<uint32_t>(surface.alphaStrideBytes), x1, y1, x2, y2,
-            uint8_t{255}, lineWidth);
+        drawOpaqueStroke(surface, x1, y1, x2, y2, lineWidth);
       });
+}
+
+LiveRouteCache::Action LiveRouteCache::prepare(
+    const RouteSnapshot &route, const map_projection::Projection &projection,
+    uint8_t width, map_transform::WorldPoint rider,
+    const RoutePresentationTransform &presentation, uint64_t scene, bool canvasValid,
+    bool hasReferenceTrack) {
+  if (hasReferenceTrack || presentation.raiseForElevation || route.count > world_.size()) {
+    invalidate();
+    return Action::Direct;
+  }
+  if (revision_ != route.revision || points_ != route.count) {
+    for (size_t i = 0; i < route.count; ++i)
+      world_[i] = routeWorldPoint(route.points[i]);
+    revision_ = route.revision;
+    points_ = route.count;
+    invalidate();
+  }
+  bool equal = painted_ && canvasValid && scene_ == scene;
+  uint16_t next = 0;
+  // Only unraised geometry enters this path. Anchoring adds at most one
+  // point, so the 129-point path emits at most 128 strokes. Compare in place.
+  drawRouteSnapshotImpl(
+      route, projection, width, &rider, &presentation,
+      [&](int16_t x1, int16_t y1, int16_t x2, int16_t y2, uint8_t w) {
+        const Stroke stroke{x1, y1, x2, y2, w};
+        if (next >= count_ || !(strokes_[next] == stroke)) {
+          equal = false;
+          strokes_[next] = stroke;
+        }
+        ++next;
+      },
+      world_.data());
+  painted_ = equal && next == count_;
+  count_ = next;
+  scene_ = scene;
+  return painted_ ? Action::Reuse : Action::Paint;
+}
+
+void LiveRouteCache::draw(map_surface::Rgb565A8Surface surface) {
+  for (size_t i = 0; i < count_; ++i) {
+    const auto &s = strokes_[i];
+    drawOpaqueStroke(surface, s.x1, s.y1, s.x2, s.y2, s.width);
+  }
+  painted_ = true;
 }
 
 std::shared_ptr<const BakedRoute> RouteOverlay::bakeSnapshot(
@@ -496,16 +548,9 @@ bool RouteReferenceTrack::clear() {
   return changed;
 }
 
-bool RouteReferenceTrack::hasTrack() const {
+RouteReferenceTrack::State RouteReferenceTrack::state() const {
   portENTER_CRITICAL(&trackMutex);
-  const bool result = count >= 2;
-  portEXIT_CRITICAL(&trackMutex);
-  return result;
-}
-
-uint32_t RouteReferenceTrack::revision() const {
-  portENTER_CRITICAL(&trackMutex);
-  const uint32_t result = revisionCounter;
+  const State result{revisionCounter, count >= 2};
   portEXIT_CRITICAL(&trackMutex);
   return result;
 }

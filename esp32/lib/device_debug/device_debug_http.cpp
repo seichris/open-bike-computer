@@ -748,19 +748,23 @@ void DeviceDebugHttp::responseDidAbort(
 }
 
 bool DeviceDebugHttp::takeWakeRequest() {
-  return wakeRequested_.exchange(false, std::memory_order_acq_rel);
+  return wakeRequested_.exchange(false, std::memory_order_acq_rel) &&
+         server_ != nullptr && server_->isSessionEnabled();
 }
 
 bool DeviceDebugHttp::bootPressRequested() const {
-  return bootPressRequested_.pending();
+  return bootPressRequested_.pending() &&
+         server_ != nullptr && server_->isSessionEnabled();
 }
 
 bool DeviceDebugHttp::takeBootPressRequest() {
-  return bootPressRequested_.take();
+  return bootPressRequested_.take() &&
+         server_ != nullptr && server_->isSessionEnabled();
 }
 
 bool DeviceDebugHttp::takeAutomaticExitRequest() {
-  return exitRequested_.exchange(false, std::memory_order_acq_rel);
+  return exitRequested_.exchange(false, std::memory_order_acq_rel) &&
+         server_ != nullptr && server_->isSessionEnabled();
 }
 
 bool DeviceDebugHttp::takeRendererRunRequest(RendererRunRequest &request) {

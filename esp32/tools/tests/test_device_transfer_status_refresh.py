@@ -103,6 +103,10 @@ void operator delete(void *p,size_t) noexcept {std::free(p);}
 #endif
 struct NimBLECharacteristic {} characteristic;
 static NimBLECharacteristic *mapTransferStatusCharacteristic = &characteristic;
+static struct {
+  bool retiring = false;
+  bool workerRetiring() const { return retiring; }
+} deviceTransferHttp;
 static map_transfer_status_protocol::ChunkTransmission pendingDeviceTransferStatusChunks;
 static std::atomic<bool> pendingDeviceTransferStatusContinuation{false};
 static bool pendingDeviceTransferStatusRefresh = false;
@@ -112,6 +116,10 @@ static uint16_t activeConnHandle = 1;
 static bool bleSessionAuthenticated = true;
 struct Recipient { uint64_t session = 0; };
 static Recipient pendingDeviceTransferStatusRecipient;
+static Recipient pendingMapTransferStatusRecipient;
+static map_transfer_status_protocol::ChunkTransmission pendingMapTransferStatusChunks;
+static std::atomic<bool> pendingMapTransferStatusContinuation{false};
+static bool pendingMapTransferStatusRefresh = false;
 struct TestLink {
   Recipient recipient() const { return {1}; }
   bool owns(Recipient r) const { return signedIn() && r.session == 1; }
@@ -177,6 +185,7 @@ static void resetPendingDeviceTransferStatusChunks();
 static void queueTransferControl(ble_transfer::Action, uint8_t);
 '''
         for signature in (
+            "static void pumpPendingMapTransferStatusChunks() {",
             "static void rejectDeviceStatusAllocation() {",
             "static void sendGenericTransferStatus(NimBLECharacteristic *pChar) {",
             "static void sendPendingDeviceTransferStatusChunks() {",
@@ -310,6 +319,43 @@ int main() {
   assert(pendingDeviceTransferStatusChunks.nextIndex() == 0);
   currentBody = acknowledged; notifyGenericTransferStatus(nullptr); drain();
   assert((delivered == std::vector<std::string>{oldBody, acknowledged}));
+
+  // Rebuild an interrupted map stream only for the same authenticated owner.
+  for (int boundary = 0; boundary < 4; ++boundary) {
+    clear();
+    pendingMapTransferStatusRecipient = {1};
+    assert(pendingMapTransferStatusChunks.begin(oldBody, 1, 120));
+    pendingMapTransferStatusContinuation.store(true);
+    pumpPendingMapTransferStatusChunks();
+    assert(pendingMapTransferStatusChunks.active() && !transport.empty());
+    transport.clear();
+    pendingMapTransferStatusRefresh = true;
+    deviceTransferHttp.retiring = true;
+    if (boundary == 1) bleSessionAuthenticated = false;
+    if (boundary == 2) pendingMapTransferStatusRecipient = {2};
+    if (boundary == 3) mapTransferStatusCharacteristic = nullptr;
+    pumpPendingMapTransferStatusChunks();
+    assert(transport.empty() && !pendingMapTransferStatusChunks.active());
+    assert(!pendingMapTransferStatusContinuation && !pendingMapTransferStatusRefresh);
+    const auto request = pendingTransferControl.take();
+    assert(request.notifications == (boundary == 0 ? ble_transfer::NotifyMap
+                                                  : ble_transfer::NotifyNone));
+    deviceTransferHttp.retiring = false;
+  }
+
+  // The old worker cannot send more chunks. Rebuild the deferred response
+  // from current state only after the owner has reaped it.
+  clear(); currentBody = oldBody; notifyGenericTransferStatus(nullptr);
+  assert(pendingDeviceTransferStatusChunks.active());
+  transport.clear(); // the central already consumed the first chunk(s)
+  deviceTransferHttp.retiring = true;
+  pumpPendingDeviceTransferStatusChunks();
+  assert(!pendingDeviceTransferStatusChunks.active() && transport.empty());
+  currentBody = acknowledged; notifyGenericTransferStatus(nullptr);
+  assert(transport.empty() && !pendingTransferControl.empty());
+  deviceTransferHttp.retiring = false;
+  currentBody = newest; drain();
+  assert((delivered == std::vector<std::string>{newest}));
 
   // Mode / authorization reset must discard the pending refresh and old body.
   clear(); currentBody = oldBody; notifyGenericTransferStatus(nullptr);

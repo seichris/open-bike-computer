@@ -348,6 +348,22 @@ class DeviceTransferTLSContractTests(unittest.TestCase):
         self.assertIn("::shutdown(fd, SHUT_RDWR);", TLS_SOURCE)
         self.assertIn("activeClient_->interruptSocket();", HTTP_SOURCE)
 
+    def test_retiring_worker_preserves_next_entries_network_settings(self):
+        disable = HTTP_SOURCE.split("if (!enabled && wasEnabled) {", 1)[1]
+        revoke, repeated = disable.split("if (enabled || !wasEnabled) {", 1)
+        repeated = repeated.split("if (transferBoundary)", 1)[0].rsplit("} else {", 1)[1]
+        start, stop = HTTP_SOURCE.split("bool HttpTransferServer::startNetwork() {", 1)[1].split(
+            "void HttpTransferServer::stopNetwork() {", 1)
+        stop = stop.split("void HttpTransferServer::runWorker()", 1)[0]
+        disconnect = HTTP_SOURCE.split("void HttpTransferServer::clearAuthenticatedBleSession()", 1)[1]
+        disconnect = disconnect.split("bool HttpTransferServer::prepareTlsIdentityRotation", 1)[0]
+        for clear in ("preferredNetwork_ = {};", "requestedHotspotFallbackReason_.clear();"):
+            self.assertIn(clear, revoke)
+            self.assertIn(clear, disconnect)
+            self.assertNotIn(clear, repeated)
+            self.assertNotIn(clear, stop)
+            self.assertLess(start.index("if (!enabled_)"), start.index(clear))
+
     def test_all_hotspots_are_protected_and_status_advertises_https(self):
         self.assertIn("apPassphrase_ = generateSessionToken().substr(0, 24);", HTTP_SOURCE)
         self.assertIn(

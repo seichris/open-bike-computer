@@ -71,6 +71,32 @@ int main() {
   assert(request.action == Action::EnableDebug);
   assert(request.notifications == NotifyGeneric);
 
+  // The disabled status and a preferred hotspot entry may arrive while
+  // the revoked LAN worker still owns a socket.
+  pending.defer({Action::None, NotifyGeneric});
+  pending.merge(Action::EnableDiagnostics, NotifyGeneric);
+  pending.merge(Action::None, NotifyMap);
+  request = pending.take();
+  assert(request.action == Action::EnableDiagnostics);
+  assert(request.notifications == (NotifyGeneric | NotifyMap));
+  pending.merge(Action::EnableMap, NotifyMap);
+  pending.defer(request);
+  request = pending.take();
+  assert(request.action == Action::EnableMap);
+  assert(request.notifications == (NotifyGeneric | NotifyMap));
+  // An old command taken before a disconnect may never be restored over
+  // that boundary, even if a different authenticated owner entered already.
+  pending.merge(Action::DisableOnBleDisconnect, NotifyNone);
+  pending.merge(Action::EnableDebug, NotifyGeneric);
+  assert(pending.disconnectPending());
+  pending.defer(request);
+  request = pending.take();
+  assert(request.disconnectCleanup && request.action == Action::EnableDebug);
+  assert(request.notifications == NotifyGeneric);
+  pending.defer(request);
+  assert(!pending.disconnectPending());
+  assert(pending.take().action == Action::EnableDebug);
+
   std::cout << "transfer control dispatch tests passed\n";
   return 0;
 }

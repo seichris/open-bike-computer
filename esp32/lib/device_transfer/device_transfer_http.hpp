@@ -19,6 +19,17 @@
 
 namespace device_transfer {
 
+// Housekeeping needs a single consistent observation of these fields. Only
+// an explicit status request should copy credentials and sample heap/TLS data.
+struct TransferActivity {
+  bool enabled = false;
+  std::string mode;
+  bool hasError = false;
+  uint32_t errorSequence = 0;
+  uint32_t lastUsefulTrafficMs = 0;
+  bool authorizedRequestInProgress = false;
+};
+
 struct HttpTransferStatus {
   bool configured = false;
   bool enabled = false;
@@ -162,6 +173,7 @@ public:
   bool bindResourceOperation(const HttpRequest &request, const std::string &mode,
                              const std::string &operationID);
   void process();
+  TransferActivity activity() const;
   HttpTransferStatus status() const;
   bool isRequestAuthorized(const HttpRequest &request);
   void noteDiagnosticsModeDecision(bool matches);
@@ -176,7 +188,10 @@ public:
   void beginShutdown();
   void pollShutdown();
   bool isShutdownQuiescent() const;
-  bool waitUntilStopped(uint32_t timeoutMs);
+  // Authorization is already gone, but publishing empty status or accepting
+  // a replacement must wait until the owner has reaped the worker.
+  bool workerRetiring() const;
+  bool pollWorkerStopped();
 
 private:
   uint16_t port_ = 8080;
@@ -261,6 +276,9 @@ private:
   size_t handlerCount_ = 0;
   TaskHandle_t workerTask_ = nullptr;
   bool workerStopped_ = false;
+  void armWorkerRetirementLocked();
+  uint32_t workerStopStartedMs_ = 0, workerStopTimeoutMs_ = 0;
+  bool workerStopDebug_ = false;
   TransferClient *activeClient_ = nullptr;
   NetworkOperationOwner *networkOperationOwner_ = nullptr;
 

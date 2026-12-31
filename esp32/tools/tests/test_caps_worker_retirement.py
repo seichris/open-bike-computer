@@ -63,10 +63,20 @@ std::atomic<unsigned> gMapRenderLatestSequence{0};
 class HttpTransferServer {
 public:
   TaskHandle_t workerTask_ = httpWorker;
-  bool workerStopped_ = false, cleanupComplete = false, locked = false;
-  void lockState() { assert(!locked); locked = true; }
-  bool stoppedPublished = false;
-  void unlockState(bool report = true) {
+  bool workerStopped_ = false, cleanupComplete = false, enabled_ = true;
+  uint32_t workerStopStartedMs_ = 0, workerStopTimeoutMs_ = 0;
+  bool workerStopDebug_ = false;
+  std::string mode_ = "diagnostics";
+  unsigned timeouts = 0;
+  void setLastError(const char *code, const char *) {
+    assert(!locked && std::string(code) == "http_worker_stopping");
+    ++timeouts;
+  }
+  void armWorkerRetirementLocked();
+  bool workerRetiring() const;
+  mutable bool locked = false, stoppedPublished = false;
+  void lockState() const { assert(!locked); locked = true; }
+  void unlockState(bool report = true) const {
     assert(locked);
     if (workerStopped_ && !stoppedPublished) {
       assert(!report && current == httpWorker);
@@ -78,7 +88,7 @@ public:
   void observeResources(const char *) {}
   void signalStatusChanged() {}
   void process();
-  bool waitUntilStopped(uint32_t);
+  bool pollWorkerStopped();
   static void workerTaskThunk(void *);
 };
 class Maps {
@@ -109,8 +119,10 @@ void vTaskDeleteWithCaps(TaskHandle_t task) {
   ++deletes;
 }
 '''
+        fixture += method(http, "void HttpTransferServer::armWorkerRetirementLocked()")
+        fixture += method(http, "bool HttpTransferServer::workerRetiring() const")
         fixture += method(http, "void HttpTransferServer::process()")
-        fixture += method(http, "bool HttpTransferServer::waitUntilStopped(uint32_t timeoutMs)")
+        fixture += method(http, "bool HttpTransferServer::pollWorkerStopped()")
         fixture += method(http, "void HttpTransferServer::workerTaskThunk(void *arg)")
         if "bool Maps::reclaimRenderWorker()" in maps:
             fixture += method(maps, "bool Maps::reclaimRenderWorker()")
@@ -122,7 +134,20 @@ int main(int argc, char **argv) {
   if (std::string(argv[1]) == "http") {
     HttpTransferServer server; httpServer = &server;
     server.process(); assert(deletes == 0 && server.workerTask_ == httpWorker);
-    assert(!server.waitUntilStopped(4)); // no premature stopped result
+    assert(!server.workerRetiring());
+    clockMs = UINT32_MAX - 100;
+    server.armWorkerRetirementLocked();
+    server.enabled_ = false;
+    assert(server.workerRetiring() && !server.pollWorkerStopped());
+    assert(clockMs == UINT32_MAX - 100);
+    clockMs += 5499;
+    server.process();
+    assert(!server.timeouts && !deletes);
+    server.armWorkerRetirementLocked(); // repeated cancellation cannot extend deadline
+    ++clockMs;
+    server.process();
+    server.process();
+    assert(server.timeouts == 1 && server.workerRetiring() && !deletes);
     current = httpWorker;
     try { HttpTransferServer::workerTaskThunk(&server); assert(false); } catch (Parked &) {}
     assert(server.workerTask_ == httpWorker && deletes == 0);
@@ -130,7 +155,8 @@ int main(int argc, char **argv) {
     current = owner; internalStack = false;
     server.process(); assert(deletes == 0 && server.workerTask_ == httpWorker);
     internalStack = true;
-    assert(server.waitUntilStopped(4)); // owner poll reaps without a separate UI tick
+    assert(server.workerRetiring() && server.pollWorkerStopped());
+    assert(!server.workerRetiring());
     assert(deletes == 1 && server.workerTask_ == nullptr);
     server.process(); assert(deletes == 1); // idempotent
   } else {

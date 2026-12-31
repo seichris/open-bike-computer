@@ -410,6 +410,13 @@ bool HttpTransferServer::isSessionEnabled() const {
   return enabled;
 }
 
+TransferActivity HttpTransferServer::activity() const {
+  lockState();
+  SnapshotLock stateLock([this] { unlockState(); });
+  return {enabled_, mode_, !lastErrorCode_.empty(), errorSequence_,
+          lastUsefulTrafficMs_, requestInProgress_ && currentRequestAuthorized_};
+}
+
 SessionStart HttpTransferServer::sessionStart(SessionReady &ready) const {
   lockState();
   const bool enabled = enabled_;
@@ -480,6 +487,7 @@ void HttpTransferServer::clearAuthenticatedBleSession() {
     unlockState();
     return;
   }
+  armWorkerRetirementLocked();
   enabled_ = false;
   sessionToken_.clear();
   apPassphrase_.clear();
@@ -545,6 +553,10 @@ bool HttpTransferServer::cancelTlsIdentityRotation() {
 }
 
 bool HttpTransferServer::setEnabled(bool enabled, std::string mode) {
+  // Exit drains the last BLE response. Do not start a replacement worker
+  // during that window, even if another enter command arrives.
+  if (enabled && firmware_maintenance::active() && firmware_maintenance::exitRequested())
+    return false;
   lockState();
   const bool configured = configured_;
   const bool wasEnabled = enabled_;
@@ -603,7 +615,7 @@ bool HttpTransferServer::setEnabled(bool enabled, std::string mode) {
   // an HTTP request. Do not publish a new enabled session until that task has
   // cleared its handle; otherwise a stale handle snapshot can suppress the
   // replacement worker and leave an advertised service with no listener.
-  if (enabled && !wasEnabled && !waitUntilStopped(2000)) {
+  if (enabled && !wasEnabled && !pollWorkerStopped()) {
     lockState();
     rememberError("http_worker_stopping",
                   "previous transfer HTTP worker is still stopping");
@@ -634,11 +646,13 @@ bool HttpTransferServer::setEnabled(bool enabled, std::string mode) {
     // Revoke the request generation before stopping the listener/AP. Network
     // teardown can take long enough for a nearly complete handler to advance;
     // it must observe cancellation before it can publish or activate anything.
+    armWorkerRetirementLocked();
     enabled_ = false;
     mode_.clear();
     apPassphrase_.clear();
     hotspotFallback_ = false;
     hotspotFallbackReason_.clear();
+    preferredNetwork_ = {};
     requestedHotspotFallbackReason_.clear();
     sessionToken_.clear();
     transferGeneration_ = nextHttpTransferGeneration(transferGeneration_);
@@ -691,8 +705,7 @@ bool HttpTransferServer::setEnabled(bool enabled, std::string mode) {
     } else {
       apPassphrase_.clear();
       sessionToken_.clear();
-      preferredNetwork_ = {};
-      requestedHotspotFallbackReason_.clear();
+      // Already disabled. Any staged network belongs to the next entry.
     }
     if (transferBoundary) {
       transferGeneration_ = nextHttpTransferGeneration(transferGeneration_);
@@ -792,6 +805,23 @@ void HttpTransferServer::sampleResources(const char *resourcePhase) {
   observeResources(resourcePhase);
 }
 
+void HttpTransferServer::armWorkerRetirementLocked() {
+  // Idempotent disables must not restart the deadline. The deadline reports a
+  // slow client, never permission to delete a running task or reuse its slot.
+  if (!enabled_ || !workerTask_) return;
+  workerStopStartedMs_ = millis();
+  workerStopDebug_ = mode_ == "debug";
+  workerStopTimeoutMs_ = (workerStopDebug_ || mode_ == "diagnostics" ||
+                          mode_ == "firmware") ? 5500U : 2000U;
+}
+
+bool HttpTransferServer::workerRetiring() const {
+  lockState();
+  const bool pending = !enabled_ && workerTask_ != nullptr;
+  unlockState();
+  return pending;
+}
+
 void HttpTransferServer::process() {
   uint32_t stackMarker = 0;
   if (!esp_ptr_internal(&stackMarker))
@@ -800,7 +830,14 @@ void HttpTransferServer::process() {
   const TaskHandle_t worker = workerTask_;
   if (worker == nullptr || !workerStopped_ ||
       worker == xTaskGetCurrentTaskHandle()) {
+    const bool overdue = worker && !enabled_ && !workerStopped_ &&
+        workerStopTimeoutMs_ && millis() - workerStopStartedMs_ >= workerStopTimeoutMs_;
+    const bool debug = workerStopDebug_;
+    if (overdue) workerStopTimeoutMs_ = 0;
     unlockState();
+    if (overdue)
+      setLastError(debug ? "remote_debug_worker_stopping" : "http_worker_stopping",
+                   "previous transfer HTTP worker is still stopping");
     return;
   }
   // The worker has returned from all transport/network cleanup and will only
@@ -809,6 +846,7 @@ void HttpTransferServer::process() {
   vTaskDeleteWithCaps(worker);
   workerTask_ = nullptr;
   workerStopped_ = false;
+  workerStopTimeoutMs_ = 0;
   unlockState();
   observeResources("worker_reclaimed");
   signalStatusChanged();
@@ -821,7 +859,12 @@ bool HttpTransferServer::startNetwork() {
   acceptedClients_ = tlsSucceeded_ = tlsFailed_ = 0;
   listenerReady_ = false;
   lockState();
-  const bool enabled = enabled_;
+  // Revocation can beat the worker's first timeslice. Only an enabled
+  // worker owns the staged credentials and endpoint fallback reason.
+  if (!enabled_) {
+    unlockState();
+    return false;
+  }
   readinessGeneration_ = transferGeneration_;
   NetworkOperationOwner *networkOwner = networkOperationOwner_;
   const LanCredentials preferredNetwork = preferredNetwork_;
@@ -833,8 +876,6 @@ bool HttpTransferServer::startNetwork() {
   const std::string apPassphrase = apPassphrase_;
   const std::string mode = mode_;
   unlockState();
-  if (!enabled)
-    return false;
   if (networkOwner == nullptr) {
     setLastError("network_owner_unavailable",
                  "internal network operation owner is unavailable");
@@ -1031,8 +1072,6 @@ void HttpTransferServer::stopNetwork() {
   networkTransport_.clear();
   networkSsid_.clear();
   apPassphrase_.clear();
-  preferredNetwork_ = {};
-  requestedHotspotFallbackReason_.clear();
   unlockState();
 
   server_.stop();
@@ -1063,6 +1102,7 @@ void HttpTransferServer::runWorker() {
   if (!startNetwork()) {
     lockState();
     const bool startupFailed = enabled_;
+    armWorkerRetirementLocked();
     enabled_ = false;
     mode_.clear();
     apPassphrase_.clear();
@@ -1515,19 +1555,12 @@ bool HttpTransferServer::isShutdownQuiescent() const {
   return quiet;
 }
 
-bool HttpTransferServer::waitUntilStopped(uint32_t timeoutMs) {
-  const uint32_t started = millis();
-  while (true) {
-    process();
-    lockState();
-    const bool stopped = workerTask_ == nullptr;
-    unlockState();
-    if (stopped)
-      return true;
-    if (millis() - started >= timeoutMs)
-      return false;
-    vTaskDelay(pdMS_TO_TICKS(2));
-  }
+bool HttpTransferServer::pollWorkerStopped() {
+  process();
+  lockState();
+  const bool stopped = workerTask_ == nullptr;
+  unlockState();
+  return stopped;
 }
 
 bool HttpTransferServer::handleClient(TransferClient &client,

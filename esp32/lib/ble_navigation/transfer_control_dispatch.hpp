@@ -72,6 +72,25 @@ public:
                                             std::memory_order_relaxed));
   }
 
+  bool disconnectPending() const {
+    return decodeDisconnectCleanup(state_.load(std::memory_order_acquire));
+  }
+
+  // Put work taken on the owner task back behind a retiring HTTP worker.
+  // Concurrent BLE writes take precedence. An intervening disconnect drops
+  // the old request and its response bits, including a reused link handle.
+  void defer(Request request) {
+    auto current = state_.load(std::memory_order_relaxed);
+    for (;;) {
+      if (decodeDisconnectCleanup(current)) return;
+      const auto fresh = decodeAction(current);
+      const auto desired = encode(fresh == Action::None ? request.action : fresh,
+                                  request.notifications | decodeNotifications(current), false);
+      if (state_.compare_exchange_weak(current, desired, std::memory_order_release,
+                                       std::memory_order_relaxed)) return;
+    }
+  }
+
   bool empty() const { return state_.load(std::memory_order_acquire) == 0; }
 
   bool transitionPending() const {
