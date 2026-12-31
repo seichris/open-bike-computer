@@ -73,7 +73,8 @@ public:
                uint8_t width, map_transform::WorldPoint rider,
                const RoutePresentationTransform &presentation,
                uint64_t scene, bool canvasValid, bool hasReferenceTrack = false);
-  void draw(map_surface::Rgb565A8Surface surface);
+  void draw(map_surface::Rgb565A8Surface surface, bool smoothEdges,
+            map_building_coverage::RouteOcclusion occlusion);
   void invalidate() { painted_ = false; }
 
 private:

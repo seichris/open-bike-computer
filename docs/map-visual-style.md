@@ -88,8 +88,9 @@ On eligible guidance frames, the renderer draws the route into the map.
 If it cannot allocate coverage it keeps the live route. Reference tracks
 and terrain use live composition. Styles with route depth skip preparing
 a hidden map to avoid retaining another mask, so switching to the map can
-take longer. The foreground stroke cache remains available for styles
-without smooth route rendering.
+take longer. Both smooth and opaque live routes can reuse a painted layer
+when the ordered strokes, frame, viewport and style stay unchanged. Terrain,
+reference tracks and active gestures still draw directly.
 
 Full also adds a second street pass for smooth outlines and denser default
 labels. All styles keep the same building quotas, point and pixel limits,
