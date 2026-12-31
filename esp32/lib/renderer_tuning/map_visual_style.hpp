@@ -6,23 +6,27 @@
 
 // How much map styling a firmware image draws, and with which palette. The
 // choice is independent of remote debugging, map trust, replay control and
-// building quotas. Classic stays the default until all styles have been
-// timed on both boards. platformio.ini has named test environments that select
-// them in the production renderer (docs/map-visual-style.md).
+// building quotas. AMOLED production and ordinary builds share the same
+// default. Explicit comparison builds can override it (docs/map-visual-style.md).
 //   0 Classic   the colors stored in the map pack, screen-space wall shading
 //   1 Enhanced  palette, building tones, fog and map-anchored wall shading
 //   2 Full      Enhanced plus windows, outlined streets, mapped trees and a
 //               smooth route that passes behind buildings
 //   3 Balanced  Enhanced plus windows and solid streets sized by road class
+//   4 Balanced with depth and trees   solid streets, occluded route, mapped trees
 #ifndef MAP_VISUAL_DETAIL
+#if defined(WAVESHARE_AMOLED_175) || defined(WAVESHARE_AMOLED_206)
+#define MAP_VISUAL_DETAIL 4
+#else
 #define MAP_VISUAL_DETAIL 0
+#endif
 #endif
 #ifndef MAP_VISUAL_DAY
 #define MAP_VISUAL_DAY 0
 #endif
 
-static_assert(MAP_VISUAL_DETAIL >= 0 && MAP_VISUAL_DETAIL <= 3,
-              "MAP_VISUAL_DETAIL is 0 (Classic), 1 (Enhanced), 2 (Full) or 3 (Balanced)");
+static_assert(MAP_VISUAL_DETAIL >= 0 && MAP_VISUAL_DETAIL <= 4,
+              "MAP_VISUAL_DETAIL must identify a supported map style (0 to 4)");
 static_assert(MAP_VISUAL_DAY == 0 || MAP_VISUAL_DAY == 1,
               "MAP_VISUAL_DAY is 0 (night) or 1 (day)");
 static_assert(MAP_VISUAL_DETAIL != 0 || MAP_VISUAL_DAY == 0,
@@ -31,7 +35,13 @@ static_assert(MAP_VISUAL_DETAIL != 0 || MAP_VISUAL_DAY == 0,
 namespace map_visual_style {
 
 // Existing build IDs stay stable. These values do not rank drawing cost.
-enum class Detail : uint8_t { Classic = 0, Enhanced = 1, Full = 2, Balanced = 3 };
+enum class Detail : uint8_t {
+  Classic = 0,
+  Enhanced = 1,
+  Full = 2,
+  Balanced = 3,
+  BalancedWithDepth = 4,
+};
 enum class Theme : uint8_t { Night = 0, Day = 1 };
 
 struct Style {
@@ -39,17 +49,24 @@ struct Style {
   Theme theme = Theme::Night;
 
   // The features are named separately so that each drawing site states what it
-  // needs. The Full extras cost extra passes or memory; Enhanced does not.
+  // needs. Both Balanced variants use the same single-pass road drawing.
+  constexpr bool balancedStreets() const {
+    return detail == Detail::Balanced || detail == Detail::BalancedWithDepth;
+  }
   constexpr bool enhancedPalette() const { return detail != Detail::Classic; }
   constexpr bool facadeWindows() const {
-    return detail == Detail::Balanced || detail == Detail::Full;
+    return balancedStreets() || detail == Detail::Full;
   }
   constexpr bool streetWidthsByClass() const {
-    return detail == Detail::Balanced || detail == Detail::Full;
+    return balancedStreets() || detail == Detail::Full;
   }
   constexpr bool outlinedStreets() const { return detail == Detail::Full; }
-  constexpr bool mappedTrees() const { return detail == Detail::Full; }
-  constexpr bool occludedRoute() const { return detail == Detail::Full; }
+  constexpr bool mappedTrees() const {
+    return detail == Detail::BalancedWithDepth || detail == Detail::Full;
+  }
+  constexpr bool occludedRoute() const {
+    return detail == Detail::BalancedWithDepth || detail == Detail::Full;
+  }
   constexpr bool denserLabelDefaults() const { return detail == Detail::Full; }
 };
 

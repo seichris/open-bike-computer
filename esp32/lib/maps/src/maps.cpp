@@ -1114,7 +1114,7 @@ static constexpr uint16_t kMapBackgroundColor =
 // A monochrome panel has its own line and hatch drawing and no palette.
 static_assert(!board::display::monochrome ||
                   !map_visual_style::kBuildStyle.occludedRoute(),
-              "Full map detail needs a color panel");
+              "Route occlusion needs a color panel");
 static constexpr map_visual_style::Style
 mapVisualStyle(renderer_tuning::Profile profile) {
   return board::display::monochrome ? map_visual_style::Style{}

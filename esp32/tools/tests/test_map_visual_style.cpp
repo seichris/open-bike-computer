@@ -56,7 +56,7 @@ double colorDistance(uint16_t first, uint16_t second) {
 int level(uint16_t color) { return color & 31; }
 
 void assertSelectionIsIndependentOfDebugging() {
-  // Classic is what a build gets without asking for anything else.
+  // An empty style is the fallback used on monochrome displays.
   static_assert(map_visual_style::Style{}.detail == Detail::Classic);
   constexpr auto build = map_visual_style::kBuildStyle;
   static_assert(build.detail == static_cast<Detail>(EXPECTED_DETAIL));
@@ -82,16 +82,27 @@ void assertSelectionIsIndependentOfDebugging() {
   }
 
   for (const auto detail : {Detail::Classic, Detail::Enhanced,
-                            Detail::Balanced, Detail::Full}) {
+                            Detail::Balanced, Detail::BalancedWithDepth,
+                            Detail::Full}) {
     const map_visual_style::Style style{detail, Theme::Night};
     const bool full = detail == Detail::Full;
     assert(style.enhancedPalette() == (detail != Detail::Classic));
-    const bool balanced = detail == Detail::Balanced;
+    const bool depth = detail == Detail::BalancedWithDepth;
+    const bool balanced = detail == Detail::Balanced || depth;
     assert(style.facadeWindows() == (balanced || full));
     assert(style.streetWidthsByClass() == (balanced || full));
     assert(style.outlinedStreets() == full);
-    assert(style.mappedTrees() == full && style.occludedRoute() == full);
+    assert(style.mappedTrees() == (depth || full));
+    assert(style.occludedRoute() == (depth || full));
     assert(style.denserLabelDefaults() == full);
+  }
+
+  if (build.detail == Detail::BalancedWithDepth &&
+      !renderer_tuning::kDesignReplayEnabled) {
+    constexpr auto style = map_visual_style::kDefaultStyle;
+    assert(style.facadeWindows() && style.streetWidthsByClass());
+    assert(style.occludedRoute() && style.mappedTrees());
+    assert(!style.outlinedStreets() && !style.denserLabelDefaults());
   }
 
   const bool denser =
@@ -105,16 +116,19 @@ void assertSolidClassWidths() {
   using map_line_style::useClassWidth;
   using map_profile_protocol::streetWidthForClass;
   for (const auto theme : kThemes) {
-    const map_visual_style::Style balanced{Detail::Balanced, theme};
-    assert(useClassWidth(balanced, true, 6));
-    assert(useClassWidth(balanced, true, 0));
-    for (const uint8_t path : {50, 51, 99}) {
-      assert(useClassWidth(balanced, false, path));
-      for (const auto detail : {Detail::Classic, Detail::Enhanced, Detail::Full})
+    for (const auto variant : {Detail::Balanced, Detail::BalancedWithDepth}) {
+      const map_visual_style::Style balanced{variant, theme};
+      assert(useClassWidth(balanced, true, 6));
+      assert(useClassWidth(balanced, true, 0));
+      for (const uint8_t path : {50, 51, 99})
+        assert(useClassWidth(balanced, false, path));
+      assert(!useClassWidth(balanced, false, 0));
+      assert(!useClassWidth(balanced, false, 100));
+    }
+    for (const auto detail : {Detail::Classic, Detail::Enhanced, Detail::Full}) {
+      for (const uint8_t path : {50, 51, 99})
         assert(!useClassWidth({detail, theme}, false, path));
     }
-    assert(!useClassWidth(balanced, false, 0));
-    assert(!useClassWidth(balanced, false, 100));
   }
   for (const uint8_t setting : {1, 2, 4, 6, 8}) {
     assert(streetWidthForClass(1, setting) <= streetWidthForClass(3, setting));
@@ -132,7 +146,8 @@ void assertStreetRounding() {
       const map_visual_style::Style balanced{Detail::Balanced, theme};
       const map_visual_style::Style full{Detail::Full, theme};
       assert(projectedCoordinate(x, full, true) == tie);
-      for (const auto detail : {Detail::Classic, Detail::Enhanced, Detail::Balanced})
+      for (const auto detail : {Detail::Classic, Detail::Enhanced,
+                                Detail::Balanced, Detail::BalancedWithDepth})
         assert(projectedCoordinate(x, {detail, theme}, true) == std::floor(tie));
       for (const double endpoint : {128.499999, -127.500001, 128.5, -127.5}) {
         assert(projectedCoordinate(endpoint, balanced, true) ==

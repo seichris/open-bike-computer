@@ -1,27 +1,28 @@
 # Map visual styles and A/B builds
 
-The AMOLED renderer can draw the same map in four styles. The style
+The AMOLED renderer can draw the same map in five styles. The style
 is a compile-time choice, `MAP_VISUAL_DETAIL`, that is independent of remote
 debugging, map-signing trust, route replay and the building quotas.
 
 | Value | Style | What it draws |
 | --- | --- | --- |
-| `0` (default) | Classic | Colors stored in the map pack and wall shading relative to the screen. |
+| `0` | Classic | Colors stored in the map pack and wall shading relative to the screen. |
 | `1` | Enhanced | One palette for land, parks, water, streets and buildings, four building tones by height, distance fog, and wall shading fixed to the map. |
 | `3` | Balanced | Enhanced colors, windows on eligible walls and solid street widths based on road class. The route stays in the foreground. |
+| `4` (AMOLED default) | Balanced with depth and trees | Balanced with a smooth route behind buildings and mapped trees along Orchard Road in Singapore. |
 | `2` | Full | Enhanced, plus facade windows, outlined streets, a smooth route that passes behind buildings, the mapped Orchard Road trees, and denser label defaults. |
 
-The values identify builds. Full keeps its existing value of `2` and Balanced
-uses `3`. Night is the default. Use `MAP_VISUAL_DAY=1` for the day palette in
-Enhanced, Balanced or Full. Classic has no day palette.
+The numbers are build IDs. Ordinary and production AMOLED builds use
+`4` at night, including the GNSS variant. This keeps the solid road strokes,
+window patterns and label defaults of Balanced. The choice does not change
+saved settings or require an app update. The tree data is local to Orchard
+Road, so maps outside that area show no added trees.
 
-Ordinary and production builds keep Classic while we compare the alternatives
-on both boards. Two cases have their own behavior.
-
-- The design profiles of `WAVESHARE_AMOLED_175_REMOTE_DEBUG` (`design-night`,
-  `design-day` and their variants) are always Full.
-- E-paper has its own monochrome drawing and ignores the style. A Full build
-  for a monochrome panel does not compile.
+An explicit `MAP_VISUAL_DETAIL` overrides the board default. Use
+`MAP_VISUAL_DAY=1` for the day palette in any style except Classic.
+Remote Debug's design replay profiles keep Full and their own day or night
+palette. E-paper keeps its monochrome drawing. Styles that require a
+route mask cannot be built for monochrome panels.
 
 ## Compare the styles on a board
 
@@ -31,7 +32,8 @@ debug service, development signer, replay or POI search.
 
 | Style | 1.75-inch profile | 2.06-inch profile |
 | --- | --- | --- |
-| Classic | `WAVESHARE_AMOLED_175_PRODUCTION` | `WAVESHARE_AMOLED_206_PRODUCTION` |
+| Balanced with depth and trees | `WAVESHARE_AMOLED_175_PRODUCTION` | `WAVESHARE_AMOLED_206_PRODUCTION` |
+| Classic | `WAVESHARE_AMOLED_175_MAP_CLASSIC` | `WAVESHARE_AMOLED_206_MAP_CLASSIC` |
 | Enhanced | `WAVESHARE_AMOLED_175_MAP_ENHANCED` | `WAVESHARE_AMOLED_206_MAP_ENHANCED` |
 | Enhanced, day | `WAVESHARE_AMOLED_175_MAP_ENHANCED_DAY` | `WAVESHARE_AMOLED_206_MAP_ENHANCED_DAY` |
 | Balanced | `WAVESHARE_AMOLED_175_MAP_BALANCED` | `WAVESHARE_AMOLED_206_MAP_BALANCED` |
@@ -46,8 +48,8 @@ python3 tools/build_firmware.py WAVESHARE_AMOLED_175_MAP_BALANCED
 
 Identify the connected board before a build or upload, as `AGENTS.md`
 describes. Keep the same installed map, position, zoom, tilt, route and label
-settings for every image. Compare Classic, Enhanced, Balanced and Full at night
-with navigation labels off, then check Full separately at its default density.
+settings for every image. Compare all five styles at night with navigation labels off. Check Full
+separately at its default density.
 Include both a dense center and a quieter area. Check that minor streets remain
 distinct from major roads and the route stays readable through turns.
 
@@ -56,8 +58,8 @@ show appearance, smoothness and stability. To measure stages, add the same
 `-DMAP_VISUAL_DETAIL` value to a local copy of the board's
 `*_MAPIO_DIAGNOSTICS` profile and to its Classic counterpart.
 
-The comparison profiles are for testing only. CI does not build them, and
-release workflows do not select them.
+Only the `*_MAP_*` comparison profiles are for testing. CI and release
+workflows continue to build the standard production images.
 
 ## What each style costs
 
@@ -72,14 +74,17 @@ to tagged tracks and paths so that narrow paths stay in proportion. Solid
 lines round directly from the projected coordinates, including at raster cell
 boundaries. Balanced keeps Enhanced’s label defaults and live foreground route.
 
-Full also draws windows and varies street widths. It adds a second street
-pass for smooth outlines, mapped trees and a building coverage mask in PSRAM
-for the route. To avoid a second mask, Full skips preparing the map while it
-is hidden. Switching to the map can therefore take longer. Include the live
-foreground route in comparisons with the other styles.
+The AMOLED default adds tree drawing and a building coverage mask in PSRAM.
+On eligible guidance frames, the renderer draws the route into the map.
+If it cannot allocate coverage it keeps the live route. Reference tracks
+and terrain use live composition. Styles with route depth skip preparing
+a hidden map to avoid retaining another mask, so switching to the map can
+take longer. The foreground stroke cache remains available for styles
+without smooth route rendering.
 
-All four styles keep the building quotas, the point and pixel limits, the
-extrusion threshold, the map format or the camera.
+Full also adds a second street pass for smooth outlines and denser default
+labels. All styles keep the same building quotas, point and pixel limits,
+extrusion threshold, map format and camera.
 
 ## Behavior to know
 
@@ -91,7 +96,7 @@ extrusion threshold, the map format or the camera.
 - A color that the palette does not know, for example from another map build,
   is drawn as stored.
 - Rail lines are black in the map pack and so invisible on Classic.
-  Enhanced, Balanced and Full show them.
+  Enhanced, both Balanced variants and Full show them.
 - Label density 3 is only a default in Full. A choice made in the app wins.
 
 ## Code and tests

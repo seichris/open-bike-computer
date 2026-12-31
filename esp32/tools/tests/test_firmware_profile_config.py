@@ -525,8 +525,15 @@ for environment, production_profile in personal_profiles.items():
     assert inherited_option(environment, "board_build.partitions") == "partitions.csv"
 
 # Map style comparison images are the production profile plus one compile-time
-# style choice. Everything else, production included, keeps the Classic map.
+# override. Both production sizes and the GNSS variant use the AMOLED default.
+for board, macro in (("175", "175"), ("175_GNSS", "175"), ("206", "206")):
+    production = f"env:WAVESHARE_AMOLED_{board}_PRODUCTION"
+    flags = inherited_option(production, "build_flags").split()
+    assert f"-DWAVESHARE_AMOLED_{macro}" in flags
+    assert "-DMAP_STABLE_CAMERA=1" in flags
+
 map_style_flags = {
+    "_MAP_CLASSIC": ["-DMAP_VISUAL_DETAIL=0"],
     "_MAP_ENHANCED": ["-DMAP_VISUAL_DETAIL=1"],
     "_MAP_ENHANCED_DAY": ["-DMAP_VISUAL_DETAIL=1", "-DMAP_VISUAL_DAY=1"],
     "_MAP_BALANCED": ["-DMAP_VISUAL_DETAIL=3"],

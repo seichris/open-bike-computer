@@ -40,10 +40,12 @@ target. The experimental e-paper profiles are described below.
   rollout remains disabled by default. GitHub firmware releases use these
   profiles. World Radio remains development-only.
 
-Twelve nonshipping profiles use a board’s production settings with a different
-map style for comparison on hardware. Each board has `*_MAP_ENHANCED`,
-`*_MAP_BALANCED` and `*_MAP_FULL`, each with a corresponding `_DAY` profile.
-CI and release workflows skip these images. See [Map visual styles](map-visual-style.md).
+AMOLED production and ordinary builds use Balanced with route depth and
+mapped trees. Each board size also has seven nonshipping comparison profiles.
+`*_MAP_CLASSIC` restores the original colors. `*_MAP_ENHANCED`,
+`*_MAP_BALANCED` and `*_MAP_FULL` each have a corresponding `_DAY` profile.
+Plain Balanced keeps the foreground route and omits trees. CI and release
+workflows skip comparison images. See [Map visual styles](map-visual-style.md).
 
 Production keeps native USB hardware support (`ARDUINO_USB_MODE=1`) but sets
 `ARDUINO_USB_CDC_ON_BOOT=0`. The application therefore avoids the steady USB

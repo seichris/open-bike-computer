@@ -31,7 +31,7 @@ constexpr bool isStreet(uint8_t typeId, uint16_t color, uint8_t width) {
 inline bool useClassWidth(map_visual_style::Style style, bool street,
                           uint8_t typeId) {
   if (street) return style.streetWidthsByClass();
-  return style.detail == map_visual_style::Detail::Balanced &&
+  return style.balancedStreets() &&
          (map_profile_protocol::isTrackTypeId(typeId) ||
           map_profile_protocol::isPathTypeId(typeId));
 }
