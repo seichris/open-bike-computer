@@ -3856,6 +3856,43 @@ static void testUnreadablePredecessorOfDamagedSelection() {
   }
 }
 
+static void testReadyStreamUnreadablePointer() {
+  for (bool operation : {false, true}) {
+    for (bool previous : {false, true}) {
+      const auto root = tempRoot();
+      const auto a = buildReadyStreamFixture(root, "current", "map-a", 1);
+      const auto b = buildReadyStreamFixture(root, "previous", "map-b", 2);
+      const auto pointer = root + "/VECTMAP/active-map.json";
+      const auto journal = root + "/VECTMAP/.activation-transaction.json";
+      const auto selection = previous ? selectionWithPrevious(a, b) : a.selectionJson;
+      const std::string op = operation ? "\"operationID\":\"" + std::string(32, 'f') + "\"," : "";
+      const auto transaction = "{\"protocolVersion\":2,\"phase\":\"ready\"," + op +
+                               selection.substr(1);
+      writeFile(pointer, selection);
+      writeFile(journal, transaction);
+      assert(::unlink((root + a.root + "/.activation-consumed").c_str()) == 0);
+      for (int attempt = 1; attempt <= 3; ++attempt) {
+        StorageFaultInstaller boot(root);
+        boot.setOperationDeviceID(std::string(32, 'a'));
+        boot.armStatFault("/active-map.json", 1);
+        const auto result = boot.recoverInterruptedActivation();
+        if (operation || attempt < 3) {
+          assert(!result.ok && result.code == "active_read");
+          assert(readFile(journal) == transaction && readFile(pointer) == selection);
+          assert(!exists(pointer + ".unreadable-0"));
+        } else {
+          assert(result.ok && !exists(journal));
+          assert(readFile(pointer + ".unreadable-0") == selection);
+          ActiveMapSelection restored;
+          assert(boot.readActiveMap(restored).ok);
+          assert(restored.sessionId == (previous ? b.sessionId : a.sessionId));
+          assert(boot.recoverInterruptedActivation().ok);
+        }
+      }
+    }
+  }
+}
+
 static void testBrokenStreamWithUnreadablePredecessor() {
   for (bool operation : {false, true}) {
     const auto root = tempRoot();
@@ -4680,6 +4717,7 @@ int main() {
   testIndependentAnchorRetries();
   testUnavailablePredecessorRecovery();
   testUnreadablePredecessorOfDamagedSelection();
+  testReadyStreamUnreadablePointer();
   testBrokenStreamWithUnreadablePredecessor();
   testBackupAndAnchorRetriesAfterRecovery();
   testNewRecoveryIncidentGetsFreshRetries();

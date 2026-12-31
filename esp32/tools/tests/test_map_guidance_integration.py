@@ -482,6 +482,17 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
             check=True,
         )
 
+    def test_live_route_reuse_includes_smooth_style_and_coverage(self):
+        foreground = function_body(MAP_RENDERER_SOURCE, "void Maps::renderLiveForeground")
+        scene = foreground[:foreground.index("const uint64_t scene =")]
+        self.assertIn("fnvMix64(presentationSignature, smooth)", scene)
+        self.assertIn("visibleRenderResult.version.sequence", scene)
+        for axis in ("x", "y"):
+            self.assertIn(f"doubleBits(stableViewportShift.{axis})", scene)
+        policy = foreground[foreground.index("auto action ="):foreground.index("cache.prepare(")]
+        self.assertNotIn("!smooth", policy)
+        self.assertIn("cache.draw(surface, smooth, occlusion)", foreground)
+
     def test_live_route_reuse_depends_on_loaded_reference_track(self):
         foreground = function_body(MAP_RENDERER_SOURCE, "void Maps::renderLiveForeground")
         self.assertEqual(foreground.count("routeReferenceTrack.state()"), 1)
@@ -1137,6 +1148,13 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
     def test_non_map_screens_render_ahead_without_overwriting_ready_frame(self):
         show = function_body(MAIN_SCREEN_SOURCE, "static void showMainTile")
         self.assertIn("prepareNextMapScreenRenderAhead(tile);", show)
+        # Stats -> Speed -> Map with 3D details off keeps the same pending job.
+        self.assertLess(
+            show.index("const bool leavingMap = isMapBackedTile(activeTile) && !isMapBackedTile(tile)"),
+            show.index("activeTile = tile;"),
+        )
+        self.assertRegex(show, r"if \(leavingMap\) \{\s*mapView.releaseRouteCoverageOnScreenExit\(\);\s*mapRenderAheadPending = false;")
+        self.assertEqual(show.count("releaseRouteCoverageOnScreenExit()"), 1)
         self.assertLess(
             show.index("mapView.serviceRenderPipeline(nowMs)"),
             show.index("requestMapRender(map_render_policy::Reason::Screen)"),
