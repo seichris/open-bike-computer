@@ -137,9 +137,7 @@ def is_epaper_path(path):
     return path.startswith('esp32/') and 'epaper' in path.lower()
 
 
-# The experimental GNSS 1.75 variant, in changed_components.FIRMWARE_TARGETS
-# order. Diagnostics on and off, and both partition layouts: together they
-# enter every arm of the receiver code and the plain 1.75 arms it shares.
+# The experimental GNSS variant uses both partition layouts on shared inputs.
 GNSS_PROFILE_SUFFIXES = ('', '_REMOTE_DEBUG', '_PRODUCTION')
 GNSS_SHARED_SUFFIXES = ('', '_PRODUCTION')
 
@@ -217,9 +215,8 @@ PROFILE_EXTRAS = {
 HARDWARE_LIBS = {'board', 'board_input', 'board_startup', 'waveshare_board', 'panel',
                  'power', 'power_management', 'power_metrics', 'display', 'display_power',
                  'tft', 'lvgl', 'bicino_style'}
-# These shared implementations contain 2.06-specific branches.
-SHARED_LAYOUTS = {'rideStatsAmoled.cpp', 'mapSchedulerAmoled.cpp', 'mapCameraAmoled.cpp',
-                  'ride_automation_runtime.cpp'}
+# Shared AMOLED geometry can regress independently on the rectangular panel.
+SHARED_LAYOUTS = {'rideStatsAmoled.cpp', 'mapSchedulerAmoled.cpp', 'mapCameraAmoled.cpp'}
 RENDER_TEST = 'esp32/tools/tests/test_social_riders_render.cpp'
 
 
@@ -304,7 +301,7 @@ def ios_shards(checks):
     return [{'id': key, 'checks': values} for key, values in groups.items() if values]
 
 
-def ios_scopes(paths, *, native, selected):
+def ios_scopes(paths, *, native, selected, native_inputs=None):
     checks = registry_checks()
     fast = [c for c in checks if c['component'] == 'ios']
     if not selected:
@@ -331,8 +328,12 @@ def ios_scopes(paths, *, native, selected):
     # These dedicated targets explicitly enumerate their production and test files.
     phases = project[project.index('/* Begin PBXSourcesBuildPhase section */'):project.index('/* End PBXSourcesBuildPhase section */')]
     simulator_names = set(re.findall(r'/\* ([^/]+\.swift) in Sources \*/', phases))
-    simulator = native and (not paths or any(not p.endswith('.swift') or p.startswith(shared) or Path(p).name in simulator_names for p in paths))
-    release = native and (not paths or any(not p.endswith('.swift') or '/BuildIdentity' in p or '/AppIdentity' in p for p in paths))
+    # Fast-only fixtures next to an app edit must not trigger a Release build.
+    app = paths if native_inputs is None else native_inputs
+    simulator = native and (not app or any(not p.endswith('.swift') or p.startswith(shared)
+                                           or Path(p).name in simulator_names for p in app))
+    release = native and (not app or any(not p.endswith('.swift') or '/BuildIdentity' in p
+                                         or '/AppIdentity' in p for p in app))
     watch_check = 'ios-fast-type-check-the-complete-watch-source-graph'
     if not full and paths and all(p.endswith('.swift') and not p.startswith(shared) for p in paths):
         selected_checks.remove(watch_check)

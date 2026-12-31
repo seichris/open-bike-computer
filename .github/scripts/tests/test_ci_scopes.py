@@ -1,3 +1,4 @@
+import contextlib
 import importlib.util
 import json
 from pathlib import Path
@@ -205,6 +206,25 @@ class ScopeTests(unittest.TestCase):
             for status in (0,1,128):
                 run.return_value.returncode=status
                 self.assertEqual(changed('a'*40),status!=0)
+
+    def test_weekly_firmware_ignores_isolated_map_backend_commits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def git(*args):
+                return subprocess.check_output(['git', '-C', directory, *args], text=True).strip()
+            git('init', '-q')
+            def commit(path):
+                target = Path(directory) / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text('fixture')
+                git('add', path)
+                git('-c', 'user.name=CI', '-c', 'user.email=ci@example.org', 'commit', '-qm', path)
+                return git('rev-parse', 'HEAD')
+            base = commit('README.md')
+            commit('map-platform/backend/map_platform/api.py')
+            with contextlib.chdir(directory):
+                self.assertFalse(changed(base))
+                commit('esp32/lib/maps/src/maps.cpp')
+                self.assertTrue(changed(base))
 
     def test_release_configuration_rejects_typos(self):
         sys.path.insert(0,str(scope.ROOT/'tools/development'))

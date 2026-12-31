@@ -213,9 +213,13 @@ def registry_changed_components(base, head=None):
         return None
 
 
+def native_ios_inputs(paths, registry_components=None):
+    return [p for p in paths if p not in IOS_FAST_ONLY_PATHS and p not in ci_scopes.SHARED_FAST_CHECKS and not p.startswith(IOS_FAST_ONLY_PREFIXES)
+            and not (p == CHECK_REGISTRY and registry_components is not None and "ios_native" not in registry_components)]
+
+
 def native_ios_required(paths, *, run_all=False, registry_components=None):
-    native_paths = [p for p in paths if p not in IOS_FAST_ONLY_PATHS and p not in ci_scopes.SHARED_FAST_CHECKS and not p.startswith(IOS_FAST_ONLY_PREFIXES)
-                    and not (p == CHECK_REGISTRY and registry_components is not None and "ios_native" not in registry_components)]
+    native_paths = native_ios_inputs(paths, registry_components)
     return classify_paths(native_paths, run_all=run_all, registry_components=registry_components)["ios"]
 
 
@@ -569,9 +573,12 @@ def main() -> int:
         if ci_scopes.firmware_renderer_required(build_paths):
             renderer = next((t for t in targets if t.endswith('_REMOTE_DEBUG')), '')
 
+    ios_paths = inputs_for('ios')
+    native_paths = native_ios_inputs(ios_paths, affected) if ios_paths else None
     details = {**selected, 'firmware_targets': targets, 'ios_native': native_ios,
                **ci_scopes.map_scopes(inputs_for('map_backend'), selected=selected["map_backend"]),
-               **ci_scopes.ios_scopes(inputs_for('ios'), native=native_ios, selected=selected["ios"]),
+               **ci_scopes.ios_scopes(ios_paths, native=native_ios, selected=selected["ios"],
+                                      native_inputs=native_paths),
                'firmware_host_checks': ci_scopes.firmware_host_checks(inputs_for('firmware_host'), selected=selected['firmware_host']),
                'firmware_renderer': bool(renderer),
                'zone_contracts': ci_scopes.zone_contracts_required(paths, ios=selected['ios'], firmware_host=selected['firmware_host'])}
