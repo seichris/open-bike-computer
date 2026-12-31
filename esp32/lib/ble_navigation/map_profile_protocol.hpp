@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include "firmware_diagnostics_config.hpp"
 #include "ride_ble_protocol.generated.hpp"
-#include "../renderer_tuning/renderer_tuning.hpp"
+#include "../renderer_tuning/map_visual_style.hpp"
 
 #ifndef MAP_STABLE_CAMERA
 #define MAP_STABLE_CAMERA 0
@@ -66,10 +66,11 @@ constexpr uint8_t MAP_DEFAULT_ZOOM_LEVEL = 3;
 constexpr uint8_t MAP_NAVIGATION_DEFAULT_ROUTE_LINE_WIDTH =
     MAP_DEFAULT_ROUTE_LINE_WIDTH;
 constexpr uint8_t MAP_NAVIGATION_DEFAULT_ZOOM_LEVEL = 3;
+// Defaults only: a label density the rider has chosen is stored and wins.
 constexpr uint8_t DEFAULT_LABEL_DENSITY =
-    renderer_tuning::kDesignReplayEnabled ? 3 : 2;
+    map_visual_style::kDefaultStyle.denserLabelDefaults() ? 3 : 2;
 constexpr uint8_t MAP_NAVIGATION_DEFAULT_LABEL_DENSITY =
-    renderer_tuning::kDesignReplayEnabled ? 3 : 0;
+    map_visual_style::kDefaultStyle.denserLabelDefaults() ? 3 : 0;
 constexpr uint8_t DEFAULT_LABEL_LANGUAGE_MODE = 2;
 constexpr uint8_t DEFAULT_LABEL_TEXT_SIZE = 0;
 constexpr uint8_t DEFAULT_LABEL_ORIENTATION = 1;

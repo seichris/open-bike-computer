@@ -1,5 +1,5 @@
 #include "../../lib/maps/src/mapLabelRasterizer.hpp"
-#include "../../lib/maps/src/mapDesignReplay.hpp"
+#include "../../lib/maps/src/mapDetailRaster.hpp"
 #include "../../lib/maps/src/mapRoadRaster.hpp"
 
 #include <array>
@@ -32,12 +32,12 @@ void checkClippedStrokes() {
   const map_surface::Rgb565Surface surface{fast.data(), width, height, stride};
   const auto check = [&](float x0, float y0, float x1, float y1, float diameter,
                          uint16_t color) {
-    map_design_replay::stroke(width, height, x0, y0, x1, y1, diameter,
+    map_detail_raster::stroke(width, height, x0, y0, x1, y1, diameter,
                               [&](int x, int y, uint8_t alpha) {
       auto &pixel = reference[y * stride + x];
       pixel = map_label_rasterizer::blendRgb565(pixel, color, alpha);
     });
-    map_design_replay::smoothLine(surface, x0, y0, x1, y1, diameter, color);
+    map_detail_raster::smoothLine(surface, x0, y0, x1, y1, diameter, color);
     assert(reference == fast);
   };
 
@@ -99,7 +99,7 @@ void checkTightStreetBounds() {
       for (bool casing : {false, true}) {
         for (size_t index = 0; index < reference.size(); ++index)
           reference[index] = tightened[index] = uint16_t(index * 107U);
-        map_design_replay::smoothLine(original, x0, y0, x1, y1,
+        map_detail_raster::smoothLine(original, x0, y0, x1, y1,
                                      fillWidth + (casing ? 2.6f : 0.f), color);
         map_road_raster::drawStreet(candidate, x0, y0, x1, y1, fillWidth, color, casing);
         assert(tightened == reference);
@@ -119,7 +119,7 @@ void checkLargerFacadeWindows() {
   std::array<Point, 4> wall{{{8, 24}, {32, 24}, {32, 8}, {8, 8}}};
   const uint16_t shade = map_label_rasterizer::blendRgb565(wallColor, 0, 3);
 
-  assert(map_design_replay::drawWindows(surface, wall, wallColor) == 3);
+  assert(map_detail_raster::drawWindows(surface, wall, wallColor) == 3);
   assert(std::count(pixels.begin(), pixels.end(), shade) == 3 * 5 * 6);
 
   // An adjacent face can have exactly the same color. Its pixels still
@@ -127,7 +127,7 @@ void checkLargerFacadeWindows() {
   wall = {{{8, 24}, {32, 16}, {32, 8}, {8, 16}}};
   for (int winding = 0; winding < 2; ++winding) {
     pixels.fill(wallColor);
-    assert(map_design_replay::drawWindows(surface, wall, wallColor) == 3);
+    assert(map_detail_raster::drawWindows(surface, wall, wallColor) == 3);
     for (int y = 0; y < height; ++y) {
       for (int x = 0; x < width; ++x) {
         if (surface.row(y)[x] == shade)
@@ -150,7 +150,7 @@ void checkRouteOcclusion() {
       color.data(), opacity.data(), width, height, width, width};
   map_building_coverage::Mask<> mask({0, 0, width, height});
   mask.paintSpan(y, 12, 19, true);
-  map_design_replay::smoothRoute(surface, 4.f, float(y), 28.f, float(y),
+  map_detail_raster::smoothRoute(surface, 4.f, float(y), 28.f, float(y),
                                 14.f, blue, {mask.view(), 0});
   assert(opacity[y * width + 8] == 255 && color[y * width + 8] == blue);
   assert(opacity[y * width + 15] == 51 && color[y * width + 15] == blue);
@@ -160,7 +160,7 @@ void checkRouteOcclusion() {
   constexpr int shiftY = -3;
   constexpr int shiftedY = y + shiftY;
   surface.clearAlpha();
-  map_design_replay::smoothRoute(
+  map_detail_raster::smoothRoute(
       surface, 4.f, float(shiftedY), 28.f, float(shiftedY), 14.f, blue,
       {mask.view(), 0, shiftX, shiftY});
   assert(opacity[shiftedY * width + 14] == 255);
@@ -181,10 +181,10 @@ void checkRouteOcclusion() {
 
   std::array<uint8_t, width * height / 2> ink{};
   for (int segment = 0; segment < 2; ++segment)
-    map_design_replay::accumulateRouteInk(ink.data(), width, height, 4, y, 28, y, 14);
+    map_detail_raster::accumulateRouteInk(ink.data(), width, height, 4, y, 28, y, 14);
   const auto base = color;
   std::array<uint16_t, width * height> underlay{};
-  map_design_replay::compositeRouteInk(
+  map_detail_raster::compositeRouteInk(
       {color.data(), width, height, width}, ink.data(), blue, {mask.view()},
       [&](size_t index, uint16_t original) { underlay[index] = original; });
   for (int x : {15, 24, 25}) {

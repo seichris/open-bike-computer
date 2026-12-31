@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include "../../ble_navigation/map_profile_protocol.hpp"
+#include "../../renderer_tuning/map_visual_style.hpp"
+#include "mapTransform.hpp"
 
 namespace map_line_style {
 
@@ -24,12 +26,30 @@ constexpr bool isStreet(uint8_t typeId, uint16_t color, uint8_t width) {
   return majorRoad || localStreet;
 }
 
+// Solid strokes have no outline to separate paths from streets. Preserve
+// the narrower track and path classes when adjusting Balanced street widths.
+inline bool useClassWidth(map_visual_style::Style style, bool street,
+                          uint8_t typeId) {
+  if (street) return style.streetWidthsByClass();
+  return style.balancedStreets() &&
+         (map_profile_protocol::isTrackTypeId(typeId) ||
+          map_profile_protocol::isPathTypeId(typeId));
+}
+
+// Keep solid strokes in double precision until rounding. Narrowing first
+// can snap the same endpoint differently in adjacent raster cells.
+inline float projectedCoordinate(double value, map_visual_style::Style style,
+                                 bool street) {
+  if (street && style.outlinedStreets())
+    return static_cast<float>(value);
+  return static_cast<int16_t>(map_transform::quantizePixel(value));
+}
+
 constexpr uint16_t displayColor(uint8_t typeId, uint16_t color, uint8_t width,
-                                bool mapNavigationActive,
-                                uint16_t pathColor = kWhiteRgb565) {
+                                bool mapNavigationActive) {
   if (color == kRedPathRgb565 &&
       (typeId == 0 || map_profile_protocol::isPathTypeId(typeId)))
-    return pathColor;
+    return kWhiteRgb565;
   return mapNavigationActive && isStreet(typeId, color, width)
              ? kWhiteRgb565
              : color;

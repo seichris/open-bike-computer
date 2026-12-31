@@ -10,11 +10,7 @@
 #include "mapBuildingCoverage.hpp"
 #include "mapSurface.hpp"
 
-namespace map_design_replay {
-
-constexpr uint16_t rgb565(uint32_t rgb) {
-  return ((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x07e0) | ((rgb >> 3) & 0x001f);
-}
+namespace map_detail_raster {
 
 inline uint8_t strokeAlpha(float distanceSquared, float outer,
                            float innerSquared, float outerSquared) {
@@ -306,4 +302,4 @@ unsigned drawWindows(map_surface::Rgb565Surface surface, const Points &quad,
   return marks;
 }
 
-} // namespace map_design_replay
+} // namespace map_detail_raster

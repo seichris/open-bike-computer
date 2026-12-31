@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <new>
 
@@ -271,6 +272,26 @@ inline Surface wallSurfaceForEdge(double edgeX, double edgeY) {
   return edgeX > 0.0 ? Surface::WallLight : Surface::WallDark;
 }
 
+// Screen shades a wall by its slope on the screen, so it changes as the map
+// turns. Map lights every wall from one side of the map, so a wall keeps its
+// shade while the rider turns.
+enum class WallLighting : uint8_t { Screen, Map };
+
+// Light falls from the west-northwest, along (-2, 1) in map units (x east,
+// y north). `solidSide` is wallFacingSign(): positive when the building lies
+// to the left of the edge. Quarter-turn sectors around the light give the two
+// visible walls of a square corner different shades. They are off the compass
+// axes so that common street grids do not sit on a sector limit.
+inline Surface wallSurfaceForMapEdge(int32_t edgeX, int32_t edgeY,
+                                     int solidSide) {
+  const int32_t alongLight = edgeY - 2 * edgeX;
+  const int32_t towardLight = -2 * edgeY - edgeX;
+  if (std::abs(towardLight) <= std::abs(alongLight))
+    return Surface::WallMiddle;
+  return (towardLight > 0) == (solidSide > 0) ? Surface::WallLight
+                                              : Surface::WallDark;
+}
+
 // Older packs can carry either winding. Use ring orientation and the hole
 // bit together so we consistently keep the wall facing the camera.
 template <typename Ring>
@@ -432,7 +453,8 @@ bool renderSurfaces(const Building &building,
                     bool extrusionRequested, DrawSurface &&drawSurface,
                     SurfaceStats *stats = nullptr,
                     ShouldStop shouldStop = {},
-                    SurfaceWorkspace *workspace = nullptr) {
+                    SurfaceWorkspace *workspace = nullptr,
+                    WallLighting lighting = WallLighting::Screen) {
   const bool extrude = usesExtrusion(extrusionRequested, building.flags);
   const double minimumHeight =
       extrude ? building.minimumHeightDm / 10.0 : 0.0;
@@ -532,11 +554,22 @@ bool renderSurfaces(const Building &building,
             {map_transform::quantizePixel(start.x),
              map_transform::quantizePixel(start.topY)},
         };
-        const int shadeDirection = facing < 0 ? -1 : 1;
-        if (!drawSurface(
-                wallSurfaceForEdge(shadeDirection * horizontalSpan,
-                                   shadeDirection * (end.baseY - start.baseY)),
-                screenRing))
+        Surface surface;
+        if (lighting == WallLighting::Map) {
+          // Ring points are already in map units, so this needs no
+          // projection. A ring without a winding shows its near side.
+          const auto from = ring.points[index];
+          const auto to = ring.points[next];
+          surface = wallSurfaceForMapEdge(
+              int32_t(to.x) - from.x, int32_t(to.y) - from.y,
+              facing != 0 ? facing : (horizontalSpan < 0.0 ? -1 : 1));
+        } else {
+          const int shadeDirection = facing < 0 ? -1 : 1;
+          surface = wallSurfaceForEdge(
+              shadeDirection * horizontalSpan,
+              shadeDirection * (end.baseY - start.baseY));
+        }
+        if (!drawSurface(surface, screenRing))
           return false;
         if (stats != nullptr)
           ++stats->generatedWallFaces;
