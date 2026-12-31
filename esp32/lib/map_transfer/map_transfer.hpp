@@ -576,8 +576,10 @@ private:
   __attribute__((noinline)) InstallStatus recordContentsCheck(
       const InstalledMap &map, bool contentsProven) const;
   bool canReturnTo(const ActiveMapSelection &selection) const;
+  __attribute__((noinline)) InstallStatus readSelectionTarget(
+      const std::string &sessionId, InstalledMap &map, MapTargetMetadata &target) const;
   __attribute__((noinline)) InstallStatus switchToInstalledMap(
-      const InstalledMap &map, const MapManifest &manifest,
+      const InstalledMap &map, MapTargetMetadata &&target,
       ActiveMapSelection &selection) const;
   InstallStatus readCompleteMap(const std::string &sessionId, InstalledMap &map,
                                 MapManifest &manifest) const;
