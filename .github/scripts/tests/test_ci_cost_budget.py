@@ -35,55 +35,40 @@ class CiCostBudgetTests(unittest.TestCase):
             self.assertEqual(scopes.firmware_host_checks([path], selected=True), ['esp32-host-firmware-manifest-tests'])
             self.assertFalse(scopes.zone_contracts_required([path], ios=False, firmware_host=True))
 
-    def test_routine_firmware_changes_keep_three_builds_per_requested_board_and_the_epaper_pair(self):
-        for board in ('175', '206'):
-            full = components.select_firmware_targets(board)
-            for library in ('ble_navigation', 'map_transfer'):
-                paths = [f'esp32/lib/{library}/example.cpp', 'docs/change.md', '.github/scripts/tests/test_ci_scopes.py']
-                targets = scopes.firmware_targets(paths, full)
-                # Ordinary and plain lifecycle builds add no conditional arm here.
-                self.assertEqual(set(targets), {f'WAVESHARE_AMOLED_{board}_PRODUCTION', f'WAVESHARE_AMOLED_{board}_REMOTE_DEBUG',
-                                                f'WAVESHARE_AMOLED_{board}_POI_LIFECYCLE_QUALIFICATION', *EXPERIMENTAL})
-                self.assertFalse(scopes.firmware_renderer_required(paths))
-
-    def test_ci_recipe_edits_do_not_double_the_selected_hardware_matrix(self):
-        for board in ('175', '206', 'all'):
-            full = components.select_firmware_targets(board)
-            self.assertEqual(scopes.firmware_targets(['.github/workflows/ci.yml', 'tools/dev_check.py'], full), full + EXPERIMENTAL)
-        both_boards = scopes.board_firmware_targets(('175', '206'))
-        self.assertEqual(scopes.firmware_targets(['esp32/platformio.ini'], components.select_firmware_targets('175')), both_boards + EXPERIMENTAL + scopes.PWR_WAKE_TEST_TARGETS)
-        for other in ('.github/workflows/ci.yml', 'tools/dev_check.py', 'ios-app/BikeComputer/App.swift'):
-            targets = scopes.firmware_targets(['esp32/platformio.ini', other], components.select_firmware_targets('175'))
-            self.assertEqual(targets, both_boards + EXPERIMENTAL + scopes.PWR_WAKE_TEST_TARGETS)
-            targets = scopes.firmware_targets(['esp32/lib/panel/WAVESHARE_AMOLED_206.cpp', other], components.select_firmware_targets('175'))
-            self.assertEqual(targets[-4:], EXPERIMENTAL)
-            self.assertTrue(targets[:-4])
-            self.assertTrue(all('206' in target for target in targets[:-4]))
-
-    def test_epaper_adds_two_builds_unless_its_own_sources_change(self):
+    def test_recovery_pr_stays_within_five_175_profiles(self):
         full = components.select_firmware_targets('175')
-        for path in ('esp32/lib/ble_navigation/example.cpp', 'esp32/lib/storage/storage.cpp',
-                     'esp32/platformio.ini', '.github/workflows/ci.yml'):
-            targets = scopes.firmware_targets([path], full)
-            self.assertEqual(sum('EPAPER' in t for t in targets), 2, path)
-        # Its own sources build its whole matrix and no AMOLED image.
-        self.assertEqual(scopes.firmware_targets(['esp32/lib/epaper_display/epaper_display.cpp'], full),
-                         components.select_firmware_targets('397'))
+        paths = ['esp32/lib/ble_navigation/ble_navigation.cpp', 'esp32/lib/gui/src/mainScr.cpp',
+                 'esp32/lib/map_transfer/map_transfer.cpp', 'esp32/lib/map_transfer_http/map_transfer_http.cpp',
+                 'esp32/tools/tests/test_map_transfer.cpp', 'esp32/tools/tests/test_firmware_runtime_boundaries.py',
+                 'docs/ble-protocol.md']
+        self.assertEqual(scopes.firmware_targets(paths, full), full)
+        self.assertTrue(scopes.zone_contracts_required(paths, ios=False, firmware_host=True))
+        self.assertTrue(scopes.firmware_renderer_required(paths))
+        self.assertEqual(scopes.firmware_targets(paths[4:], full), ())
+        self.assertFalse(components.classify_paths(paths[4:])['firmware_build'])
+        for source in (paths[0], paths[2]):
+            selected = scopes.firmware_targets([source], full)
+            self.assertEqual(selected, (full[0], full[1], full[2], full[4]))
+            self.assertEqual(scopes.firmware_targets([source, *paths[4:]], full), selected)
+            self.assertFalse(scopes.firmware_renderer_required([source, *paths[4:]]))
+        self.assertEqual(scopes.firmware_targets(['esp32/lib/time_format/time.cpp'], full), (full[0], full[2]))
 
-    def test_gnss_variant_adds_two_builds_unless_its_board_file_changes(self):
+    def test_shared_and_direct_hardware_preserve_family_specific_checks(self):
         full = components.select_firmware_targets('175')
-        for path in ('esp32/lib/ble_navigation/example.cpp', 'esp32/lib/position_source/gnss_receiver.cpp',
-                     'esp32/platformio.ini', '.github/workflows/ci.yml'):
-            targets = scopes.firmware_targets([path], full)
-            self.assertEqual(tuple(t for t in targets if 'GNSS' in t and not t.endswith('_PWR_WAKE_TEST')), GNSS_PAIR, path)
-        # Its board file builds its whole matrix and no other image.
-        self.assertEqual(scopes.firmware_targets(['esp32/lib/board/boards/waveshare_amoled_175_gnss.hpp'], full),
-                         components.select_firmware_targets('175_gnss') + ('WAVESHARE_AMOLED_175_GNSS_PWR_WAKE_TEST',))
-        # 206-named sources alone add neither experimental pair.
-        self.assertFalse(any('GNSS' in t or 'EPAPER' in t
-                             for t in scopes.firmware_targets(['esp32/lib/panel/WAVESHARE_AMOLED_206.cpp'], full)))
-        # Manual, release and core-warm requests keep exactly their matrix.
-        self.assertNotIn('WAVESHARE_AMOLED_175_GNSS', components.select_firmware_targets('all'))
+        supported = components.select_firmware_targets('all')
+        self.assertEqual(scopes.firmware_targets(['esp32/platformio.ini'], full),
+                         supported + EXPERIMENTAL + scopes.PWR_WAKE_TEST_TARGETS)
+        self.assertEqual(scopes.firmware_targets(['.github/workflows/ci.yml'], full), full + EXPERIMENTAL)
+        panel = 'esp32/lib/panel/WAVESHARE_AMOLED_175.cpp'  # shared with 206
+        self.assertEqual(scopes.firmware_targets([panel], full), supported + EXPERIMENTAL + (
+            'WAVESHARE_AMOLED_175_DISPLAY_TEST', 'WAVESHARE_AMOLED_206_DISPLAY_TEST'))
+        for source in ('esp32/lib/maps/src/mapCameraAmoled.cpp', 'esp32/lib/gui/src/rideStatsAmoled.cpp'):
+            self.assertTrue(set(supported) <= set(scopes.firmware_targets([source], full)))
+        for library in ('ble_navigation', 'storage', 'gui', 'map_transfer'):
+            self.assertLessEqual(set(scopes.firmware_targets([f'esp32/lib/{library}/file.cpp'], full)), set(full))
+        receiver = scopes.firmware_targets(['esp32/lib/position_source/gnss_receiver.cpp'], full)
+        self.assertTrue(set(components.select_firmware_targets('175_gnss')) <= set(receiver))
+        self.assertNotIn('WAVESHARE_AMOLED_206', receiver)
 
     def test_mixed_board_specific_changes_build_only_the_affected_boards(self):
         paths = {
@@ -95,9 +80,40 @@ class CiCostBudgetTests(unittest.TestCase):
             with self.subTest(boards=boards):
                 inputs = [paths[b] for b in boards] + ['docs/example.md']
                 expected = [t for b in boards for t in components.select_firmware_targets(b)]
+                if '206' in boards:
+                    expected.append('WAVESHARE_AMOLED_206_DISPLAY_TEST')
                 if '175_gnss' in boards:
                     expected.append('WAVESHARE_AMOLED_175_GNSS_PWR_WAKE_TEST')
                 self.assertCountEqual(scopes.firmware_targets(inputs, components.select_firmware_targets('175')), expected)
+
+    def test_mixed_component_inputs_do_not_expand_other_matrices(self):
+        def select(paths):
+            output = io.StringIO()
+            with patch('sys.argv', ['changed_components.py', '--event', 'pull_request']), \
+                    patch.object(components, 'changed_paths', return_value=paths), contextlib.redirect_stdout(output):
+                components.main()
+            return dict(line.split('=', 1) for line in output.getvalue().splitlines())
+
+        paths = ['map-platform/catalog/src/index.ts', 'map-platform/deploy/compose.yaml',
+                 'esp32/lib/ble_navigation/ble_navigation.cpp', 'esp32/tools/tests/test_ble.cpp',
+                 'ios-app/BikeComputerTests/WorldRadioTests.swift', 'docs/note.md']
+        mixed = select(paths)
+        self.assertEqual(mixed['firmware_targets'], select([paths[2]])['firmware_targets'])
+        self.assertEqual(mixed['ios_shards'], select([paths[4]])['ios_shards'])
+        self.assertEqual([k for k in scopes.MAP_SCOPES if mixed[k] == 'true'], ['map_catalog', 'map_deploy'])
+        self.assertEqual(mixed['renderer_target'], '')
+        self.assertEqual(select(['esp32/platformio.ini'])['renderer_target'], 'WAVESHARE_AMOLED_175_REMOTE_DEBUG')
+        self.assertEqual(select([scopes.RENDER_TEST])['renderer_target'], 'WAVESHARE_AMOLED_175_REMOTE_DEBUG')
+
+    def test_ios_shards_are_an_exact_partition(self):
+        checks = scopes.ios_scopes(None, native=True, selected=True)['ios_checks']
+        groups = scopes.ios_shards(checks)
+        self.assertEqual([s['id'] for s in groups], ['map', 'presentation', 'contracts'])
+        self.assertTrue(all(s['checks'] for s in groups))
+        self.assertCountEqual([c for s in groups for c in s['checks']], checks)
+        self.assertEqual(scopes.ios_shards([]), [])
+        self.assertEqual(scopes.ios_shards(['ios-navigation-workout']),
+                         [{'id': 'contracts', 'checks': ['ios-navigation-workout']}])
 
     def test_unmapped_input_stops_cli_without_product_selection_outputs(self):
         output, errors = io.StringIO(), io.StringIO()

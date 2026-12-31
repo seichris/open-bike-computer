@@ -72,10 +72,10 @@ def firmware_host_checks(paths, *, selected):
 
 
 def firmware_renderer_required(paths):
-    # BLE and transfer-only edits do not change the rider-badge rasterizer.
-    inputs = product_inputs(paths)
-    return not inputs or any(not p.startswith(('esp32/lib/ble_navigation/',
-        'esp32/lib/map_transfer/', 'esp32/lib/device_transfer/')) for p in inputs)
+    return not paths or any(not p.startswith('esp32/lib/') or
+        p.split('/')[2] in HARDWARE_LIBS | {'gui', 'maps', 'device_debug', 'images',
+            'social_riders', 'renderer_tuning', 'renderer_diagnostics'}
+        for p in firmware_inputs(paths))
 
 
 def zone_contracts_required(paths, *, ios, firmware_host):
@@ -84,22 +84,30 @@ def zone_contracts_required(paths, *, ios, firmware_host):
     narrow = shared_fast_checks(paths)
     # The zone fixture has Swift and both-board wire/display consumers. The
     # release-history and boot-evidence Python tools have none of those inputs.
-    return narrow is None or 'ios-navigation-workout' in narrow
+    if narrow is not None:
+        return 'ios-navigation-workout' in narrow
+    # Retain conservative coverage for new UI, device and protocol consumers.
+    return not paths or any(not p.startswith(('esp32/lib/map_transfer/', 'esp32/lib/map_transfer_http/',
+        'esp32/lib/storage/', 'esp32/lib/firmware_update/', 'esp32/lib/position_source/',
+        'esp32/lib/maps/', 'esp32/lib/device_transfer/', 'map-platform/'))
+        for p in product_inputs(paths))
 
 
 def map_scopes(paths, *, selected):
     result = dict.fromkeys(MAP_SCOPES, False)
     if not selected:
         return result
-    if paths and set(paths) <= COMPOSE_LOCKS:
-        result['map_deploy'] = True
-    elif paths and set(paths) <= NATIVE_READER_INPUTS:
-        result['map_readers'] = True
-    elif paths and all(p.startswith('map-platform/catalog/') for p in paths):
-        result['map_catalog'] = True
-    else:
-        # Backend/config/workflow changes can affect every deployed consumer.
-        result = dict.fromkeys(MAP_SCOPES, True)
+    if not paths:
+        return dict.fromkeys(MAP_SCOPES, True)
+    for path in paths:
+        if path in COMPOSE_LOCKS:
+            result['map_deploy'] = True
+        elif path in NATIVE_READER_INPUTS:
+            result['map_readers'] = True
+        elif path.startswith('map-platform/catalog/'):
+            result['map_catalog'] = True
+        else:
+            return dict.fromkeys(MAP_SCOPES, True)
     return result
 
 
@@ -141,9 +149,7 @@ def gnss_firmware_targets(suffixes=GNSS_PROFILE_SUFFIXES):
 
 
 def is_gnss_variant_path(path):
-    # Only the variant's board file names it. The receiver implementation in
-    # lib/position_source compiles into every image (as stubs elsewhere), so
-    # it routes like shared firmware, not like a variant-only source.
+    # Receiver code also compiles as stubs in the primary image.
     return path.startswith('esp32/') and '175_gnss' in path.lower()
 
 
@@ -171,82 +177,131 @@ def pwr_wake_test_targets(inputs):
             boards.add("175_GNSS")
         elif "206" in path:
             boards.add("206")
+        elif "175" in path:
+            boards.add("175")
+            if "175_common" in path:
+                boards.add("175_GNSS")
         else:
             boards.update(PWR_WAKE_TEST_BOARDS)
     return tuple(target for board, target in zip(PWR_WAKE_TEST_BOARDS, PWR_WAKE_TEST_TARGETS)
                  if board in boards)
 
 
-def firmware_targets(paths, full_targets):
-    """Automatic pull-request and merge-group firmware selection.
+# Both ordinary and production are required even if a diagnostic profile
+# happens to cover the same preprocessor arms today.
+BASE = {'', '_PRODUCTION'}
+DEBUG = '_REMOTE_DEBUG'
+LIFECYCLE = '_LIFECYCLE_QUALIFICATION'
+POI = '_POI_LIFECYCLE_QUALIFICATION'
+PROFILE_EXTRAS = {
+    'ble_navigation': {DEBUG, POI},
+    'map_transfer': {DEBUG, POI},
+    'map_transfer_http': {DEBUG, LIFECYCLE, POI},
+    'device_transfer': {LIFECYCLE, POI},
+    'firmware_update': {LIFECYCLE, DEBUG},
+    'firmware_maintenance': {LIFECYCLE},
+    'storage': {LIFECYCLE, POI},
+    'device_debug': {DEBUG, LIFECYCLE, POI},
+    'maps': {DEBUG, LIFECYCLE, POI},
+    'gui': {DEBUG, LIFECYCLE, POI},
+    'world_radio': {DEBUG, LIFECYCLE, POI},
+    'social_riders': {DEBUG},
+    'renderer_tuning': {DEBUG},
+    'renderer_diagnostics': {DEBUG},
+    'ride_diagnostics': {DEBUG},
+    'position_source': {DEBUG},
+    'apple_media': set(), 'battery': set(), 'gps': set(), 'i18n': set(),
+    'local_time': set(), 'ride_automation': set(), 'route_elevation': set(),
+    'time_format': set(), 'utils': set(),
+}
+HARDWARE_LIBS = {'board', 'board_input', 'board_startup', 'waveshare_board', 'panel',
+                 'power', 'power_management', 'power_metrics', 'display', 'display_power',
+                 'tft', 'lvgl', 'bicino_style'}
+# These shared implementations contain 2.06-specific branches.
+SHARED_LAYOUTS = {'rideStatsAmoled.cpp', 'mapSchedulerAmoled.cpp', 'mapCameraAmoled.cpp',
+                  'ride_automation_runtime.cpp'}
+RENDER_TEST = 'esp32/tools/tests/test_social_riders_render.cpp'
 
-    Manual, release and core-warm runs pass no paths and keep exactly the
-    requested matrix. Automatic selection also builds the experimental e-paper
-    board, which no release ships, whenever a change can reach its image.
-    """
+
+def firmware_inputs(paths):
+    return [p for p in product_inputs(paths) if p == RENDER_TEST or not p.startswith(
+        ('esp32/tools/tests/', 'ios-app/', 'map-platform/', 'tools/tests/'))]
+
+
+def diagnostic_targets(inputs):
+    """Compile the affected experiments on PRs, independently of release selection."""
+    targets = set()
+    for path in inputs:
+        if is_epaper_path(path) or is_gnss_variant_path(path):
+            continue
+        profiles = set()
+        if path.startswith(('esp32/lib/panel/', 'esp32/lib/display_power/', 'esp32/lib/board_startup/')):
+            profiles.add('DISPLAY_TEST')
+        if path.startswith(('esp32/lib/power_metrics/', 'esp32/lib/power_management/', 'esp32/lib/power/')):
+            profiles.update(('POWER_METRICS', 'LIGHT_SLEEP'))
+        if path == 'esp32/lib/maps/src/maps.cpp':
+            profiles.add('MAPIO_DIAGNOSTICS')
+        if path.startswith('esp32/lib/board/boards/'):
+            profiles.update(('DISPLAY_TEST', 'POWER_METRICS', 'LIGHT_SLEEP'))
+        boards = ('206',) if '206' in path else ('175',) if '175' in path and '/panel/' not in path else ('175', '206')
+        targets.update(f'WAVESHARE_AMOLED_{b}_{p}' for b in boards for p in profiles)
+    return tuple(sorted(targets))
+
+
+def firmware_targets(paths, full_targets):
+    """Union independent path requirements. Explicit hardware requests stay exact."""
     if not paths:
         return full_targets
-    inputs = product_inputs(paths)
-    epaper = [p for p in inputs if is_epaper_path(p)]
-    gnss = [p for p in inputs if is_gnss_variant_path(p)]
-    regular_inputs = [p for p in inputs if p not in epaper and p not in gnss]
-    # A diff confined to experimental boards needs only those boards' matrices.
-    amoled = amoled_firmware_targets(regular_inputs, full_targets) if regular_inputs or not inputs else ()
-    shared = any(not (p.startswith('esp32/') and '206' in p) for p in regular_inputs)
-    if epaper:
-        added = epaper_firmware_targets()
-    elif shared:
-        # Shared firmware, build and CI inputs; 206-named sources never reach it.
-        added = epaper_firmware_targets(EPAPER_SHARED_SUFFIXES)
-    else:
-        added = ()
-    if gnss:
-        added += gnss_firmware_targets()
-    elif shared:
-        added += gnss_firmware_targets(GNSS_SHARED_SUFFIXES)
-    added += pwr_wake_test_targets(inputs)
-    return amoled + tuple(t for t in added if t not in amoled)
-
-
-def amoled_firmware_targets(paths, full_targets):
-    paths = product_inputs(paths)
-    relevant = [p for p in paths if p.startswith('esp32/')]
-    if not relevant:
-        return full_targets
-    if all('206' in p for p in relevant):
-        return board_firmware_targets(('206',))
-    # Never let a second library edit drop a board that needs all its
-    # profiles. Experimental-only paths were separated by firmware_targets.
-    board_inputs = ('esp32/lib/board/', 'esp32/lib/board_startup/',
-                    'esp32/lib/waveshare_board/', 'esp32/lib/panel/',
-                    'esp32/lib/power/', 'esp32/lib/display/')
-    if any('206' in path or not path.startswith('esp32/lib/') or
-           path.startswith(board_inputs) for path in relevant):
-        return board_firmware_targets(('175', '206'))
-    if len(relevant) != len(paths):
-        # CI/runner inputs exercise the requested hardware family. Resolve
-        # board/runtime changes first so a mixed diff cannot hide their board.
-        return full_targets
-    production_libraries = ('map_transfer', 'device_transfer', 'ble_navigation', 'maps', 'gui', 'device_debug', 'world_radio')
-    if any(p.split('/')[2] not in production_libraries for p in relevant):
-        return full_targets
-    profiles = {'_PRODUCTION'}
-    for path in relevant:
-        if path.startswith(('esp32/lib/ble_navigation/', 'esp32/lib/map_transfer/')):
-            # Remote-debug inherits ordinary diagnostics and adds debug/trust
-            # branches; production exercises their disabled branches. The POI
-            # budget profile is the only diagnostics-off, production-slot image of
-            # their nearby-POI code. Neither library contains the lifecycle-only
-            # adapter implementation.
-            profiles.update(('_REMOTE_DEBUG', '_POI_LIFECYCLE_QUALIFICATION'))
+    inputs = firmware_inputs(paths)
+    selected = set()
+    requested = [b for b in ('175', '206') if f'WAVESHARE_AMOLED_{b}' in full_targets]
+    for path in inputs:
+        if is_epaper_path(path):
+            selected.update(epaper_firmware_targets())
+            continue
+        if is_gnss_variant_path(path):
+            selected.update(gnss_firmware_targets())
+            continue
+        if path.startswith('esp32/') and re.search(r'(?<![0-9])206(?![0-9])', path):
+            selected.update(board_firmware_targets(('206',)))
+            continue
+        if path.startswith('esp32/lib/board/boards/') and '175' in path:
+            selected.update(board_firmware_targets(('175',)))
+            if '175_common' in path:
+                selected.update(gnss_firmware_targets(GNSS_SHARED_SUFFIXES))
+            continue
+        if path == RENDER_TEST or path.startswith(('tools/ride_stats_preview/',
+                'tools/generate_ride_stats_preview.py', 'esp32/tools/run_social_riders_render_test.py')):
+            selected.add('WAVESHARE_AMOLED_175_REMOTE_DEBUG')
+            continue
+        library = path.split('/')[2] if path.startswith('esp32/lib/') else None
+        if library == 'position_source':
+            selected.update(gnss_firmware_targets())
+        if library in HARDWARE_LIBS or (path.startswith('esp32/') and library is None):
+            selected.update(board_firmware_targets(('175', '206')))
+            selected.update(epaper_firmware_targets(EPAPER_SHARED_SUFFIXES))
+            selected.update(gnss_firmware_targets(GNSS_SHARED_SUFFIXES))
+        elif library is None:
+            # CI and development tooling exercise all four build recipes.
+            selected.update(full_targets)
+            selected.update(epaper_firmware_targets(EPAPER_SHARED_SUFFIXES))
+            selected.update(gnss_firmware_targets(GNSS_SHARED_SUFFIXES))
         else:
-            profiles.update(('_LIFECYCLE_QUALIFICATION', '_POI_LIFECYCLE_QUALIFICATION'))
-            if path.startswith(('esp32/lib/device_debug/', 'esp32/lib/gui/', 'esp32/lib/maps/')):
-                profiles.add('_REMOTE_DEBUG')
-            if path.startswith(('esp32/lib/world_radio/', 'esp32/lib/gui/')):
-                profiles.update(('', '_REMOTE_DEBUG'))
-    # Match exact suffixes: '_LIFECYCLE_QUALIFICATION' is also a POI suffix tail.
-    return tuple(t for t in full_targets if re.fullmatch(r'WAVESHARE_AMOLED_\d{3}(.*)', t)[1] in profiles)
+            if Path(path).name in SHARED_LAYOUTS or 'layout' in path.lower():
+                selected.update(board_firmware_targets(('206',)))
+            profiles = BASE | PROFILE_EXTRAS.get(library, set(FIRMWARE_PROFILE_SUFFIXES))
+            selected.update(f'WAVESHARE_AMOLED_{b}{suffix}' for b in requested for suffix in profiles)
+    ordered = board_firmware_targets(('175', '206')) + epaper_firmware_targets() + gnss_firmware_targets()
+    return tuple(t for t in ordered if t in selected) + pwr_wake_test_targets(inputs) + diagnostic_targets(inputs)
+
+
+def ios_shards(checks):
+    """Keep the two long Swift suites off each other's critical path."""
+    groups = {'map': [], 'presentation': [], 'contracts': []}
+    for check in checks:
+        group = {'ios-navigation-map': 'map', 'ios-navigation-presentation': 'presentation'}.get(check, 'contracts')
+        groups[group].append(check)
+    return [{'id': key, 'checks': values} for key, values in groups.items() if values]
 
 
 def ios_scopes(paths, *, native, selected):

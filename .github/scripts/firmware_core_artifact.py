@@ -2,7 +2,7 @@
 
 The Actions cache is scoped to a branch and capped per repository, so cores
 built on pull requests never warm other pull requests and five 1.75-inch cores
-do not fit the cap. Workflow artifacts have neither limit. The firmware scope
+do not fit the cap. Workflow artifacts have neither limit. The dedicated warmer
 on ``main`` publishes each verified core entry as an artifact; a pull request
 whose cache misses restores that entry before building. Only artifacts that a
 run of this repository's own ``main`` branch uploaded are consumed, and

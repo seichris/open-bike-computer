@@ -72,6 +72,7 @@ FIRMWARE_WORKFLOW_PATHS = {
     ".github/workflows/workout-zone-contracts.yml",
     ".github/workflows/firmware-cache-qualification.yml",
     ".github/workflows/firmware-core-warm.yml",
+    ".github/scripts/firmware_core_warm.py",
     ".github/workflows/firmware-release-candidate.yml",
     ".github/workflows/firmware-release.yml",
     ".github/workflows/firmware-runtime-performance.yml",
@@ -175,6 +176,7 @@ IOS_FAST_ONLY_PATHS = {
     "tools/development/swift-sources.json", "tools/development/swift_compile.py",
     "tools/replay_scenario.py", "ios-app/tests/scenario-replay/main.swift",
     "ios-app/scripts/run-cycling-sensor-observation-tests.sh",
+    "ios-app/scripts/run-navigation-tests.sh",
 }
 IOS_FAST_ONLY_PREFIXES = ("protocol/scenarios/", "ios-app/scripts/tests/", "ios-app/tests/scenario-replay/")
 
@@ -538,6 +540,7 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
+        affected = None
         paths = None
         selected = select_scope(args.scope)
         native_ios = selected["ios"] if selected is not None else False
@@ -549,20 +552,33 @@ def main() -> int:
     except (subprocess.CalledProcessError, ValueError) as error:
         parser.error(str(error))
 
-    for component in COMPONENTS:
-        value = "true" if selected[component] else "false"
-        print(f"{component}={value}")
-    firmware_targets = json.dumps(
-        ci_scopes.firmware_targets(paths, select_firmware_targets(args.firmware_hardware)),
-        separators=(",", ":"),
-    )
-    print(f"firmware_targets={firmware_targets}")
-    print(f"ios_native={'true' if native_ios else 'false'}")
-    details = {**ci_scopes.map_scopes(paths, selected=selected["map_backend"]),
-               **ci_scopes.ios_scopes(paths, native=native_ios, selected=selected["ios"]),
-               'firmware_host_checks': ci_scopes.firmware_host_checks(paths, selected=selected['firmware_host']),
-               'firmware_renderer': ci_scopes.firmware_renderer_required(paths),
+    # A host test, README or unrelated platform in the same diff must not
+    # broaden another component. Preserve None for explicit/manual scopes.
+    def inputs_for(component):
+        if not paths:
+            return None
+        return [p for p in paths if _classify_known_paths([p], registry_components=affected)[component]]
+
+    build_paths = inputs_for('firmware_build')
+    targets = ()
+    renderer = ''
+    if selected['firmware_build']:
+        targets = ci_scopes.firmware_targets(build_paths, select_firmware_targets(args.firmware_hardware))
+        if not targets:
+            parser.error('selected firmware build component has no targets')
+        if ci_scopes.firmware_renderer_required(build_paths):
+            renderer = next((t for t in targets if t.endswith('_REMOTE_DEBUG')), '')
+
+    details = {**selected, 'firmware_targets': targets, 'ios_native': native_ios,
+               **ci_scopes.map_scopes(inputs_for('map_backend'), selected=selected["map_backend"]),
+               **ci_scopes.ios_scopes(inputs_for('ios'), native=native_ios, selected=selected["ios"]),
+               'firmware_host_checks': ci_scopes.firmware_host_checks(inputs_for('firmware_host'), selected=selected['firmware_host']),
+               'firmware_renderer': bool(renderer),
                'zone_contracts': ci_scopes.zone_contracts_required(paths, ios=selected['ios'], firmware_host=selected['firmware_host'])}
+    details['ios_shards'] = ci_scopes.ios_shards(details['ios_checks'])
+    if selected['ios'] and not details['ios_shards']:
+        parser.error('selected iOS component has no checks')
+    print(f'renderer_target={renderer}')
     for key, value in details.items():
         print(f"{key}={json.dumps(value, separators=(',', ':'))}")
     return 0

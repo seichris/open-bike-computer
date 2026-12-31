@@ -160,26 +160,53 @@ needed. Empty diffs run full coverage. Deletions and renames retain old/new path
 | Only production/development Compose locks | Deployment policy, all compatibility images, Compose and referenced-image digest/provenance checks; no backend rebuild, catalog, PostgreSQL or native readers |
 | Only catalog | Catalog typecheck/tests and both environment dry-runs |
 | Other map source/shared config | Full map consumers, plus OSM when its inputs change |
-| Known Swift helper sources | Matching navigation map/sensor/workout/radio groups using the shared source registry; other host contracts remain |
+| Known Swift helper sources | Matching navigation map/presentation/sensor/workout/radio groups using the shared source registry; other host contracts remain |
 | Unknown Swift source or script/registry/config | Full helper suite |
 | Unclassified tooling, protocol or CI input | Selection fails before product jobs; add an explicit consumer mapping. Development/CI unit tests and Markdown remain exempt |
 | Workout-zone fixture | One Swift workout helper and both-board zone contracts; no firmware images, native apps/simulators, backend or OSM |
 | Firmware release history / boot-acceptance verifier | Existing Python manifest/tool tests only; no native host dependency installation or unrelated zone contracts |
 | iOS application source | Fresh Debug app/container evidence; dedicated simulators only for their production/test/shared dependencies |
 | iOS build/distribution/project/identity inputs or full manual/release | Debug and Release containers plus relevant simulator contracts |
-| Production firmware libraries | Production, lifecycle and the POI lifecycle budget image, with extra ordinary/debug profiles for their conditional features |
-| BLE navigation or map-transfer libraries | Production, remote-debug and the POI lifecycle budget image (3 builds per selected board, plus the e-paper pair); the plain lifecycle and ordinary profiles add no branch there. A preprocessor coverage test checks all five regular profiles on both boards and rejects uncovered ordinary/lifecycle-only branches. Remote-debug also compiles nearby-POI code, but only the POI image builds it diagnostics-off in the 3 MiB production slot |
-| Firmware board/runtime/build configuration | Every regular profile for both boards; board-specific 206 files retain 206 selection |
-| CI/shared-runner configuration | Every regular profile for the requested board family (175 by default); full manual/release requests still select both families |
-| Experimental e-paper board (automatic runs only) | Any firmware, build or CI input that can reach its image adds `WAVESHARE_EPAPER_397` and `_PRODUCTION`: diagnostics on and off, and both partition layouts including the 3 MiB production slot. E-paper-named sources alone select all six e-paper profiles and no AMOLED image; 206-named sources alone add none. A coverage test checks this pair against all six e-paper profiles in the BLE and map-transfer libraries, and keeps every e-paper-named translation unit and include behind its board guard. Manual, core-warm and release requests keep exactly their matrix, so `all` and release CI stay AMOLED-only |
-| Experimental GNSS 1.75 variant (automatic runs only) | Any firmware, build or CI input that can reach its image adds `WAVESHARE_AMOLED_175_GNSS` and `_PRODUCTION`, diagnostics on and off in both partition layouts; the variant's board file alone selects its three profiles and no other image; 206-named sources alone add none. The receiver implementation in `lib/position_source` compiles into every image (as stubs where no receiver is fitted), so it routes like shared firmware. Manual selector `175_gnss` builds all three; `all`, release and core-warm requests stay AMOLED-only |
+| Firmware sources | Default to ordinary and production 1.75. Add remote-debug for BLE, renderer and debug paths, lifecycle for activation and storage, and the production-slot POI budget profile for nearby-POI and transfer paths. Unmapped libraries get all five primary profiles. Host tests alone need no image except the pinned LVGL renderer. |
+| BLE navigation and map transfer | Ordinary, production, remote-debug and POI lifecycle. The preprocessor test checks conditional arms, including the reduced experimental pair on shared hardware changes. Map transfer HTTP and GUI also need the plain lifecycle adapter. |
+| Direct board or shared hardware | Direct 2.06, GNSS and e-paper changes exercise their own families. Shared panel, power, board, partition and compiler inputs exercise both AMOLED families plus ordinary and production experimental profiles. Shared layouts include 2.06. Receiver code also tests the 1.75 stub. Include affected display, power, sleep, map I/O and wake experiments. |
+| CI/shared runner | All five requested profiles (default 1.75) and both experimental pairs. Full manual and release selections retain their explicit targets. |
+| Mixed changes | Union affected consumers. A host test alongside a firmware edit adds no extra boards. Compose, catalog and native reader changes can combine without a backend rebuild. |
+
+### When workflows run
+
+- Every PR and merge candidate uses component selection and the strict aggregate gate. Drafts run fast jobs. Ready-for-review runs include selected heavy builds. Keep both AMOLED zone contracts for BLE, device UI and workout changes.
+- Fast Swift checks run in up to three independent jobs for map operations, presentation and remaining contracts. Each job uses the usual signed-result verifier and uploads distinct evidence. A missing or mismatched receipt runs the check on the hosted runner.
+- Monday at 03:17 UTC, diagnostics compare against the previous successful scheduled main run. At 04:23 UTC the [core warmer](firmware-build-caching.md) qualifies both supported families when inputs changed and refreshes the primary cores on quiet weeks.
+- Use manual cache qualification and runtime performance for cache or toolchain migrations. Refresh and publish runtime candidates through the existing separate review steps. Speaker builds remain manual.
+- Release tags retain full CI, diagnostics and production artifact verification. Publication, signing and approval rules are unchanged. Map images build on relevant main pushes or manual requests. The deployment workflow still compares the complete push for lock changes.
+
+### Firmware replay evidence
+
+For risky UI, BLE, recovery or navigation changes, record a 1.75 replay in the PR.
+Run the matching scenarios in a local esp32sim checkout with the ROM and card
+fixtures provisioned. The following opt-in smoke run uses the ordinary build from
+the current worktree and a read-only card fixture. The simulator revision used
+for the recovery suite was `0991fd62caa2a6a7903e242dd95ca8082d8f4e7c`.
+
+```sh
+tools/dev-env python3 "$ESP32SIM/tools/bicino.py" run --seconds 8 \
+  --firmware-dir "$PWD/esp32/.pio/build/WAVESHARE_AMOLED_175" \
+  --sd-image "$ESP32SIM/.local/bicino/sd/golden-gate-t3.img"
+```
+
+Check the firmware source commit and binary SHA-256 in `result.json` against
+the candidate. Record the simulator revision, fixture identity, scenario outcomes
+and remaining hardware checks. Boot alone does not test recovery or navigation.
+Keep the replay opt-in until hosted runners have reproducible inputs and timing.
 
 Ordinary source-only PRs no longer prove Release compilation. Before release, use
 full CI; the release candidate always requests all components and both board families.
 Local `--suite ios --level full` still builds both configurations by default. Explicit
 `BICINO_IOS_CONFIGURATIONS=Debug` is a Debug-only result, never Release evidence.
-The navigation umbrella script without arguments still runs every assertion; its
-`map`, `sensors`, `workout`, and `radio` arguments select the same registry-backed groups.
+The navigation umbrella script without arguments still runs every assertion; the
+`map` argument still runs both `map-core` and `presentation`. The `sensors`,
+`workout` and `radio` groups are unchanged.
 
 Promotion dispatch first checks for an eligible existing CI run at the current head;
 branch movement aborts selection. The protected partial gate still requires the exact
@@ -188,7 +215,7 @@ relaxed. Unknown product sources keep their component fallback; unmapped shared 
 
 The host job validates its nonempty check-ID selection before executing named registry steps. A missing/failed selected job still fails the aggregate gate. The rider-badge renderer runs for potentially rendering-related changes; BLE/transfer-only edits skip that unrelated benchmark. Documentation and CI unit-test edits accompanying firmware do not expand the hardware matrix. Lifecycle adapters under `firmware_update` and `map_transfer_http`, shared board/build inputs, and explicit manual/release scopes retain broader qualification. The preprocessor guard establishes source-branch coverage, not linking, runtime equivalence or physical acceptance.
 
-Compare total runner-minutes as well as wall time on the next 5–10 natural PR runs by scope/cache state. The e-paper pair adds two parallel builds to firmware PRs; cold e-paper builds took 11–17 minutes, like cold AMOLED builds. Tighten routing if a
+Compare total runner-minutes as well as wall time on the next 5–10 natural PR runs by scope/cache state. Tighten routing if a
 full/manual/release lane finds an omitted relevant failure. Revert the selector and
 workflow changes to restore the broad policy; do not raise runner resource limits.
 

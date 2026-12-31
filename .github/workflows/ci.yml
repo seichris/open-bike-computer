@@ -65,7 +65,7 @@ jobs:
       firmware_host: ${{ steps.components.outputs.firmware_host }}
       firmware_targets: ${{ steps.components.outputs.firmware_targets }}
       firmware_host_checks: ${{ steps.components.outputs.firmware_host_checks }}
-      firmware_renderer: ${{ steps.components.outputs.firmware_renderer }}
+      renderer_target: ${{ steps.components.outputs.renderer_target }}
       zone_contracts: ${{ steps.components.outputs.zone_contracts }}
       heavy_ci: ${{ steps.policy.outputs.heavy_ci }}
       ios: ${{ steps.components.outputs.ios }}
@@ -77,7 +77,7 @@ jobs:
       map_social: ${{ steps.components.outputs.map_social }}
       map_readers: ${{ steps.components.outputs.map_readers }}
       map_deploy: ${{ steps.components.outputs.map_deploy }}
-      ios_checks: ${{ steps.components.outputs.ios_checks }}
+      ios_shards: ${{ steps.components.outputs.ios_shards }}
       ios_simulator: ${{ steps.components.outputs.ios_simulator }}
       ios_release: ${{ steps.components.outputs.ios_release }}
     steps:
@@ -223,27 +223,8 @@ jobs:
         env:
           BUILD_ENVIRONMENT: ${{ matrix.target }}
         run: python3 .github/scripts/firmware_core_artifact.py identity --project esp32 --environment "$BUILD_ENVIRONMENT" >> "$GITHUB_OUTPUT"
-      - name: Pack the verified core entry for pull requests
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.core-artifact-fresh != 'true'
-        working-directory: ${{ github.workspace }}
-        env:
-          BUILD_ENVIRONMENT: ${{ matrix.target }}
-          CORE_INPUT_KEY: ${{ steps.core_identity.outputs.core-input-key }}
-        run: |
-          python3 .github/scripts/firmware_core_artifact.py pack \
-            --root "${OPEN_BIKE_FIRMWARE_BUILD_CACHE}/cores-v1/${BUILD_ENVIRONMENT}" \
-            --key "${CORE_INPUT_KEY}" --output "${RUNNER_TEMP}/firmware-core-entry.tar"
-      - name: Publish the verified core entry for pull requests
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.core-artifact-fresh != 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ steps.cache.outputs.core-artifact-name }}
-          path: ${{ runner.temp }}/firmware-core-entry.tar
-          compression-level: 0
-          retention-days: 14
-          if-no-files-found: error
       - name: Stress eight rider badges with the pinned LVGL renderer
-        if: contains(matrix.target, '_REMOTE_DEBUG') && needs.changes.outputs.firmware_renderer != 'false'
+        if: matrix.target == needs.changes.outputs.renderer_target
         env:
           BUILD_ENVIRONMENT: ${{ matrix.target }}
         run: |
@@ -417,7 +398,11 @@ jobs:
           retention-days: 14
 
   ios-fast:
-    name: iOS Fast Tests
+    name: iOS Fast Tests (${{ matrix.shard.id }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.ios_shards) }}
     needs: changes
     if: needs.changes.outputs.ios == 'true'
     runs-on: macos-latest
@@ -425,7 +410,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Run selected Swift and host contracts
         env:
-          IOS_CHECKS: ${{ needs.changes.outputs.ios_checks }}
+          IOS_CHECKS: ${{ toJSON(matrix.shard.checks) }}
           GH_TOKEN: ${{ github.token }}
           LOCAL_RESULTS_ALLOWED: ${{ github.event_name == 'pull_request' && !inputs.scope }}
         run: |
@@ -444,7 +429,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ios-fast-evidence
+          name: ios-fast-evidence-${{ matrix.shard.id }}
           path: ${{ runner.temp }}/dev-checks/
           if-no-files-found: error
 

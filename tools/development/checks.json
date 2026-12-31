@@ -82,7 +82,7 @@
       "name": "Swift navigation: map",
       "component": "ios",
       "cwd": "ios-app",
-      "command": "./scripts/run-navigation-tests.sh map",
+      "command": "./scripts/run-navigation-tests.sh map-core",
       "tools": [
         "python3",
         "xcrun"
@@ -107,13 +107,6 @@
           "navigation-3",
           "navigation-4",
           "navigation-5",
-          "navigation-7",
-          "navigation-8",
-          "navigation-9",
-          "navigation-10",
-          "spoken-directions-1",
-          "contour-companion-1",
-          "contour-companion-2",
           "offline-route-1",
           "saved-route-map-1",
           "saved-route-map-2",
@@ -124,7 +117,6 @@
           "route-archive-compatibility"
         ],
         "inputPrefixes": [
-          "ios-app/tests/contour-companion-host/",
           "ios-app/tests/durable-download-host/",
           "ios-app/tests/map-upload-binding-host/",
           "ios-app/tests/saved-route-detour-acceptance/",
@@ -135,9 +127,48 @@
         "inputs": [
           "ios-app/BikeComputerTests/DeviceMapOperationTests.swift",
           "ios-app/BikeComputerTests/DeviceOperationCoordinatorTests.swift",
-          "map-platform/backend/tests/fixtures/map_contour_companion_v1.txt",
           "ios-app/scripts/run-saved-route-detour-tests.sh",
-          "ios-app/scripts/check-route-archive-compatibility.py",
+          "ios-app/scripts/check-route-archive-compatibility.py"
+        ]
+      }
+    },
+    {
+      "id": "ios-navigation-presentation",
+      "name": "Swift navigation: presentation",
+      "component": "ios",
+      "cwd": "ios-app",
+      "command": "./scripts/run-navigation-tests.sh presentation",
+      "tools": [
+        "python3",
+        "xcrun"
+      ],
+      "host": [
+        "Darwin"
+      ],
+      "probes": [
+        {
+          "command": [
+            "xcrun",
+            "--find",
+            "swiftc"
+          ]
+        }
+      ],
+      "ciInputs": {
+        "swiftGroups": [
+          "navigation-7",
+          "navigation-8",
+          "navigation-9",
+          "navigation-10",
+          "spoken-directions-1",
+          "contour-companion-1",
+          "contour-companion-2"
+        ],
+        "inputPrefixes": [
+          "ios-app/tests/contour-companion-host/"
+        ],
+        "inputs": [
+          "map-platform/backend/tests/fixtures/map_contour_companion_v1.txt",
           "ios-app/BikeComputer/BikeComputer/Views/SpokenDirectionsSettingsSection.swift"
         ]
       }

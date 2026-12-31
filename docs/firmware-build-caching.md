@@ -103,14 +103,18 @@ final images are excluded. The pinned download store keeps its own job cache.
 
 The Actions cache is scoped to a branch and capped per repository, so cores
 built on one pull request never warm another and the regular 1.75-inch cores
-do not fit the cap together. **Firmware core warm** therefore runs the normal
-`firmware` CI scope on every `main` push that touches `esp32/` or the cache
-tooling, plus a weekly schedule, for every board family: CI's `all` selector
-(the 1.75 and 2.06 regular profiles), then `175_gnss` and `397`, two families
-at a time. Each run publishes each verified core
-entry as a workflow artifact named after its environment and content key
-(`firmware_core_artifact.py pack`, 14-day retention, re-uploaded once older
-than a week). Shared entries are named by the request key, which a new
+do not fit the cap together. **Firmware core warm** plans one build-only matrix
+on relevant main pushes. It checks the five 1.75 profiles plus any affected
+families against the same runner, environment and content key as the restore
+action. Only a matching main artifact at most six days old can skip a build.
+The weekly schedule builds both supported families after changes and renews
+stale primary entries otherwise. An explicit family or `every` dispatch from
+main forces a backfill. At most four builds run together. No host tests, zone
+contracts or merge gate run in the warmer. Each successful build publishes
+its verified core entry as an artifact with 14-day retention. The Linux runner
+keeps installed SDKs when at least 32 GiB is free before cache restore.
+
+Shared entries are named by the request key, which a new
 worktree can compute before generated SDK sidecars exist, but the attested
 build manifest records only the core input key. `pack` therefore archives the
 single entry whose `transport.json` records that core input key, under its
