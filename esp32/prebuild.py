@@ -249,12 +249,20 @@ else:
 
 
 link_started_ns = None
+sample_scons = deterministic_build and os.environ.get("OPEN_BIKE_FIRMWARE_QUALIFICATION") == "sample"
+if sample_scons:
+    # Separate diagnostic pass only. Sample the SCons process once per second
+    # without changing its flags, targets or dependency scanner.
+    import faulthandler
+    faulthandler.dump_traceback_later(1, repeat=True)
 
 
 def record_link_start(target, source, env):
     """Start the separately observable final-link phase."""
     del target, source, env
     global link_started_ns
+    if sample_scons:
+        faulthandler.cancel_dump_traceback_later()
     link_started_ns = time.monotonic_ns()
 
 

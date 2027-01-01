@@ -12,13 +12,21 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
+import http.client
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
+import threading
+import time
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 KEY_PATTERN = re.compile(r"[0-9a-f]{64}")
@@ -38,6 +46,7 @@ def parse_timestamp(value):
 def select_artifact(artifacts, *, name, repository_id, branch, now, max_age):
     """Return the newest non-expired artifact that a run of ``branch`` in this repository uploaded."""
     candidates = []
+    expirations = {}
     for artifact in artifacts:
         run = artifact.get("workflow_run")
         if not isinstance(run, dict):
@@ -56,14 +65,17 @@ def select_artifact(artifacts, *, name, repository_id, branch, now, max_age):
         ):
             continue
         candidates.append((created, run["id"], artifact["id"]))
+        expirations[artifact["id"]] = parse_timestamp(artifact.get("expires_at"))
     if not candidates:
         return None
     created, run_id, artifact_id = max(candidates)
+    expires = expirations[artifact_id]
     return {
         "run_id": run_id,
         "artifact_id": artifact_id,
         "created_at": created.isoformat(),
-        "fresh": now - created <= max_age,
+        "fresh": dt.timedelta(0) <= now - created <= max_age and expires is not None
+        and expires > now + dt.timedelta(days=7),
     }
 
 
@@ -83,14 +95,104 @@ def outputs(values):
 def select(args):
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,200}", args.name):
         raise SystemExit("invalid artifact name")
+    artifacts = list_artifacts(args.repository, args.name)
+    now = dt.datetime.now(dt.timezone.utc)
     chosen = select_artifact(
-        list_artifacts(args.repository, args.name), name=args.name, repository_id=args.repository_id,
-        branch=args.branch, now=dt.datetime.now(dt.timezone.utc), max_age=dt.timedelta(days=args.max_age_days),
+        artifacts, name=args.name, repository_id=args.repository_id,
+        branch=args.branch, now=now, max_age=dt.timedelta(days=args.max_age_days),
     )
     if chosen is None:
         return outputs({"found": "false", "fresh": "false", "run-id": "", "artifact-id": "", "created-at": ""})
-    return outputs({"found": "true", "fresh": "true" if chosen["fresh"] else "false", "run-id": chosen["run_id"],
-                    "artifact-id": chosen["artifact_id"], "created-at": chosen["created_at"]})
+    artifact = next(a for a in artifacts if a["id"] == chosen["artifact_id"])
+    digest = artifact.get("digest")
+    size = artifact.get("size_in_bytes")
+    return outputs({
+        "found": "true", "run-id": chosen["run_id"], "artifact-id": chosen["artifact_id"],
+        "created-at": chosen["created_at"],
+        "fresh": "true" if chosen["fresh"] else "false",
+        "sha256": digest[7:] if isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest) else "",
+        "bytes": size if type(size) is int and size > 0 else "",
+    })
+
+
+def _read_range(stream, target, first, stop, total):
+    # gh handles the authenticated API redirect. Never log response headers
+    # or pass an API token to a redirected storage URL ourselves.
+    status = stream.readline(4096).split()
+    if len(status) < 2 or status[1] != b"206":
+        raise OSError("byte ranges unavailable")
+    headers = http.client.parse_headers(stream)
+    if headers.get("Content-Range") != f"bytes {first}-{stop-1}/{total}":
+        raise OSError("unexpected artifact range")
+    target.seek(first)
+    remaining = stop - first
+    while remaining:
+        block = stream.read(min(1024 * 1024, remaining))
+        if not block:
+            raise OSError("truncated range")
+        target.write(block)
+        remaining -= len(block)
+    if stream.read(1):
+        raise OSError("oversized range")
+
+
+def _fetch_range(endpoint, path, first, stop, total):
+    with path.open("r+b") as target, subprocess.Popen(
+        ["gh", "api", "--include", "-H", f"Range: bytes={first}-{stop-1}", endpoint],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    ) as process:
+        timer = threading.Timer(90, process.kill)
+        timer.start()
+        try:
+            _read_range(process.stdout, target, first, stop, total)
+            if process.wait():
+                raise OSError("artifact transfer failed")
+        finally:
+            timer.cancel()
+            if process.poll() is None:
+                process.kill()
+
+
+def download(args):
+    """Only transport failures may fall back to the pinned download action."""
+    if not args.sha256 or not args.size:
+        return outputs({"ready": "false"})
+    if not KEY_PATTERN.fullmatch(args.sha256) or not re.fullmatch(r"[1-9][0-9]*", args.size):
+        raise SystemExit("invalid artifact metadata")
+    size = int(args.size)
+    if size < 4 or size > 8 * 1024**3 or args.artifact_id <= 0:
+        raise SystemExit("invalid artifact size or ID")
+    endpoint = f"repos/{args.repository}/actions/artifacts/{args.artifact_id}/zip"
+    output = Path(args.archive)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(dir=output.parent) as temp:
+        path = Path(temp) / "core.zip"
+        path.touch()
+        try:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                tasks = [pool.submit(_fetch_range, endpoint, path, i * size // 4, (i+1) * size // 4, size)
+                         for i in range(4)]
+                for task in tasks:
+                    task.result()
+        except (OSError, http.client.HTTPException):
+            print("Core range transfer unavailable, using the download action", file=sys.stderr)
+            return outputs({"ready": "false"})
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if path.stat().st_size != size or digest.hexdigest() != args.sha256:
+            raise SystemExit("core artifact ZIP digest mismatch")
+        with zipfile.ZipFile(path) as archive:
+            if archive.namelist() != ["firmware-core-entry.tar"]:
+                raise SystemExit("unexpected core artifact ZIP contents")
+            entry = archive.infolist()[0]
+            if entry.file_size > 8 * 1024**3:
+                raise SystemExit("oversized core artifact")
+            with archive.open(entry) as source, output.open("xb") as target:
+                shutil.copyfileobj(source, target, length=1024 * 1024)
+    return outputs({"ready": "true", "download-ms": round((time.monotonic() - started) * 1000)})
 
 
 def _entry_members(archive: tarfile.TarFile):
@@ -138,7 +240,11 @@ def install(args):
     if {child.name for child in destination.iterdir()} != ENTRY_FILES:
         raise SystemExit("core entry is incomplete")
     _seal(destination)
-    return outputs({"installed": "true", "request-key": key})
+    transport = json.loads((destination / "transport.json").read_text(encoding="utf-8"))
+    installed_key = transport.get("coreInputKey")
+    if not isinstance(installed_key, str) or not KEY_PATTERN.fullmatch(installed_key):
+        raise SystemExit("invalid installed core identity")
+    return outputs({"installed": "true", "request-key": key, "core-input-key": installed_key})
 
 
 def _published_entry(root: Path, core_input_key: str) -> Path:
@@ -200,7 +306,11 @@ def identity(args):
     ):
         raise SystemExit("requires a successful attested build manifest with a core identity")
     label = manifest.get("coreCache")
-    return outputs({"core-input-key": key, "core-cache": label if isinstance(label, str) and label else "unknown"})
+    # A lookup alone proves nothing about which entry the build consumed.
+    reuse = (args.force_refresh == "false" and args.fresh == "true"
+             and label == "hit" and args.restored_key == key)
+    return outputs({"core-input-key": key, "core-cache": label if isinstance(label, str) and label else "unknown",
+                    "publish": "false" if reuse else "true"})
 
 
 def main(argv=None):
@@ -213,6 +323,13 @@ def main(argv=None):
     select_parser.add_argument("--branch", default="main")
     select_parser.add_argument("--max-age-days", type=int, default=7)
     select_parser.set_defaults(run=select)
+    transfer = commands.add_parser("download", help="download and verify the selected artifact ZIP in parallel")
+    transfer.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", ""))
+    transfer.add_argument("--artifact-id", type=int, required=True)
+    transfer.add_argument("--bytes", dest="size", required=True)
+    transfer.add_argument("--sha256", required=True)
+    transfer.add_argument("--archive", required=True)
+    transfer.set_defaults(run=download)
     install_parser = commands.add_parser("install", help="place a downloaded core entry into the shared cache root")
     install_parser.add_argument("--archive", required=True)
     install_parser.add_argument("--root", required=True, help="cores-v1/<environment> directory")
@@ -225,6 +342,9 @@ def main(argv=None):
     identity_parser = commands.add_parser("identity", help="read the core identity of the attested build")
     identity_parser.add_argument("--project", default="esp32")
     identity_parser.add_argument("--environment", required=True)
+    identity_parser.add_argument("--restored-key", default="")
+    identity_parser.add_argument("--fresh", default="")
+    identity_parser.add_argument("--force-refresh", default="false")
     identity_parser.set_defaults(run=identity)
     args = parser.parse_args(argv)
     sys.stdout.write(args.run(args))

@@ -102,8 +102,10 @@ The firmware-cache action reserves Actions cache space for the pinned
 runtime (keyed by its lock) and compiler objects (keyed by core inputs plus
 commit, with a matching-input restore prefix). Pinned downloads retain their
 own job cache. CI, the warmer, diagnostics and speaker builds look up cores
-only as trusted workflow artifacts. Mutable toolchain trees, current firmware
-manifests, upload plans and final images are excluded.
+only as trusted workflow artifacts. The SCons application cache may include
+`.bin` outputs alongside objects and libraries. The verified ELF always
+relinks. Cache qualification additionally regenerates the flashable images.
+Mutable toolchain trees, current firmware manifests and upload plans are excluded.
 
 The Actions cache is scoped to a branch and capped per repository, so cores
 built on one pull request never warm another and the regular 1.75-inch cores
@@ -115,8 +117,11 @@ The weekly schedule builds both supported families after changes and renews
 stale primary entries otherwise. An explicit family or `every` dispatch from
 main forces a backfill. Weekly runs allow ten concurrent builds.
 Push and manual runs allow five per matrix. No host tests, zone
-contracts or merge gate run in the warmer. Each successful build publishes
-its verified core entry as an artifact with 14-day retention. The Linux runner
+contracts or merge gate run in the warmer. A successful build publishes its
+verified entry with 14-day retention unless a hit consumed the same key from
+an installed main artifact at most six days old with over seven days left.
+A missing or stale entry, a cold build or `force_refresh` on a manual run
+always requests publication. The decision happens after the build. The Linux runner
 keeps installed SDKs when at least 32 GiB is free before cache restore.
 
 Shared entries are named by the request key, which a new
@@ -124,7 +129,12 @@ worktree can compute before generated SDK sidecars exist, but the attested
 build manifest records only the core input key. `pack` therefore archives the
 single entry whose `transport.json` records that core input key, under its
 request-key name. Pull requests restore the matching artifact before building.
-A failed lookup or download costs a cold build. Only an artifact uploaded by a
+The downloader uses four bounded byte ranges of the selected artifact ID.
+It checks each response range, the total length and GitHub's SHA-256 for
+the entire ZIP before unpacking its single tar. A digest mismatch fails the
+job. Unsupported ranges, absent download metadata or a transport error use
+the pinned download action. A failed lookup or unavailable download costs a
+cold build. Only an artifact uploaded by a
 run of this repository's own `main` branch is accepted (`select` checks the
 uploading run's branch and repository id, so forks and other branches never
 supply cores), the extracted entry is sealed read-only, and
@@ -133,13 +143,21 @@ scopes called from `main` publish `Partial CI Gate (firmware)`, never the
 protected **CI Gate**, and promotion dispatch ignores push runs.
 
 The manual **Firmware cache qualification** workflow offers `compare-ci`
-for both shipping families on Linux. Each of the ten jobs builds cold, then
-recreates the same checkout path for three timed restores using one transport
-and revision. The baseline uses the original private archive path. The second
-build uses the CI copy with no compiler objects. The last also restores the
-baseline application object directory. Each must skip core bootstrap and match
-all four cold image hashes, the ELF and the flash plan. The recorded build
-times exclude runner queueing, GitHub cache transfers and artifact publication.
+for both shipping families on Linux. The transfer jobs fetch the same main
+artifact by both methods and compare every tar byte. These archives are never
+used to build the candidate. A separate set of jobs builds each profile
+cold, seeds its application cache, then compares the previous repeated checks
+and optimized preparation in clean checkouts at the same path with identical
+object inputs. CI reuses the full private entry and active tree verification
+performed at the end of the locked restore. It checks generated SDK paths and
+tracking again and retains independent post-build attestation. Local builds
+keep the ordinary preparation path.
+
+All restores must skip core bootstrap and match the cold build's four image
+hashes, ELF and flash plan. The comparison rejects cached binary images.
+An extra standard 1.75 run records one SCons stack per second until linking
+for diagnosis. Its timings are separate from the comparison. The build times
+exclude runner queueing, GitHub cache transfers and artifact publication.
 
 The `macos` and `full` options offer one macOS
 1.75-inch ordinary-profile job or the full eight-job Linux/macOS matrix for both

@@ -40,6 +40,8 @@ from generated_sdkconfig import (
     WAVESHARE_PLATFORM_PACKAGES_SHA256,
     WAVESHARE_PLATFORM_URL,
     core_build_scope,
+    ephemeral_core_build,
+    restored_sdkconfigs,
     core_input_key,
     current_source_identity,
     prepare_generated_sdkconfigs,
@@ -148,6 +150,7 @@ BUILD_ENVIRONMENT_PASSTHROUGH = {
     "NO_PROXY",
     "OPEN_BIKE_FIRMWARE_RUNTIME_PROVENANCE",
     "OPEN_BIKE_FIRMWARE_BUILD_CACHE",
+    "OPEN_BIKE_FIRMWARE_QUALIFICATION",
     "XDG_CACHE_HOME",
     "OPEN_BIKE_FIRMWARE_RUNTIME_BOOTSTRAP_MS",
     "OPEN_BIKE_FIRMWARE_WHEELHOUSE",
@@ -1749,7 +1752,19 @@ def build_firmware(
                     project_dir, environment
                 )
                 if not preserved_sdkconfigs and restore_shared_core(project_dir, environment):
-                    preserved_sdkconfigs = prepare_generated_sdkconfigs(project_dir, environment)
+                    # The restore already validated the sealed private entry and
+                    # the complete active tree, still under this build's lock.
+                    # Keep the original path as the qualification control.
+                    started = time.monotonic()
+                    repeat = os.environ.get("OPEN_BIKE_FIRMWARE_QUALIFICATION") == "repeat"
+                    if ephemeral_core_build() and not repeat:
+                        preserved_sdkconfigs = restored_sdkconfigs(project_dir, environment)
+                        mode = "verified"
+                    else:
+                        preserved_sdkconfigs = prepare_generated_sdkconfigs(project_dir, environment)
+                        mode = "repeat"
+                    print(f"FIRMWARE_CORE_PREPARE mode={mode} "
+                          f"elapsedMs={round((time.monotonic() - started) * 1000)}", flush=True)
                 selected_core_key = core_input_key(project_dir, environment)
             except GeneratedSdkconfigError as error:
                 raise BuildError(str(error)) from error

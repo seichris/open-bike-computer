@@ -37,10 +37,10 @@ def _writable_tree(root):
                 path.chmod(path.stat().st_mode | 0o600)
 
 
-def _check_ci_restore(cold, record, *, optimized, objects):
+def _check_ci_restore(cold, record, *, mode, objects):
     if (record["coreCache"] != "hit" or record["sharedRestoreMs"] is None
             or record["phaseTimingsMs"]["customCoreBootstrap"] != 0
-            or record["verifiedCopy"] != optimized
+            or not record["verifiedCopy"] or record["prepareMode"] != mode
             or bool(record["cacheObjectHits"]) != objects):
         raise RuntimeError("CI comparison did not exercise the requested cache path")
     for field in ("git", "coreInputKey", *IMAGE_FIELDS, "firmwareElfSha256", "flashPlanSha256"):
@@ -56,6 +56,10 @@ def benchmark(repo, environment, output, *, compare_ci=False):
     cache_environment = {**os.environ, "OPEN_BIKE_FIRMWARE_BUILD_CACHE": str(sandbox / "transport")}
     cache_environment.pop("LD_LIBRARY_PATH", None)
     cache_environment.pop("OPEN_BIKE_FIRMWARE_EPHEMERAL", None)
+    cache_environment.pop("OPEN_BIKE_FIRMWARE_QUALIFICATION", None)
+    if compare_ci:
+        cache_environment["OPEN_BIKE_FIRMWARE_EPHEMERAL"] = "1"
+        cache_environment["OPEN_BIKE_FIRMWARE_QUALIFICATION"] = "fresh"
     active = []
     results = {}
 
@@ -88,14 +92,19 @@ def benchmark(repo, environment, output, *, compare_ci=False):
         if not (checkout / "esp32/.pio/build" / environment / "firmware.map").is_file():
             raise RuntimeError(f"{phase} did not generate linker evidence")
         restore = re.search(r"FIRMWARE_SHARED_CORE_CACHE .*status=hit .*restoreMs=(\d+)", contents)
+        prepare = re.search(r"FIRMWARE_CORE_PREPARE mode=(\w+) elapsedMs=(\d+)", contents)
+        if compare_ci and re.search(r"Retrieved .*\.(?:bin|elf)' from cache", contents):
+            raise RuntimeError(f"{phase} restored a final image during qualification")
         record = {
+            "prepareMode": prepare[1] if prepare else None,
+            "prepareMs": int(prepare[2]) if prepare else None,
             "sharedRestoreMs": int(restore[1]) if restore else None,
             "verifiedCopy": "FIRMWARE_CORE_IMPORT mode=verified-copy " in contents,
             "wallMs": round((time.monotonic() - started) * 1000),
             "git": _run(["git", "rev-parse", "HEAD"], cwd=checkout),
             "coreCache": manifest["coreCache"], "coreInputKey": manifest["coreInputKey"],
             "phaseTimingsMs": manifest["phaseTimingsMs"],
-            "cacheObjectHits": contents.count("Retrieved"),
+            "cacheObjectHits": len(re.findall(r"Retrieved .*\.o' from cache", contents)),
             "firmwareElfSha256": manifest["firmwareElfSha256"],
             "flashPlanSha256": manifest["flashPlanSha256"],
             **{key: manifest[key] for key in IMAGE_FIELDS},
@@ -113,19 +122,19 @@ def benchmark(repo, environment, output, *, compare_ci=False):
             # the checkout so no active SDK or private core survives a phase.
             remove(producer)
             saved = sandbox / "objects"
-            for phase in ("baseline", "optimized", "optimized-objects"):
-                optimized = phase != "baseline"
-                objects = phase == "optimized-objects"
-                if optimized:
-                    cache_environment["OPEN_BIKE_FIRMWARE_EPHEMERAL"] = "1"
+            phases = ["seed", "repeat", "optimized"]
+            if environment == "WAVESHARE_AMOLED_175":
+                phases.append("sample")
+            for phase in phases:
+                objects = phase != "seed"
+                cache_environment["OPEN_BIKE_FIRMWARE_QUALIFICATION"] = phase
                 checkout = add("producer", revision)
                 application = checkout / "esp32/.pio/open-bike-build/platformio" / environment / "build-cache/application"
                 if objects:
-                    application.parent.mkdir(parents=True)
-                    saved.rename(application)
+                    shutil.copytree(saved, application)
                 record = build(checkout, phase)
-                _check_ci_restore(cold, record, optimized=optimized, objects=objects)
-                if phase == "baseline":
+                _check_ci_restore(cold, record, mode="repeat" if phase == "repeat" else "verified", objects=objects)
+                if phase == "seed":
                     application.rename(saved)
                 remove(checkout)
             print("Verified identical CI firmware, ELF and flash plan", flush=True)

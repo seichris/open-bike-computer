@@ -123,7 +123,11 @@ class SharedCoreCacheTests(unittest.TestCase):
             with patch.object(core, "_core_archive_inventory", wraps=core._core_archive_inventory) as inspect:
                 with core.core_build_scope(), patch.object(core, "_write_core_archive", side_effect=AssertionError):
                     self.assertTrue(restore_shared_core(origin, self.environment))
-                    self.assertTrue(core.prepare_generated_sdkconfigs(origin, self.environment))
+                    with patch.object(core, "_active_core_matches", side_effect=AssertionError):
+                        self.assertIn(origin / "sdkconfig.defaults", core.restored_sdkconfigs(origin, self.environment))
+                        with patch.object(core, "_is_tracked", return_value=True):
+                            with self.assertRaisesRegex(core.GeneratedSdkconfigError, "tracked"):
+                                core.restored_sdkconfigs(origin, self.environment)
                     self.assertEqual(private.read_bytes(), shared.read_bytes())
                     self.assertFalse(private.samefile(shared))
                     self.assertEqual(inspect.call_count, 1)

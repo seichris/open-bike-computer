@@ -15,6 +15,9 @@ class FinalLinkCacheTests(unittest.TestCase):
         env.subst.side_effect = {
             "$PIOENV": profile,
             "$BUILD_DIR/${PROGNAME}.elf": f"build/{program}.elf",
+            "$BUILD_DIR/${PROGNAME}.bin": f"build/{program}.bin",
+            "$BUILD_DIR/bootloader.bin": "build/bootloader.bin",
+            "$BUILD_DIR/partitions.bin": "build/partitions.bin",
         }.__getitem__
         with patch.dict(os.environ, {"OPEN_BIKE_DETERMINISTIC_BUILD": deterministic}):
             require_fresh_final_link(env)
@@ -29,6 +32,12 @@ class FinalLinkCacheTests(unittest.TestCase):
     def test_policy_uses_final_program_name_not_prebuild_default(self):
         env = self.run_policy("1", "WAVESHARE_AMOLED_175", "custom-final-name")
         env.NoCache.assert_called_once_with("build/custom-final-name.elf")
+
+    def test_qualification_rebuilds_every_generated_image(self):
+        with patch.dict(os.environ, {"OPEN_BIKE_FIRMWARE_QUALIFICATION": "optimized"}):
+            env = self.run_policy("1", "WAVESHARE_AMOLED_175")
+        self.assertEqual([call.args[0] for call in env.NoCache.call_args_list],
+                         ["build/firmware.elf", "build/bootloader.bin", "build/partitions.bin", "build/firmware.bin"])
 
     def test_other_builds_are_unchanged(self):
         for deterministic, profile in (("0", "WAVESHARE_AMOLED_175"), ("1", "OTHER")):
