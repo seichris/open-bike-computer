@@ -488,7 +488,7 @@ std::shared_ptr<const BakedRoute> RouteOverlay::bakeSnapshot(
     const map_projection::Projection &projection, uint8_t baseLineWidth,
     const map_transform::WorldPoint &rider,
     map_building_coverage::RouteOcclusion occlusion) try {
-  if (!surface.valid() || !snapshot.hasRoute())
+  if (!surface.valid() || surface.width > UINT16_MAX || !snapshot.hasRoute())
     return {};
   const size_t inkBytes = ((static_cast<size_t>(surface.width) + 1) / 2) *
                          surface.height;
@@ -497,24 +497,31 @@ std::shared_ptr<const BakedRoute> RouteOverlay::bakeSnapshot(
       &free);
   if (!ink)
     return {};
+  using Row = map_detail_raster::RouteInkRow;
+  std::vector<Row, PsramAllocator<Row>> rows(surface.height);
   drawRouteSnapshotImpl(
       snapshot, projection, baseLineWidth, &rider, nullptr,
       [&](int16_t x1, int16_t y1, int16_t x2, int16_t y2, uint8_t width) {
         map_detail_raster::accumulateRouteInk(ink.get(), surface.width,
-                                            surface.height, x1, y1, x2, y2, width);
+                                            surface.height, x1, y1, x2, y2, width, rows.data());
       });
   auto route = std::allocate_shared<BakedRoute>(PsramAllocator<BakedRoute>{});
   route->width = baseLineWidth;
   size_t inkPixels = 0;
-  for (size_t index = 0; index < inkBytes; ++index) {
-    inkPixels += (ink.get()[index] >> 4) != 0;
-    inkPixels += (ink.get()[index] & 0xf) != 0;
+  const size_t stride = (static_cast<size_t>(surface.width) + 1) / 2;
+  for (size_t y = 0; y < rows.size(); ++y) {
+    for (size_t column = rows[y].begin; column < rows[y].end; ++column) {
+      const auto pair = ink.get()[y * stride + column];
+      inkPixels += (pair >> 4) != 0;
+      inkPixels += (pair & 0xf) != 0;
+    }
   }
   // Reserve before changing any map pixels, so allocation failure leaves the
   // original raster available to the live overlay.
   route->underlay.reserve(inkPixels);
   map_detail_raster::compositeRouteInk(
       surface, ink.get(), navigation_visual_style::ROUTE_BLUE_RGB565, occlusion,
+      rows.data(),
       [&](size_t index, uint16_t baseColor) {
         route->underlay.push_back({static_cast<uint32_t>(index), baseColor});
       });
