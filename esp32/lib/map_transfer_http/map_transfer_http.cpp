@@ -641,13 +641,17 @@ void MapTransferHttpServer::submitLibraryTask() {
     return;
   }
   const bool checkFiles = libraryAction_.empty();
+  // Suggestions only inspect the library. Like refresh, they can wait for
+  // the first frame and need not supersede an in-flight camera update.
+  const bool deferrable = checkFiles || libraryAction_ == "refresh" ||
+                          libraryAction_ == "suggest";
   if (!libraryRetryPending() &&
       pendingCommitGrant_ == 0 && !operationTaskSubmitted_ && operationQuery_.empty() &&
       terminalOperationID_.empty() && !commitRecovery_.pending() &&
       !pendingRendererAcknowledgement_ && pendingMapRoot_.empty() &&
       activationState_.acceptsUploads() && rollbackKind_ == RollbackKind::None &&
       storageControlSubmit_ && operationOwner_ &&
-      storageControlSubmit_(libraryTask, this, checkFiles || libraryAction_ == "refresh")) {
+      storageControlSubmit_(libraryTask, this, deferrable)) {
     librarySubmitted_ = true;
     libraryFileCheckSubmitted_ = checkFiles;
     libraryNeedsNextSlice_ = false;
