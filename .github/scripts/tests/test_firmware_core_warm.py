@@ -53,6 +53,7 @@ class WarmTests(unittest.TestCase):
                 raise subprocess.CalledProcessError(1, 'gh')
             created = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=8 if target == PRIMARY[1] else 1)
             return [{'id': 42, 'expired': False, 'created_at': created.isoformat(),
+                     'expires_at': (created + dt.timedelta(days=14)).isoformat(),
                      'name': 'other-key' if target == PRIMARY[2] else name,
                      'workflow_run': {'id': 1, 'head_branch': 'main', 'repository_id': 7,
                                       'head_repository_id': 8 if target == PRIMARY[3] else 7}}]

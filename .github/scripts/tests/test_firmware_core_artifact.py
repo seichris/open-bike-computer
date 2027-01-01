@@ -1,5 +1,6 @@
 import contextlib
 import datetime as dt
+import hashlib
 import io
 import json
 import os
@@ -8,6 +9,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -26,6 +28,7 @@ def artifact(**overrides):
     value = {
         "id": 7, "name": "firmware-core-Linux-X64-WAVESHARE_AMOLED_175-" + "b" * 64, "expired": False,
         "created_at": "2026-10-25T12:00:00Z",
+        "expires_at": "2099-01-01T00:00:00Z", "size_in_bytes": 2048, "digest": "sha256:" + KEY,
         "workflow_run": {"id": 42, "head_branch": "main", "repository_id": REPOSITORY, "head_repository_id": REPOSITORY},
     }
     run = overrides.pop("workflow_run", {})
@@ -49,6 +52,11 @@ class SelectArtifactTests(unittest.TestCase):
         self.assertEqual({"run_id": 42, "artifact_id": 7, "created_at": "2026-10-25T12:00:00+00:00", "fresh": True}, chosen)
         self.assertEqual({"run_id": 40, "artifact_id": 5, "created_at": "2026-10-18T12:00:00+00:00", "fresh": False}, select(older))
         self.assertTrue(select(older, max_age=dt.timedelta(days=8))["fresh"])
+
+    def test_renew_before_expiry_or_when_dates_are_uncertain(self):
+        for expiry in (None, "invalid", (NOW + dt.timedelta(days=7)).isoformat()):
+            self.assertFalse(select(artifact(expires_at=expiry))["fresh"])
+        self.assertFalse(select(artifact(created_at=(NOW + dt.timedelta(days=1)).isoformat()))["fresh"])
 
     def test_other_sources_are_never_consumed(self):
         rejected = (
@@ -78,6 +86,9 @@ class SelectArtifactTests(unittest.TestCase):
         listed.assert_called_once_with("owner/repo", artifact()["name"])
         self.assertIn("found=true\n", output)
         self.assertIn("run-id=42\n", output)
+        self.assertIn("artifact-id=7\n", output)
+        self.assertIn(f"sha256={KEY}\n", output)
+        self.assertIn("bytes=2048\n", output)
         self.assertIn("fresh=false\n", output)
         with patch.object(cores, "list_artifacts", return_value=[stale]):
             output = self.run_cli("select", "--repository", "owner/repo", "--repository-id", str(REPOSITORY),
@@ -95,6 +106,50 @@ class SelectArtifactTests(unittest.TestCase):
         with contextlib.redirect_stdout(output):
             cores.main(list(argv))
         return output.getvalue()
+
+
+class DownloadTests(unittest.TestCase):
+    def test_exact_ranges_only(self):
+        for status, header, data in (
+            (200, "bytes 2-4/10", b"abc"), (206, "bytes 1-3/10", b"abc"),
+            (206, "bytes 2-4/10", b"ab"), (206, "bytes 2-4/10", b"abcd"),
+        ):
+            response = f"HTTP/2.0 {status} OK\r\nContent-Range: {header}\r\n\r\n".encode() + data
+            with self.subTest(header=header, data=data), self.assertRaises(OSError):
+                cores._read_range(io.BytesIO(response), io.BytesIO(), 2, 5, 10)
+
+    def test_assemble_and_validate_before_unpacking(self):
+        payload = io.BytesIO()
+        with zipfile.ZipFile(payload, "w") as archive:
+            archive.writestr("firmware-core-entry.tar", b"firmware core")
+        data = payload.getvalue()
+
+        def fetch(endpoint, path, first, stop, total):
+            self.assertEqual(endpoint, "repos/owner/repo/actions/artifacts/7/zip")
+            headers = f"HTTP/2.0 206 OK\r\nContent-Range: bytes {first}-{stop-1}/{total}\r\n\r\n"
+            with path.open("r+b") as target:
+                cores._read_range(io.BytesIO(headers.encode() + data[first:stop]), target, first, stop, total)
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "download.tar"
+            args = ["download", "--repository", "owner/repo", "--artifact-id", "7",
+                    "--bytes", str(len(data)), "--archive", str(output), "--sha256"]
+            digest = hashlib.sha256(data).hexdigest()
+            with patch.object(cores, "_fetch_range", side_effect=OSError), contextlib.redirect_stdout(io.StringIO()) as log:
+                cores.main(args + [digest])
+                self.assertIn("ready=false", log.getvalue())
+                self.assertFalse(output.exists())
+            with patch.object(cores, "_fetch_range", side_effect=fetch) as mocked:
+                with self.assertRaisesRegex(SystemExit, "digest mismatch"):
+                    cores.main(args + [KEY])
+                self.assertFalse(output.exists())
+                mocked.reset_mock()
+                with contextlib.redirect_stdout(io.StringIO()) as log:
+                    cores.main(args + [digest])
+                    self.assertIn("ready=true", log.getvalue())
+                self.assertEqual(mocked.call_count, 4)
+                self.assertEqual(output.read_bytes(), b"firmware core")
+                self.assertEqual(list(Path(directory).iterdir()), [output])
 
 
 class EntryTransportTests(unittest.TestCase):
@@ -239,13 +294,27 @@ class IdentityTests(unittest.TestCase):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 cores.main(["identity", "--project", str(project), "--environment", "WAVESHARE_AMOLED_175"])
-            self.assertEqual(f"core-input-key={KEY}\ncore-cache=miss\n", output.getvalue())
+            self.assertEqual(f"core-input-key={KEY}\ncore-cache=miss\npublish=true\n", output.getvalue())
             manifest.write_text(json.dumps({"environment": "WAVESHARE_AMOLED_175", "uploadEligible": True,
                                             "coreInputKey": KEY}))
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 cores.main(["identity", "--project", str(project), "--environment", "WAVESHARE_AMOLED_175"])
-            self.assertEqual(f"core-input-key={KEY}\ncore-cache=unknown\n", output.getvalue())
+            self.assertEqual(f"core-input-key={KEY}\ncore-cache=unknown\npublish=true\n", output.getvalue())
+            for label, fresh, restored, force, expected in (
+                ("hit", "true", KEY, "false", "false"),
+                ("hit", "false", KEY, "false", "true"),
+                ("hit", "true", INPUT_KEY, "false", "true"),
+                ("hit", "true", "", "false", "true"),
+                ("miss", "true", KEY, "false", "true"),
+                ("hit", "true", KEY, "true", "true"),
+            ):
+                manifest.write_text(json.dumps({"environment": "WAVESHARE_AMOLED_175", "uploadEligible": True,
+                                                "coreInputKey": KEY, "coreCache": label}))
+                with contextlib.redirect_stdout(io.StringIO()) as decision:
+                    cores.main(["identity", "--project", str(project), "--environment", "WAVESHARE_AMOLED_175",
+                                "--fresh", fresh, "--restored-key", restored, "--force-refresh", force])
+                self.assertIn(f"publish={expected}\n", decision.getvalue())
             for broken in ({"uploadEligible": False}, {"environment": "WAVESHARE_AMOLED_206"},
                            {"coreInputKey": "short"}):
                 manifest.write_text(json.dumps({"environment": "WAVESHARE_AMOLED_175", "uploadEligible": True,

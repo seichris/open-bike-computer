@@ -62,6 +62,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       profiles: ${{ steps.select.outputs.profiles }}
+      main-hash: ${{ steps.key.outputs.hash }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - id: select
@@ -72,6 +73,61 @@ jobs:
           from changed_components import select_firmware_targets
           print("profiles=" + json.dumps(select_firmware_targets("all")))
           PYTHON
+
+      # Benchmark an actual published main artifact even when the candidate
+      # changes the core key. Never install it as a candidate build input.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+      - id: key
+        env:
+          CORE_HASH: ${{ hashFiles('esp32/platformio.ini', 'esp32/prebuild.py', 'esp32/tools/*.py', 'esp32/tools/firmware-runtime/lock-v1.json', 'esp32/*.csv', 'esp32/**/idf_component.yml', 'esp32/**/dependencies.lock') }}
+        run: |
+          test -n "$CORE_HASH"
+          echo "hash=$CORE_HASH" >> "$GITHUB_OUTPUT"
+
+  transfer:
+    needs: targets
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ${{ fromJSON(needs.targets.outputs.profiles) }}
+    env:
+      CORE_NAME: firmware-core-Linux-X64-${{ matrix.profile }}-${{ needs.targets.outputs.main-hash }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+        run: |
+          python3 .github/scripts/firmware_core_artifact.py select --name "$CORE_NAME" \
+            --repository-id "$REPOSITORY_ID" --branch main >> "$GITHUB_OUTPUT"
+      - name: Standard download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ env.CORE_NAME }}
+          run-id: ${{ steps.lookup.outputs.run-id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/reference
+      - name: Parallel download
+        id: parallel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.lookup.outputs.artifact-id }}
+          SIZE: ${{ steps.lookup.outputs.bytes }}
+          DIGEST: ${{ steps.lookup.outputs.sha256 }}
+        run: |
+          python3 .github/scripts/firmware_core_artifact.py download \
+            --artifact-id "$ARTIFACT_ID" --bytes "$SIZE" --sha256 "$DIGEST" \
+            --archive "$RUNNER_TEMP/candidate.tar" | tee -a "$GITHUB_OUTPUT"
+      - name: Verify identical transport bytes
+        run: cmp "$RUNNER_TEMP/reference/firmware-core-entry.tar" "$RUNNER_TEMP/candidate.tar"
 
   compare:
     needs: targets

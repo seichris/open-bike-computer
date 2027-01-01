@@ -19,6 +19,9 @@ outputs:
   core-artifact-name:
     description: Artifact name of this environment's core entry for the current inputs
     value: ${{ steps.keys.outputs.core-artifact-name }}
+  restored-core-key:
+    description: Core input key from the installed transport, empty on a miss
+    value: ${{ steps.install.outputs.core-input-key }}
   core-artifact-fresh:
     description: true when the publication branch already holds a recent core entry for these inputs
     value: ${{ steps.lookup.outputs.fresh }}
@@ -71,10 +74,24 @@ runs:
         set -euo pipefail
         python3 .github/scripts/firmware_core_artifact.py select \
           --name "$ARTIFACT_NAME" --repository-id "$REPOSITORY_ID" \
-          --branch "$PUBLICATION_BRANCH" --max-age-days 7 >> "$GITHUB_OUTPUT"
-    - id: download
-      name: Download the published core entry
+          --branch "$PUBLICATION_BRANCH" --max-age-days 6 >> "$GITHUB_OUTPUT"
+    - id: ranges
+      name: Download four byte ranges and verify the assembled ZIP
       if: steps.lookup.outputs.found == 'true'
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        ARTIFACT_ID: ${{ steps.lookup.outputs.artifact-id }}
+        SIZE: ${{ steps.lookup.outputs.bytes }}
+        DIGEST: ${{ steps.lookup.outputs.sha256 }}
+      run: |
+        python3 .github/scripts/firmware_core_artifact.py download \
+          --artifact-id "$ARTIFACT_ID" --bytes "$SIZE" --sha256 "$DIGEST" \
+          --archive "$RUNNER_TEMP/firmware-core-artifact/firmware-core-entry.tar" >> "$GITHUB_OUTPUT"
+    - id: download
+      name: Fall back to the standard artifact download
+      if: steps.lookup.outputs.found == 'true' && steps.ranges.outputs.ready == 'false'
       continue-on-error: true
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
@@ -82,8 +99,9 @@ runs:
         run-id: ${{ steps.lookup.outputs.run-id }}
         github-token: ${{ inputs.github-token }}
         path: ${{ runner.temp }}/firmware-core-artifact
-    - name: Install the published core entry
-      if: steps.download.outcome == 'success'
+    - id: install
+      name: Install the published core entry
+      if: steps.ranges.outputs.ready == 'true' || steps.download.outcome == 'success'
       shell: bash
       working-directory: ${{ github.workspace }}
       env:
@@ -92,7 +110,7 @@ runs:
         set -euo pipefail
         python3 .github/scripts/firmware_core_artifact.py install \
           --archive "${RUNNER_TEMP}/firmware-core-artifact/firmware-core-entry.tar" \
-          --root "${OPEN_BIKE_FIRMWARE_BUILD_CACHE}/cores-v1/${ENVIRONMENT}"
+          --root "${OPEN_BIKE_FIRMWARE_BUILD_CACHE}/cores-v1/${ENVIRONMENT}" >> "$GITHUB_OUTPUT"
         rm -rf "${RUNNER_TEMP}/firmware-core-artifact"
     - name: Restore content-keyed compiler objects
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6

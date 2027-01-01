@@ -2275,6 +2275,25 @@ def remove_generated_sdkconfigs(
     return tuple(removed)
 
 
+def _checked_generated_sdkconfigs(project_dir: Path, environment: str) -> tuple[Path, ...]:
+    recognized = recognized_generated_sdkconfigs(project_dir, environment)
+    for path in recognized:
+        if _is_tracked(project_dir, path):
+            raise GeneratedSdkconfigError(
+                f"refusing to use tracked SDK configuration as generated state: {path}"
+            )
+    return recognized
+
+
+def restored_sdkconfigs(project_dir: Path, environment: str) -> tuple[Path, ...]:
+    """Recheck path ownership after a verified shared restore under the build lock."""
+    defaults, selected = _sdkconfig_paths(project_dir, environment)
+    recognized = _checked_generated_sdkconfigs(project_dir, environment)
+    if defaults not in recognized or any(path not in (defaults, selected) for path in recognized):
+        raise GeneratedSdkconfigError("unexpected SDK configuration after shared restore")
+    return recognized
+
+
 def prepare_generated_sdkconfigs(
     project_dir: Path, environment: str
 ) -> tuple[Path, ...]:
@@ -2288,13 +2307,7 @@ def prepare_generated_sdkconfigs(
     from a previous successful real-target build.
     """
     defaults, environment_config = _sdkconfig_paths(project_dir, environment)
-    recognized = list(recognized_generated_sdkconfigs(project_dir, environment))
-    for path in recognized:
-        if _is_tracked(project_dir, path):
-            raise GeneratedSdkconfigError(
-                f"refusing to use tracked SDK configuration as generated state: {path}"
-            )
-
+    recognized = _checked_generated_sdkconfigs(project_dir, environment)
     cache_valid = False
     core_key = _core_input_key(project_dir, environment)
     if defaults in recognized and core_key is not None:

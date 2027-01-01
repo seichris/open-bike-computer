@@ -60,6 +60,11 @@ def require_fresh_final_link(environment) -> None:
     # Run in this post: script so the actual ELF always links and produces
     # firmware.map; object and library nodes remain cacheable.
     environment.NoCache(environment.subst("$BUILD_DIR/${PROGNAME}.elf"))
+    if os.environ.get("OPEN_BIKE_FIRMWARE_QUALIFICATION"):
+        # A qualification must regenerate the actual flashable images even
+        # when it intentionally restores compiler objects from a previous run.
+        for image in ("bootloader.bin", "partitions.bin", "${PROGNAME}.bin"):
+            environment.NoCache(environment.subst("$BUILD_DIR/" + image))
 
 
 def record_flash_plan(environment) -> None:
