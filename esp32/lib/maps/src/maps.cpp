@@ -11358,12 +11358,13 @@ bool Maps::generateVectorMap(uint8_t requestedZoom) {
 
 bool Maps::prepareVectorMapForScreen(uint8_t requestedZoom,
                                      bool guidanceScreenActive) {
-  // An occlusion mask belongs to a visible map. Wait for the map screen
-  // before rendering a style that would retain a new mask in PSRAM.
+  // Only guidance can retain a route occlusion mask. Standalone maps
+  // may prepare their first frame even with 3D details enabled.
   const auto &targetStyle = map_profile_protocol::select(
       mapRenderSettings.mapStyle, mapRenderSettings.mapNavigationStyle,
       guidanceScreenActive);
-  if (mapVisualStyle(rendererTuningProfile_, targetStyle.show3DDetails).occludedRoute())
+  if (guidanceScreenActive &&
+      mapVisualStyle(rendererTuningProfile_, targetStyle.show3DDetails).occludedRoute())
     return false;
   (void)recoverRenderWorkerIfNeeded();
   if (canvasMap == nullptr || canvasMapTemp == nullptr ||
