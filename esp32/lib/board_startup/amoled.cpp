@@ -110,8 +110,7 @@ void setupFirmwareMaintenanceMode() {
 void processFirmwareMaintenanceMode() {
   deviceTransferHttp.process();
   bleNavServer.process();
-  const device_transfer::HttpTransferStatus transferStatus =
-      deviceTransferHttp.status();
+  const auto transferStatus = deviceTransferHttp.activity();
   const uint32_t now = millis();
 
   const firmware_maintenance::Stage stage = firmware_maintenance::stage();

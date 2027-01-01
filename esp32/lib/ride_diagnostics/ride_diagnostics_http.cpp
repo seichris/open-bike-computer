@@ -91,7 +91,7 @@ bool requestStillAuthorized(
   const bool authorized = server->isRequestAuthorized(request);
   if (!authorized)
     return false;
-  const bool modeMatches = server->status().mode == "diagnostics";
+  const bool modeMatches = server->activity().mode == "diagnostics";
   server->noteDiagnosticsModeDecision(modeMatches);
   return modeMatches;
 }
@@ -540,7 +540,7 @@ void RideDiagnosticsHttp::configure(device_transfer::HttpTransferServer *server)
 bool RideDiagnosticsHttp::handleRequest(
     const device_transfer::HttpRequest &request, device_transfer::TransferClient &client) {
   if (server_ == nullptr || !server_->isRequestAuthorized(request) ||
-      server_->status().mode != "diagnostics") {
+      server_->activity().mode != "diagnostics") {
     device_transfer::sendHttpError(client, 401, "unauthorized",
                                    "diagnostics session is not authorized");
     return true;

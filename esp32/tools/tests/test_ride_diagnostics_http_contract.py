@@ -19,7 +19,8 @@ class RideDiagnosticsHttpContractTests(unittest.TestCase):
             HTTP.index("void RideDiagnosticsHttp::responseDidComplete")
         ]
         gate = handler.index("server_->isRequestAuthorized(request)")
-        mode = handler.index('server_->status().mode != "diagnostics"')
+        mode = handler.index('server_->activity().mode != "diagnostics"')
+        self.assertIn('server->activity().mode == "diagnostics"', HTTP)
         dispatch = handler.index("http_policy::parseRoute")
         non_exit = handler.index(
             "route.kind != http_policy::RouteKind::Exit", dispatch

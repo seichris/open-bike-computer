@@ -783,7 +783,10 @@ assert config.get(display_probe_profile, "extends") == "env:WAVESHARE_AMOLED_206
 display_probe_flags = config.get(display_probe_profile, "build_flags")
 assert "-DWAVESHARE_DISPLAY_PROBE=1" in display_probe_flags
 display_probe = display_probe_profile.removeprefix("env:")
-assert display_probe not in ci_workflow
+# The probe may be named by its artifact assertion, never hard-coded into
+# the general CI build matrix. The path selector still chooses the profile.
+assert ci_workflow.count(display_probe) == 1
+assert f"            {display_probe})" in ci_workflow
 assert display_probe in diagnostic_workflow
 
 speaker_source = (project_dir / "speaker_honk_test.cpp").read_text()

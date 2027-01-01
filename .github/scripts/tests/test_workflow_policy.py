@@ -306,6 +306,39 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertIn('"/device-debug/v1/metrics/window"', general_ci)
         self.assertIn('route.encode("utf-8") + b"\\0"', general_ci)
 
+    def test_radio_artifact_gate_distinguishes_the_206_display_probe(self) -> None:
+        step = workflow_source("ci.yml").split(
+            "      - name: Verify World Radio preview artifact gate", 1
+        )[1].split("      - name:", 1)[0]
+        script = textwrap.dedent(step.split("run: |", 1)[1])
+        radio = b"World Radio preview artifact v1"
+        probe = b"Waveshare 2.06 display probe complete; holding before RTC/IMU/SD/LVGL/BLE/touch init"
+        self.assertIn(probe, (REPO_ROOT / "esp32/src/main.cpp").read_bytes())
+        with tempfile.TemporaryDirectory() as work:
+            for profile, expected in (
+                ("WAVESHARE_AMOLED_206_DISPLAY_TEST", probe),
+                ("WAVESHARE_AMOLED_175_DISPLAY_TEST", radio),
+                ("WAVESHARE_AMOLED_206", radio),
+                ("WAVESHARE_AMOLED_206_PRODUCTION", None),
+                ("WAVESHARE_AMOLED_206_LIFECYCLE_QUALIFICATION", None),
+            ):
+                artifact = Path(work) / ".pio/build" / profile / "firmware.bin"
+                artifact.parent.mkdir(parents=True)
+                for data in (b"", radio, probe, radio + probe):
+                    with self.subTest(profile=profile, data=data):
+                        artifact.write_bytes(data)
+                        result = subprocess.run(
+                            ["bash", "-e", "-c", script], cwd=work,
+                            env={**os.environ, "BUILD_ENVIRONMENT": profile},
+                        )
+                        if expected == probe:
+                            allowed = probe in data and radio not in data
+                        elif expected == radio:
+                            allowed = radio in data
+                        else:
+                            allowed = radio not in data
+                        self.assertEqual(result.returncode == 0, allowed)
+
     def test_pull_request_ordinary_builds_verify_persistent_diagnostics_routes(self) -> None:
         general_ci = workflow_source("ci.yml")
 
