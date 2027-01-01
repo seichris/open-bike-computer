@@ -13,6 +13,55 @@ from pathlib import Path
 FORCE_INCLUDE_OPTIONS = ("-include", "-imacros")
 
 
+def _prepend_include_paths(current, incoming):
+    """Match SCons 4.8.1 PrependUnique(delete_existing=False) for plain strings."""
+    if (type(current) is not list or type(incoming) is not list
+            or not current or not incoming
+            or not all(type(item) is str for item in current)
+            or not all(type(item) is str for item in incoming)):
+        return None
+    # SCons retains the LAST occurrence in the incoming list and preserves
+    # duplicates already in the environment. Never iterate a set for order.
+    seen = set(current)
+    prefix = []
+    for path in reversed(incoming):
+        if path not in seen:
+            prefix.append(path)
+            seen.add(path)
+    prefix.reverse()
+    return prefix + current
+
+
+def accelerate_include_paths():
+    """Limit the process-local optimization to the qualified SCons version."""
+    import SCons
+    from SCons.Environment import Base
+
+    if SCons.__version__ != "4.8.1":
+        return None
+    original = Base.PrependUnique
+    if hasattr(original, "include_stats"):
+        return original.include_stats
+    stats = {"calls": 0}
+
+    def prepend(env, delete_existing=False, **values):
+        if not delete_existing and "CPPPATH" in values:
+            merged = _prepend_include_paths(env._dict.get("CPPPATH"), values["CPPPATH"])
+            if merged is not None:
+                stats["calls"] += 1
+                env._dict["CPPPATH"] = merged
+                del values["CPPPATH"]
+                if not values:
+                    env.scanner_map_delete()
+                    return
+        # All other flags, Nodes, CLVars and delete_existing use SCons itself.
+        return original(env, delete_existing=delete_existing, **values)
+
+    prepend.include_stats = stats
+    Base.PrependUnique = prepend
+    return stats
+
+
 # Libraries compiled without C++ exception support. Arduino_GFX neither throws
 # nor catches, yet the Arduino framework's CXXFLAGS carry -fexceptions into
 # every C++ translation unit, so its unwind tables (.eh_frame and

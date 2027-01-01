@@ -23,7 +23,7 @@ from firmware_build_identity import (
     firmware_git_identity,
 )
 from generated_sdkconfig import recognized_generated_sdkconfigs
-from firmware_compile_cache import configure_metadata_identity
+from firmware_compile_cache import accelerate_include_paths, configure_metadata_identity
 from pioarduino_custom_core import (
     correct_espidf_text,
     correct_penv_setup_text,
@@ -249,6 +249,12 @@ else:
 
 
 link_started_ns = None
+include_stats = None
+if (deterministic_build and os.environ.get("OPEN_BIKE_FIRMWARE_EPHEMERAL") == "1"
+        and os.environ.get("OPEN_BIKE_FIRMWARE_QUALIFICATION") not in
+        {"fresh", "baseline", "archive", "repeat"}):
+    include_stats = accelerate_include_paths()
+
 sample_scons = deterministic_build and os.environ.get("OPEN_BIKE_FIRMWARE_QUALIFICATION") == "sample"
 if sample_scons:
     # Separate diagnostic pass only. Sample the SCons process once per second
@@ -263,6 +269,8 @@ def record_link_start(target, source, env):
     global link_started_ns
     if sample_scons:
         faulthandler.cancel_dump_traceback_later()
+    if include_stats is not None:
+        print(f"FIRMWARE_INCLUDE_MERGES calls={include_stats['calls']}", flush=True)
     link_started_ns = time.monotonic_ns()
 
 

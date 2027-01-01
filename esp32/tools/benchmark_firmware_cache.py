@@ -93,9 +93,13 @@ def benchmark(repo, environment, output, *, compare_ci=False):
             raise RuntimeError(f"{phase} did not generate linker evidence")
         restore = re.search(r"FIRMWARE_SHARED_CORE_CACHE .*status=hit .*restoreMs=(\d+)", contents)
         prepare = re.search(r"FIRMWARE_CORE_PREPARE mode=(\w+) elapsedMs=(\d+)", contents)
+        extraction = re.search(r"FIRMWARE_CORE_EXTRACTION mode=(\w+)", contents)
+        merges = re.search(r"FIRMWARE_INCLUDE_MERGES calls=(\d+)", contents)
         if compare_ci and re.search(r"Retrieved .*\.(?:bin|elf)' from cache", contents):
             raise RuntimeError(f"{phase} restored a final image during qualification")
         record = {
+            "extraction": extraction[1] if extraction else None,
+            "includeMerges": int(merges[1]) if merges else 0,
             "prepareMode": prepare[1] if prepare else None,
             "prepareMs": int(prepare[2]) if prepare else None,
             "sharedRestoreMs": int(restore[1]) if restore else None,
@@ -122,9 +126,14 @@ def benchmark(repo, environment, output, *, compare_ci=False):
             # the checkout so no active SDK or private core survives a phase.
             remove(producer)
             saved = sandbox / "objects"
-            phases = ["seed", "repeat", "optimized"]
+            # Compare each change against the same seed. Alternate order to
+            # spread runner drift across the two board families.
+            variants = ["baseline", "archive", "scons", "optimized"]
+            if "206" in environment:
+                variants.reverse()
+            phases = ["seed", *variants]
             if environment == "WAVESHARE_AMOLED_175":
-                phases.append("sample")
+                phases.extend(["repeat", "sample"])
             for phase in phases:
                 objects = phase != "seed"
                 cache_environment["OPEN_BIKE_FIRMWARE_QUALIFICATION"] = phase
@@ -134,6 +143,11 @@ def benchmark(repo, environment, output, *, compare_ci=False):
                     shutil.copytree(saved, application)
                 record = build(checkout, phase)
                 _check_ci_restore(cold, record, mode="repeat" if phase == "repeat" else "verified", objects=objects)
+                combined = phase in {"seed", "archive", "optimized", "sample"}
+                if record["extraction"] != ("combined" if combined else "separate"):
+                    raise RuntimeError(f"{phase} used the wrong extraction path")
+                if bool(record["includeMerges"]) != (phase in {"seed", "scons", "optimized", "sample"}):
+                    raise RuntimeError(f"{phase} used the wrong include path merge")
                 if phase == "seed":
                     application.rename(saved)
                 remove(checkout)

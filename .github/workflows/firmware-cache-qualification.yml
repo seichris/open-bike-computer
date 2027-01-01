@@ -86,6 +86,42 @@ jobs:
           test -n "$CORE_HASH"
           echo "hash=$CORE_HASH" >> "$GITHUB_OUTPUT"
 
+  planner:
+    if: inputs.qualification == 'compare-ci'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Full planner checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: full
+          fetch-depth: 0
+      - name: Shallow planner checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: shallow
+          fetch-depth: 1
+      - name: Fetch comparison endpoint and compare planner decisions
+        run: |
+          python3 - <<'PYTHON'
+          import os, subprocess, sys, time
+          sys.path.insert(0, os.path.abspath("full/.github/scripts"))
+          import firmware_core_warm as warm
+          base = subprocess.check_output(["git", "-C", "full", "rev-parse", "HEAD^"], text=True).strip()
+          head = os.environ["GITHUB_SHA"]
+          results = []
+          for checkout in ("full", "shallow"):
+              os.chdir(os.path.join(os.environ["GITHUB_WORKSPACE"], checkout))
+              start = time.monotonic()
+              if not warm.ensure_baseline(base):
+                  raise SystemExit("missing comparison endpoint")
+              paths = warm.changed_paths("push", base, head)
+              results.append((paths, warm.select_targets("schedule", "", base, head, lambda _: True),
+                              warm.select_targets("push", "", base, head, lambda _: False)))
+              print(checkout, "comparison_ms", round((time.monotonic() - start) * 1000))
+          if results[0] != results[1]:
+              raise SystemExit("shallow checkout changed planner decisions")
+          PYTHON
+
   transfer:
     needs: targets
     runs-on: ubuntu-24.04
