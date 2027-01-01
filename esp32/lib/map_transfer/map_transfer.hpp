@@ -551,7 +551,8 @@ private:
   std::string manifestReceipt(const MapManifest &manifest) const;
   InstallStatus readInstalledManifest(const std::string &root,
                                       MapManifest &manifest,
-                                      const std::string *expectedReceipt = nullptr) const;
+                                      const std::string *expectedReceipt = nullptr,
+                                      const ReadyStreamMap *observed = nullptr) const;
   __attribute__((noinline)) bool streamPayloadMatches(
       const std::string &root, const MapManifest &manifest,
       const ActivationProgressCallback &onProgress = {}) const;
@@ -660,7 +661,8 @@ private:
   RootCheck checkInstalledMapContents(const std::string &root,
                                       const MapManifest &manifest,
                                       bool verifyInstalledManifest = true) const;
-  RootCheck checkActiveRoot(const std::string &root) const;
+  RootCheck checkActiveRoot(const std::string &root,
+                            const std::string *observedDigest = nullptr) const;
   __attribute__((noinline)) RootCheck checkRecoveryPredecessor(
       const std::string &root, const std::string &mapId,
       const std::string &receipt, const std::string &signedReceipt,
