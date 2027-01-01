@@ -1365,6 +1365,16 @@ extension OfflineRouteSaveTests {
         check(creator.components(separatedBy: "RouteCreatorFormat.details(").count == 3 &&
             creator.components(separatedBy: "climb: plan.climb").count == 3,
             "The panel shows the plan's climb beside distance and time, expanded and collapsed")
+        let expanded = creator.components(separatedBy: "private var expandedContent: some View {").last?
+            .components(separatedBy: "private var stopActions: some View {").first ?? ""
+        let details = creator.components(separatedBy: "private var routeDetails: some View {").last?
+            .components(separatedBy: "private var routeSummary: some View {").first ?? ""
+        check(expanded.components(separatedBy: "ScrollView {").last?
+                .contains("if pinsTravelModes {\n                travelModePicker") == true &&
+            details.contains("if !pinsTravelModes {\n                travelModePicker") &&
+            creator.contains("!showsTravelModeMenu && verticalSizeClass != .compact") &&
+            creator.contains(".frame(minHeight: isCalculatingRoute ? routeSummaryHeight : nil, alignment: .top)"),
+            "The travel-mode segments sit at the panel's fixed bottom edge, a menu and landscape keep them in the scrolling details, and the buttons hold still while a route is calculated")
     }
 
     /// Shortest Path keeps the start and destination; the modes are Road,

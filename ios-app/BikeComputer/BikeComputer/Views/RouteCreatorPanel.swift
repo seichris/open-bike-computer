@@ -16,10 +16,13 @@ struct RouteCreatorPanel: View {
     let onCancel: () -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ScaledMetric(relativeTo: .body) private var stopRowHeight: CGFloat = 52
     /// Everything in the expanded panel except the stops list.
     @ScaledMetric(relativeTo: .body) private var expandedChromeHeight: CGFloat = 330
     @State private var isConfirmingDiscard = false
+    /// Height of the last finished route summary.
+    @State private var routeSummaryHeight: CGFloat = 0
 
     var body: some View {
         CappedHeightLayout(maxHeight: maxHeight) {
@@ -116,6 +119,9 @@ struct RouteCreatorPanel: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
+            if pinsTravelModes {
+                travelModePicker
+            }
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 16)
@@ -182,14 +188,42 @@ struct RouteCreatorPanel: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            travelModePicker
+            if !pinsTravelModes {
+                travelModePicker
+            }
+            routeSummary
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The panel grows upwards from the bottom of the screen, so segments below
+    /// everything else stay under the finger while the text above changes. Large
+    /// text, where the modes are a menu, and landscape leave no room for that:
+    /// there the modes scroll with the details.
+    private var pinsTravelModes: Bool {
+        !showsTravelModeMenu && verticalSizeClass != .compact
+    }
+
+    private var showsTravelModeMenu: Bool { dynamicTypeSize > .xLarge }
+
+    /// Keeps its height while the next route is calculated, so a second tap on
+    /// the buttons above does not land on a stop.
+    private var routeSummary: some View {
+        VStack(alignment: .leading, spacing: 12) {
             routeStatus
             Text(sourceFooter)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minHeight: isCalculatingRoute ? routeSummaryHeight : nil, alignment: .top)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            if !isCalculatingRoute { routeSummaryHeight = height }
+        }
+    }
+
+    private var isCalculatingRoute: Bool {
+        session.draft.issue == nil && session.currentPlan == nil && session.currentFailure == nil
     }
 
     /// Five segments; a menu from larger text sizes, where five segments
@@ -202,7 +236,7 @@ struct RouteCreatorPanel: View {
             }
         }
         Group {
-            if dynamicTypeSize > .xLarge {
+            if showsTravelModeMenu {
                 picker
                     .pickerStyle(.menu)
                     .frame(maxWidth: .infinity)
