@@ -300,6 +300,13 @@ jobs:
             has_radio=true
           fi
           case "$BUILD_ENVIRONMENT" in
+            WAVESHARE_AMOLED_206_DISPLAY_TEST)
+              # This probe stops before LVGL and BLE. Verify the diagnostic
+              # hold instead of requiring a screen that cannot be reached.
+              test "$has_radio" = false
+              grep -aFq "Waveshare 2.06 display probe complete; holding before RTC/IMU/SD/LVGL/BLE/touch init" \
+                ".pio/build/${BUILD_ENVIRONMENT}/firmware.bin"
+              ;;
             *_PRODUCTION|*_LIFECYCLE_QUALIFICATION)
               test "$has_radio" = false
               ;;
