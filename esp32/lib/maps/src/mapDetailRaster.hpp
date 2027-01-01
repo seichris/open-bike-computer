@@ -25,11 +25,11 @@ inline uint8_t strokeAlpha(float distanceSquared, float outer,
 // Visit only the capsule's row spans. Keep the opaque interior and feather
 // the one-pixel perimeter without allocating an oversampled framebuffer.
 template <bool tightenRoadBounds = false, typename DrawPixel, typename FillOpaqueSpan = std::nullptr_t,
-          typename EdgeAlpha = std::nullptr_t>
+          typename EdgeAlpha = std::nullptr_t, typename VisitRow = std::nullptr_t>
 void stroke(int width, int height, float x0, float y0, float x1, float y1,
             float diameter, DrawPixel drawPixel,
             FillOpaqueSpan fillOpaqueSpan = nullptr,
-            EdgeAlpha edgeAlpha = nullptr) {
+            EdgeAlpha edgeAlpha = nullptr, VisitRow visitRow = nullptr) {
   constexpr bool spansEnabled =
       !std::is_same_v<FillOpaqueSpan, std::nullptr_t>;
   const float radius = diameter * 0.5f;
@@ -111,6 +111,10 @@ void stroke(int width, int height, float x0, float y0, float x1, float y1,
     }
     const int left = std::max(0, static_cast<int>(std::ceil(leftBound)));
     const int right = std::min(width - 1, static_cast<int>(std::floor(rightBound)));
+    if constexpr (!std::is_same_v<VisitRow, std::nullptr_t>) {
+      if (left <= right)
+        visitRow(y, left, right);
+    }
     const auto drawRange = [&](int first, int last) {
       for (int x = first; x <= last; ++x) {
         const float nearest = std::clamp(((x - x0) * dx + (y - y0) * dy) * reciprocal, 0.f, 1.f);
@@ -202,10 +206,18 @@ inline void smoothRoute(map_surface::Rgb565A8Surface surface, float x0, float y0
   });
 }
 
+// Exclusive byte bounds in the packed ink plane. Empty rows visit no bytes.
+// A single interval also covers gaps between disjoint strokes on the same row.
+struct RouteInkRow {
+  uint16_t begin = UINT16_MAX;
+  uint16_t end = 0;
+};
+
 // Accumulate the union of the smooth strokes before blending against the
 // map. Overlapping segments must not make a covered pixel brighter.
 inline void accumulateRouteInk(uint8_t *ink, int width, int height, float x0,
-                               float y0, float x1, float y1, float lineWidth) {
+                               float y0, float x1, float y1, float lineWidth,
+                               RouteInkRow *rows) {
   const size_t stride = (static_cast<size_t>(width) + 1) / 2;
   stroke(width, height, x0, y0, x1, y1, lineWidth,
          [&](int x, int y, uint8_t opacity) {
@@ -215,16 +227,20 @@ inline void accumulateRouteInk(uint8_t *ink, int width, int height, float x0,
            if (opacity > value)
              pair = static_cast<uint8_t>((pair & ~(0xfU << shift)) |
                                          (opacity << shift));
+         }, nullptr, nullptr, [&](int y, int left, int right) {
+           auto &row = rows[y];
+           row.begin = std::min(row.begin, static_cast<uint16_t>(left / 2));
+           row.end = std::max(row.end, static_cast<uint16_t>(right / 2 + 1));
          });
 }
 
 template <typename SavePixel>
 void compositeRouteInk(map_surface::Rgb565Surface surface, const uint8_t *ink,
                        uint16_t color, map_building_coverage::RouteOcclusion occlusion,
-                       SavePixel savePixel) {
+                       const RouteInkRow *rows, SavePixel savePixel) {
   const size_t stride = (static_cast<size_t>(surface.width) + 1) / 2;
   for (int y = 0; y < surface.height; ++y) {
-    for (size_t column = 0; column < stride; ++column) {
+    for (size_t column = rows[y].begin; column < rows[y].end; ++column) {
       const uint8_t pair = ink[static_cast<size_t>(y) * stride + column];
       if (pair == 0)
         continue;
