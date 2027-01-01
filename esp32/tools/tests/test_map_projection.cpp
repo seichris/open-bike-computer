@@ -158,6 +158,22 @@ void assertPhysicalHeightProjection() {
 }
 
 void assertRecoveryCropKeepsFullDetailProjection() {
+  // Fixed 2.06-inch guidance keeps only the rectangular safety margin.
+  for (const auto mode : {map_projection::Mode::Flat, map_projection::Mode::BirdsEye}) {
+    const auto full = makeProjection(mode, 602, 694, 3, 0.7);
+    const auto crop = full.insetRaster(80);
+    assert(map_camera::cropCovered(crop.config().viewportWidth,
+        crop.config().viewportHeight, 410, 502, 16, 16, false));
+    assert(!map_camera::cropCovered(440, 532, 410, 502, 15, 16, false));
+    for (double elevation : {0.0, 35.0}) {
+      const auto a = full.projectElevatedGround({25, -40}, elevation);
+      const auto b = crop.projectElevatedGround({25, -40}, elevation);
+      assert(a.valid && b.valid);
+      assertNear(a.x, b.x + 80);
+      assertNear(a.y, b.y + 80);
+    }
+  }
+
   constexpr uint16_t inset = 48;
   for (const uint8_t zoom : {2, 3}) {
     for (const uint16_t viewHeight : {466, 410}) {

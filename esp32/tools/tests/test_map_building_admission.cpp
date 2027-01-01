@@ -117,8 +117,17 @@ int main() {
   });
   do {
     const auto actual = sortedDecisions(select(permuted, quotas));
+    auto ordered = permuted;
+    std::stable_sort(ordered.begin(), ordered.end(), [](const auto &a, const auto &b) {
+      return nearer(a.key, b.key);
+    });
+    const auto fast = sortedDecisions(selectOrdered(ordered, quotas));
+    assert(fast.size() == actual.size());
     assert(expected.size() == actual.size());
     for (size_t i = 0; i < expected.size(); ++i) {
+      assert(fast[i].sourceIndex == actual[i].sourceIndex);
+      assert(fast[i].admitted == actual[i].admitted);
+      assert(fast[i].extruded == actual[i].extruded);
       assert(expected[i].sourceIndex == actual[i].sourceIndex);
       assert(expected[i].admitted == actual[i].admitted);
       assert(expected[i].extruded == actual[i].extruded);

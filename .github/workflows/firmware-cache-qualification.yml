@@ -10,6 +10,7 @@ on:
         options:
           - full
           - macos
+          - compare-ci
 
 permissions:
   contents: read
@@ -20,6 +21,7 @@ concurrency:
 
 jobs:
   qualify:
+    if: inputs.qualification != 'compare-ci'
     name: Cache (${{ matrix.runner }}, ${{ matrix.environment }})
     strategy:
       fail-fast: false
@@ -51,6 +53,49 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: firmware-cache-${{ matrix.runner }}-${{ matrix.environment }}
+          path: ${{ runner.temp }}/cache-evidence/
+          if-no-files-found: error
+          retention-days: 30
+
+  targets:
+    if: inputs.qualification == 'compare-ci'
+    runs-on: ubuntu-24.04
+    outputs:
+      profiles: ${{ steps.select.outputs.profiles }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - id: select
+        working-directory: .github/scripts
+        run: |
+          python3 - <<'PYTHON' >> "$GITHUB_OUTPUT"
+          import json
+          from changed_components import select_firmware_targets
+          print("profiles=" + json.dumps(select_firmware_targets("all")))
+          PYTHON
+
+  compare:
+    needs: targets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        environment: ${{ fromJSON(needs.targets.outputs.profiles) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/free-runner-disk
+      - name: Compare fresh CI restores with and without compiler objects
+        env:
+          BUILD_ENVIRONMENT: ${{ matrix.environment }}
+        run: |
+          env -u LD_LIBRARY_PATH python3 esp32/tools/benchmark_firmware_cache.py \
+            "$BUILD_ENVIRONMENT" --compare-ci --output "$RUNNER_TEMP/cache-evidence/results.json"
+      - name: Retain timing and identity evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: firmware-ci-comparison-${{ matrix.environment }}
           path: ${{ runner.temp }}/cache-evidence/
           if-no-files-found: error
           retention-days: 30
