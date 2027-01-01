@@ -842,13 +842,14 @@ void FirmwareUpdateHttpServer::handleImage(
            "firmware transfer authorization was revoked");
       return;
     }
-    int available = client.available();
-    if (available <= 0) {
-      delay(1);
+    if (client.available() <= 0) {
+      if (!client.connected()) break;
+      client.waitReadable(20);
       continue;
     }
-    size_t toRead = std::min<uint64_t>(sizeof(buffer), remaining);
-    toRead = std::min<size_t>(toRead, static_cast<size_t>(available));
+    // A fresh TLS record reports one byte until decrypted. Use readiness
+    // only as a signal and let read return the actual available payload.
+    const size_t toRead = std::min<uint64_t>(sizeof(buffer), remaining);
     int bytesRead = client.read(buffer, toRead);
     if (bytesRead <= 0) {
       delay(1);

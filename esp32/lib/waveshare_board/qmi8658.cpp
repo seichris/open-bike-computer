@@ -431,23 +431,18 @@ bool readSample(Sample &sample) {
     return false;
   }
 
-  uint8_t accelRegs[6] = {};
-  if (!readSequentialBytes(REG_AX_L, accelRegs, sizeof(accelRegs),
-                           "QMI8658 accel")) {
+  // Auto-increment covers both three-axis samples in register order.
+  static_assert(REG_GX_L == REG_AX_L + 6, "QMI8658 sample layout");
+  uint8_t registers[12] = {};
+  if (!readSequentialBytes(REG_AX_L, registers, sizeof(registers),
+                           "QMI8658 sample")) {
     imuStatus.dataValid = false;
     imuStatus.failedReads++;
     resetMotionWindow();
     return false;
   }
-
-  uint8_t gyroRegs[6] = {};
-  if (!readSequentialBytes(REG_GX_L, gyroRegs, sizeof(gyroRegs),
-                           "QMI8658 gyro")) {
-    imuStatus.dataValid = false;
-    imuStatus.failedReads++;
-    resetMotionWindow();
-    return false;
-  }
+  const auto *accelRegs = registers;
+  const auto *gyroRegs = registers + 6;
 
   const int16_t ax = readInt16Le(accelRegs);
   const int16_t ay = readInt16Le(accelRegs + 2);

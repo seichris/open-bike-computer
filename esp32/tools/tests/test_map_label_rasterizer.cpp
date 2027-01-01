@@ -180,12 +180,13 @@ void checkRouteOcclusion() {
         pass, 0xffff, 0, nullptr, glyphCoverage));
 
   std::array<uint8_t, width * height / 2> ink{};
+  std::array<map_detail_raster::RouteInkRow, height> rows{};
   for (int segment = 0; segment < 2; ++segment)
-    map_detail_raster::accumulateRouteInk(ink.data(), width, height, 4, y, 28, y, 14);
+    map_detail_raster::accumulateRouteInk(ink.data(), width, height, 4, y, 28, y, 14, rows.data());
   const auto base = color;
   std::array<uint16_t, width * height> underlay{};
   map_detail_raster::compositeRouteInk(
-      {color.data(), width, height, width}, ink.data(), blue, {mask.view()},
+      {color.data(), width, height, width}, ink.data(), blue, {mask.view()}, rows.data(),
       [&](size_t index, uint16_t original) { underlay[index] = original; });
   for (int x : {15, 24, 25}) {
     const size_t index = y * width + x;
@@ -202,6 +203,29 @@ int main() {
   checkTightStreetBounds();
   checkLargerFacadeWindows();
   checkRouteOcclusion();
+  // Odd width, clipped caps, repeated joins and separate intervals. The
+  // unused high nibble at the right edge must never produce a saved pixel.
+  {
+    constexpr int width = 73, height = 37, stride = (width + 1) / 2;
+    std::array<uint8_t, height * stride> ink{};
+    std::array<map_detail_raster::RouteInkRow, height> rows{};
+    for (int x : {-2, 70, 0})
+      map_detail_raster::accumulateRouteInk(ink.data(), width, height,
+                                           x, 12, x + 5, 15, 5, rows.data());
+    assert(rows[0].end == 0 && rows[12].begin == 0 && rows[12].end == stride);
+    std::array<uint16_t, width * height> pixels{};
+    std::array<bool, width * height> saved{};
+    map_detail_raster::compositeRouteInk(
+        {pixels.data(), width, height, width}, ink.data(), 0xffff, {}, rows.data(),
+        [&](size_t i, uint16_t) {
+          assert(i < saved.size() && !saved[i]);
+          saved[i] = true;
+        });
+    for (int y = 0; y < height; ++y)
+      for (int x = 0; x < width; ++x)
+        assert(saved[y * width + x] ==
+               (((ink[y * stride + x / 2] >> (4 * (x % 2))) & 15) != 0));
+  }
   using namespace map_label_rasterizer;
   assert(blendRgb565(0x0000, 0xffff, 0) == 0x0000);
   assert(blendRgb565(0x0000, 0xffff, 15) == 0xffff);
