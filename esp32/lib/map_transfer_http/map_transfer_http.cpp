@@ -650,8 +650,13 @@ void MapTransferHttpServer::submitLibraryTask() {
       terminalOperationID_.empty() && !commitRecovery_.pending() &&
       !pendingRendererAcknowledgement_ && pendingMapRoot_.empty() &&
       activationState_.acceptsUploads() && rollbackKind_ == RollbackKind::None &&
-      storageControlSubmit_ && operationOwner_ &&
-      storageControlSubmit_(libraryTask, this, deferrable)) {
+      storageControlSubmit_ && operationOwner_) {
+    if (!storageControlSubmit_(libraryTask, this, deferrable)) {
+      // Do not let a deferred GPS probe hold the command slot. Coverage
+      // remains unknown, so the next position tick can request it again.
+      if (libraryAction_ == "suggest") libraryAction_.clear();
+      return;
+    }
     librarySubmitted_ = true;
     libraryFileCheckSubmitted_ = checkFiles;
     libraryNeedsNextSlice_ = false;
