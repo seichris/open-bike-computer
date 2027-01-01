@@ -32,7 +32,7 @@ void replay(unsigned interval, bool shift, Mode mode, uint16_t window,
   std::vector<uint8_t> alpha(w * h);
   map_surface::Rgb565A8Surface surface{color.data(), alpha.data(), w, h, w, w};
   map_presentation::Presenter presenter;
-  uint64_t elapsed = 0, calls = 0;
+  uint64_t elapsed = 0, calls = 0, cleared = 0;
   size_t draws = 0, samples = 0;
 #ifdef HAVE_ROUTE_CACHE
   LiveRouteCache cache;
@@ -130,7 +130,12 @@ void replay(unsigned interval, bool shift, Mode mode, uint16_t window,
           assert(action == LiveRouteCache::Action::Paint);
         if (action == LiveRouteCache::Action::Paint) {
           ++draws;
+#ifdef HAVE_BOUNDED_CLEAR
+          cleared += cache.clearPreviousAlpha(surface);
+#else
           surface.clearAlpha();
+          cleared += w * h;
+#endif
 #ifdef HAVE_SMOOTH_ROUTE_CACHE
           cache.draw(surface, smooth, occlusion);
 #else
@@ -142,6 +147,7 @@ void replay(unsigned interval, bool shift, Mode mode, uint16_t window,
       {
         ++draws;
         surface.clearAlpha();
+        cleared += w * h;
         drawSnapshot(route, surface, projection, 15, &rider, &transform, smooth,
                      occlusion);
       }
@@ -174,7 +180,7 @@ void replay(unsigned interval, bool shift, Mode mode, uint16_t window,
              ? "parallel"
              : (mode == Mode::BirdsEye ? "birds-eye" : "flat"),
          shift ? "moving" : "fixed", window, zoom, interval, samples, draws,
-         (unsigned long long)calls, (unsigned long long)draws * w * h,
+         (unsigned long long)calls, (unsigned long long)cleared,
          (unsigned long long)(elapsed / 1000));
 }
 
@@ -203,7 +209,11 @@ void checkInvalidation() {
     const auto action =
         cache.prepare(route, projection, 15, rider, transform, scene, valid, hasTrack);
     if (action == Action::Paint) {
+#ifdef HAVE_BOUNDED_CLEAR
+      cache.clearPreviousAlpha(layer);
+#else
       layer.clearAlpha();
+#endif
 #ifdef HAVE_SMOOTH_ROUTE_CACHE
       cache.draw(layer, false, {});
 #else
@@ -214,6 +224,17 @@ void checkInvalidation() {
   };
   assert(update(1, true) == Action::Paint);
   assert(update(1, true) == Action::Reuse);
+#ifdef HAVE_BOUNDED_CLEAR
+  auto replacement = layer;
+  auto other = alpha;
+  other.fill(123);
+  replacement.alpha = other.data();
+  assert(cache.clearPreviousAlpha(replacement) == other.size());
+  assert(std::all_of(other.begin(), other.end(), [](auto a) { return a == 0; }));
+  alpha.fill(123);
+  assert(update(1, false) == Action::Paint);
+  assert(std::find(alpha.begin(), alpha.end(), 123) == alpha.end());
+#endif
   // An RTK1 detour must invalidate even an otherwise identical scene. After
   // clearing the track the first paint erases it before reuse can resume.
   assert(update(1, true, true) == Action::Direct);

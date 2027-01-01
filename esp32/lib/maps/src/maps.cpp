@@ -8073,7 +8073,10 @@ void Maps::renderLiveForeground() {
   map_surface::Rgb565A8Surface surface{
       reinterpret_cast<uint16_t *>(drawBuffer->data), alpha, width, height,
       colorStridePixels, colorStridePixels};
-  surface.clearAlpha();
+  if (action == LiveRouteCache::Action::Paint)
+    cache.clearPreviousAlpha(surface);
+  else
+    surface.clearAlpha();
 
   // Unanchored and muted, under the anchored guidance line.
   if constexpr (RouteReferenceTrack::ENABLED) {

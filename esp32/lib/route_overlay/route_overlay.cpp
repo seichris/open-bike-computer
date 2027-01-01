@@ -445,12 +445,14 @@ LiveRouteCache::Action LiveRouteCache::prepare(
     invalidate();
     return Action::Direct;
   }
+  if (!canvasValid)
+    invalidate();
   if (revision_ != route.revision || points_ != route.count) {
     for (size_t i = 0; i < route.count; ++i)
       world_[i] = routeWorldPoint(route.points[i]);
     revision_ = route.revision;
     points_ = route.count;
-    invalidate();
+    painted_ = false; // Previous ink still needs clearing on this canvas.
   }
   bool equal = painted_ && canvasValid && scene_ == scene;
   uint16_t next = 0;
@@ -473,13 +475,42 @@ LiveRouteCache::Action LiveRouteCache::prepare(
   return painted_ ? Action::Reuse : Action::Paint;
 }
 
+size_t LiveRouteCache::clearPreviousAlpha(map_surface::Rgb565A8Surface surface) const {
+  if (surface.alpha != previous_.alpha || surface.width != previous_.width ||
+      surface.height != previous_.height ||
+      surface.alphaStrideBytes != previous_.alphaStrideBytes) {
+    surface.clearAlpha();
+    return static_cast<size_t>(surface.width) * surface.height;
+  }
+  if (left_ >= right_ || top_ >= bottom_)
+    return 0;
+  for (int32_t y = top_; y < bottom_; ++y)
+    std::fill_n(surface.alpha + y * surface.alphaStrideBytes + left_,
+                right_ - left_, uint8_t{0});
+  return static_cast<size_t>(right_ - left_) * (bottom_ - top_);
+}
+
 void LiveRouteCache::draw(map_surface::Rgb565A8Surface surface, bool smoothEdges,
                           map_building_coverage::RouteOcclusion occlusion) {
+  previous_ = surface;
+  left_ = surface.width;
+  top_ = surface.height;
+  right_ = bottom_ = 0;
   for (size_t i = 0; i < count_; ++i) {
     const auto &s = strokes_[i];
+    // Conservative bounds cover rounded caps, raster rounding and feathering.
+    const int32_t margin = s.width + 2;
+    left_ = std::min(left_, std::min(s.x1, s.x2) - margin);
+    top_ = std::min(top_, std::min(s.y1, s.y2) - margin);
+    right_ = std::max(right_, std::max(s.x1, s.x2) + margin + 1);
+    bottom_ = std::max(bottom_, std::max(s.y1, s.y2) + margin + 1);
     drawGuidanceStroke(surface, s.x1, s.y1, s.x2, s.y2, s.width, smoothEdges,
                        occlusion);
   }
+  left_ = std::max<int32_t>(left_, 0);
+  top_ = std::max<int32_t>(top_, 0);
+  right_ = std::min(right_, surface.width);
+  bottom_ = std::min(bottom_, surface.height);
   painted_ = true;
 }
 
