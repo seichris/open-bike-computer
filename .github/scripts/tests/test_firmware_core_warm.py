@@ -19,6 +19,20 @@ BLE = ['esp32/lib/ble_navigation/ble_navigation.cpp']
 
 
 class WarmTests(unittest.TestCase):
+    def test_unknown_diff_never_skips_qualification(self):
+        with patch.object(warm, 'ensure_baseline', return_value=False):
+            self.assertEqual(warm.select_targets('schedule', '', '', 'HEAD', lambda _: True), SUPPORTED)
+            self.assertEqual(warm.select_targets('push', '', '', 'HEAD', lambda _: True),
+                             sum(warm.FIRMWARE_TARGETS.values(), ()))
+        with patch.object(warm, 'ensure_baseline', return_value=True), \
+                patch.object(warm, 'changed_paths', side_effect=subprocess.CalledProcessError(1, 'git')):
+            self.assertEqual(warm.select_targets('push', '', 'a'*40, 'HEAD', lambda _: True),
+                             sum(warm.FIRMWARE_TARGETS.values(), ()))
+
+    def test_manual_dispatch_needs_no_history(self):
+        with patch.object(warm, 'ensure_baseline', side_effect=AssertionError):
+            self.assertEqual(warm.select_targets('workflow_dispatch', '175', '', 'HEAD', lambda _: True), PRIMARY)
+
     def test_pushes_consider_only_primary_and_affected_families(self):
         def cold(paths):
             return warm.plan('push', '', paths, False, lambda _: False)
@@ -62,6 +76,7 @@ class WarmTests(unittest.TestCase):
         with patch.dict(os.environ, GITHUB_REF='refs/heads/main', GITHUB_EVENT_NAME='push',
                         GITHUB_REPOSITORY='owner/project', REPOSITORY_ID='7', RUNNER_OS='Linux',
                         RUNNER_ARCH='X64', CORE_HASH='a' * 64, HARDWARE='', BEFORE='a'*40, GITHUB_SHA='b'*40), \
+                patch.object(warm, 'ensure_baseline', return_value=True), \
                 patch.object(warm, 'changed_paths', return_value=BLE), \
                 patch.object(warm, 'list_artifacts', side_effect=artifacts), contextlib.redirect_stdout(output):
             warm.main()

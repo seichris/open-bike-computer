@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from firmware_runtime import _safe_subtree
@@ -71,7 +71,7 @@ def _store(environment: str, request_key: str, namespace: str = "cores-v1"):
         os.close(descriptor)
 
 
-def _load_transport(entry: Path, project: Path, environment: str, request_key: str):
+def _load_transport(entry: Path, project: Path, environment: str, request_key: str, *, stage=None):
     metadata_path = entry / "transport.json"
     if entry.is_symlink() or not entry.is_dir() or stat.S_IMODE(entry.stat().st_mode) != 0o555:
         raise core.GeneratedSdkconfigError("unsafe shared core transport")
@@ -102,7 +102,7 @@ def _load_transport(entry: Path, project: Path, environment: str, request_key: s
         or not isinstance(value.get("files"), dict)
     ):
         raise core.GeneratedSdkconfigError("shared core transport identity changed")
-    manifest = core._validate_core_cache_entry(project, environment, key, entry_dir=core_dir)
+    manifest = core._validate_core_cache_entry(project, environment, key, entry_dir=core_dir, stage=stage)
     files = {p.name: (manifest["coreArchiveSha256"] if p.name == core.CORE_ARCHIVE_FILENAME else core._file_sha256(p)) for p in core_dir.iterdir()}
     if files != value["files"]:
         raise core.GeneratedSdkconfigError("shared core transport digest changed")
@@ -279,11 +279,16 @@ def restore_shared_core(project: Path, environment: str) -> bool:
     if request_key is None:
         return False
     started = time.monotonic()
-    with _store(environment, request_key) as entry:
+    with _store(environment, request_key) as entry, ExitStack() as cleanup:
         if not os.path.lexists(entry):
             print(f"FIRMWARE_SHARED_CORE_CACHE schema=1 status=miss environment={environment}", flush=True)
             return False
-        manifest, origin, source = _load_transport(entry, project, environment, request_key)
+        stage = None
+        qualification = os.environ.get("OPEN_BIKE_FIRMWARE_QUALIFICATION")
+        if core.ephemeral_core_build() and qualification not in {"fresh", "baseline", "scons", "repeat"}:
+            stage = core._new_hydration_directory(project, environment)
+            cleanup.callback(shutil.rmtree, stage)
+        manifest, origin, source = _load_transport(entry, project, environment, request_key, stage=stage)
         for path in core._sdkconfig_paths(project, environment):
             if os.path.lexists(path) and (path.is_symlink() or not core._is_generated_sdkconfig(path) or core._is_tracked(project, path)):
                 raise core.GeneratedSdkconfigError("shared core cannot replace user SDK configuration")
@@ -310,7 +315,7 @@ def restore_shared_core(project: Path, environment: str) -> bool:
             relocate_from = None if origin.resolve() == project.resolve() else origin
             rebound = core._hydrate_core_cache_entry(
                 project, environment, key, manifest,
-                entry_dir=source, relocate_from=relocate_from,
+                entry_dir=source, relocate_from=relocate_from, stage=stage,
             )
             imported = {name: value for name, value in rebound.items() if name not in ARCHIVE_FIELDS}
         # The hydrated sidecars must reproduce the transport's identity before
@@ -330,6 +335,8 @@ def restore_shared_core(project: Path, environment: str) -> bool:
                 core._publish_core_cache_entry(project, environment, key, imported)
         if not core._active_core_matches(project, environment, core._validate_core_cache_entry(project, environment, key)):
             raise core.GeneratedSdkconfigError("imported core differs from its private cache")
+        if imported is not None:
+            print(f"FIRMWARE_CORE_EXTRACTION mode={'combined' if stage is not None else 'separate'}", flush=True)
     elapsed = round((time.monotonic() - started) * 1000)
     print(f"FIRMWARE_SHARED_CORE_CACHE schema=1 status=hit environment={environment} restoreMs={elapsed}", flush=True)
     return True

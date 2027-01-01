@@ -15,7 +15,7 @@ import sys
 import tarfile
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -907,6 +907,8 @@ def _core_archive_inventory(
     archive_path: Path,
     project_dir: Path,
     environment: str,
+    *,
+    stage: Path | None = None,
 ) -> tuple[str, int]:
     if archive_path.is_symlink() or not archive_path.is_file():
         raise GeneratedSdkconfigError(
@@ -948,11 +950,19 @@ def _core_archive_inventory(
                         f"{name}"
                     )
                 names.add(name)
+                # Stage only in an empty private directory. No member becomes
+                # active until the complete inventory and transport have passed.
+                output = stage.joinpath(*parts) if stage is not None else None
+                if output is not None:
+                    output.parent.mkdir(parents=True, exist_ok=True)
                 common = {
                     "name": name,
                     "mode": member.mode,
                 }
                 if member.isdir():
+                    if output is not None:
+                        output.mkdir(exist_ok=True)
+                        output.chmod(member.mode)
                     inventory.append({**common, "type": "directory"})
                 elif member.isfile():
                     stream = archive.extractfile(member)
@@ -962,9 +972,14 @@ def _core_archive_inventory(
                         )
                     digest = hashlib.sha256()
                     total = 0
-                    for chunk in iter(lambda: stream.read(65536), b""):
-                        total += len(chunk)
-                        digest.update(chunk)
+                    with output.open("xb") if output is not None else nullcontext() as target:
+                        for chunk in iter(lambda: stream.read(65536), b""):
+                            total += len(chunk)
+                            digest.update(chunk)
+                            if target is not None:
+                                target.write(chunk)
+                    if output is not None:
+                        output.chmod(member.mode)
                     if total != member.size:
                         raise GeneratedSdkconfigError(
                             f"core cache archive file is truncated: {name}"
@@ -1005,6 +1020,11 @@ def _core_archive_inventory(
                             raise GeneratedSdkconfigError(
                                 f"core cache archive symlink escapes its root: {name}"
                             )
+                    if output is not None:
+                        if link.startswith(CORE_PROJECT_SYMLINK_PREFIX):
+                            output.symlink_to(project_dir.resolve() / project_relative)
+                        else:
+                            output.symlink_to(link)
                     symlink_names.add(name)
                     inventory.append({**common, "type": "symlink", "target": link})
                 else:
@@ -1167,6 +1187,7 @@ def _validate_core_cache_entry(
     *,
     entry_dir: Path | None = None,
     require_read_only: bool = True,
+    stage: Path | None = None,
 ) -> dict[str, object]:
     entry = entry_dir or _core_cache_entry_dir(
         project_dir, environment, core_input_key
@@ -1291,8 +1312,8 @@ def _validate_core_cache_entry(
     inventories = _ci_inventories.get()
     identity = (project_dir.resolve(), environment, core_input_key, archive_size, manifest["coreArchiveSha256"])
     inventory = inventories.get(identity) if inventories is not None else None
-    if inventory is None:
-        inventory = _core_archive_inventory(archive_path, project_dir, environment)
+    if stage is not None or inventory is None:
+        inventory = _core_archive_inventory(archive_path, project_dir, environment, stage=stage)
     if inventories is not None:
         after = archive_path.stat()
         if not os.path.samestat(before, after) or before.st_ctime_ns != after.st_ctime_ns:
@@ -1473,6 +1494,18 @@ def _extract_core_archive(
                 )
 
 
+def _new_hydration_directory(project_dir: Path, environment: str) -> Path:
+    hydration_root = project_dir / ".pio/open-bike-build/hydration"
+    hydration_root.mkdir(parents=True, exist_ok=True)
+    if hydration_root.is_symlink() or not hydration_root.is_dir():
+        raise GeneratedSdkconfigError(
+            f"refusing to use an unsafe hydration directory: {hydration_root}"
+        )
+    return Path(
+        tempfile.mkdtemp(prefix=f".{environment}.", dir=hydration_root)
+    )
+
+
 def _hydrate_core_cache_entry(
     project_dir: Path,
     environment: str,
@@ -1481,22 +1514,16 @@ def _hydrate_core_cache_entry(
     *,
     entry_dir: Path | None = None,
     relocate_from: Path | None = None,
+    stage: Path | None = None,
 ) -> dict[str, object]:
     entry = entry_dir or _core_cache_entry_dir(project_dir, environment, core_input_key)
-    hydration_root = project_dir / ".pio/open-bike-build/hydration"
-    hydration_root.mkdir(parents=True, exist_ok=True)
-    if hydration_root.is_symlink() or not hydration_root.is_dir():
-        raise GeneratedSdkconfigError(
-            f"refusing to use an unsafe hydration directory: {hydration_root}"
-        )
-    temporary = Path(
-        tempfile.mkdtemp(prefix=f".{environment}.", dir=hydration_root)
-    )
+    temporary = stage if stage is not None else _new_hydration_directory(project_dir, environment)
     try:
         try:
-            _extract_core_archive(
-                entry / CORE_ARCHIVE_FILENAME, temporary, project_dir
-            )
+            if stage is None:
+                _extract_core_archive(
+                    entry / CORE_ARCHIVE_FILENAME, temporary, project_dir
+                )
         except (OSError, tarfile.TarError) as error:
             raise GeneratedSdkconfigError(
                 f"could not hydrate the core cache archive: {error}"
@@ -1572,7 +1599,8 @@ def _hydrate_core_cache_entry(
             f"could not hydrate the core cache entry: {error}"
         ) from error
     finally:
-        shutil.rmtree(temporary, ignore_errors=True)
+        if stage is None:
+            shutil.rmtree(temporary, ignore_errors=True)
     if relocate_from is not None:
         attestation = _core_attestation(project_dir, environment)
         if attestation is None:

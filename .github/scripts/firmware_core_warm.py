@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 
 from changed_components import FIRMWARE_TARGETS, changed_paths, select_firmware_targets
@@ -41,17 +42,42 @@ def previous_schedule(repo):
         return ''  # Unknown baseline requires qualification.
 
 
+def ensure_baseline(sha):
+    """Two-tree diffs only need the endpoints, even for a multi-commit push."""
+    if not re.fullmatch(r'[0-9a-f]{40}', sha) or sha == '0' * 40:
+        return False
+    try:
+        if subprocess.run(['git', 'cat-file', '-e', sha + '^{commit}'],
+                          stderr=subprocess.DEVNULL).returncode:
+            subprocess.run(['git', 'fetch', '--no-tags', '--depth=1', 'origin', sha],
+                           check=True)
+        return True
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
+def select_targets(event, hardware, base, head, fresh):
+    paths = None
+    if event == 'push':
+        try:
+            if not ensure_baseline(base):
+                raise ValueError('missing push baseline')
+            paths = [p for p in changed_paths(event, base, head)
+                     if p.startswith(('esp32/', '.github/'))]
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            # Include experimental boards too when the affected paths are unknown.
+            return plan('workflow_dispatch', 'every', None, False, fresh)
+    weekly = event == 'schedule' and (not ensure_baseline(base) or changed(base, head))
+    return plan(event, hardware, paths, weekly, fresh)
+
+
 def main():
     env = os.environ
     event = env['GITHUB_EVENT_NAME']
     repo = env['GITHUB_REPOSITORY']
     if env['GITHUB_REF'] != 'refs/heads/main' or not env['CORE_HASH']:
         raise SystemExit('Expected main and a core input hash')
-    paths = None
-    if event == 'push':
-        paths = changed_paths(event, env['BEFORE'], env['GITHUB_SHA'])
-        paths = [p for p in paths if p.startswith(('esp32/', '.github/'))]
-    weekly = event == 'schedule' and changed(previous_schedule(repo))
+    base = previous_schedule(repo) if event == 'schedule' else env.get('BEFORE', '')
 
     def fresh(target):
         name = f"firmware-core-{env['RUNNER_OS']}-{env['RUNNER_ARCH']}-{target}-{env['CORE_HASH']}"
@@ -63,7 +89,7 @@ def main():
             return False  # A lookup failure only costs a build.
         return bool(artifact and artifact['fresh'])
 
-    targets = plan(event, env['HARDWARE'], paths, weekly, fresh)
+    targets = select_targets(event, env['HARDWARE'], base, env['GITHUB_SHA'], fresh)
     print('targets=' + json.dumps(targets, separators=(',', ':')))
 
 

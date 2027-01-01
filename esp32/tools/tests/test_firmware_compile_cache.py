@@ -5,7 +5,8 @@ import unittest
 import os
 import shutil
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+import random
 
 from build_firmware import _application_build_cache_identity
 import configparser
@@ -13,6 +14,8 @@ import re
 
 from device_registry import BOARD_FAMILIES
 from firmware_compile_cache import (
+    _prepend_include_paths,
+    accelerate_include_paths,
     GNSS_PARSER_LIBRARIES,
     GNSS_RECEIVER_TARGETS,
     STACK_PROTECTED_LIBRARIES,
@@ -34,6 +37,37 @@ else:
 
 
 class FirmwareCompileCacheTests(unittest.TestCase):
+    def test_include_merge_preserves_search_order_and_existing_duplicates(self):
+        current = ["B", "A", "B"]
+        added = ["X", "A", "Y", "X", "Z", "B"]
+        self.assertEqual(_prepend_include_paths(current, added), ["Y", "X", "Z", *current])
+        self.assertEqual(current, ["B", "A", "B"])
+        self.assertEqual(added, ["X", "A", "Y", "X", "Z", "B"])
+        for value in (None, [], "A", ("A",), [object()], [Path("X")]):
+            self.assertIsNone(_prepend_include_paths(current, value))
+            self.assertIsNone(_prepend_include_paths(value, added))
+
+    def test_include_hook_matches_pinned_scons_and_preserves_flags(self):
+        from SCons.Environment import Base
+
+        env = Base(tools=[])
+        original = Base.PrependUnique
+        rng = random.Random(44)
+        with patch.object(Base, "PrependUnique", original):
+            stats = accelerate_include_paths()
+            self.assertIs(accelerate_include_paths(), stats)
+            for i in range(1000):
+                current, added = ([str(rng.randrange(35)) for _ in range(rng.randrange(100))]
+                                  for _ in range(2))
+                values = {"CPPPATH": added, "LIBS": ["x", "y"], "LINKFLAGS": ["-lx", "-lx"]}
+                def merge(function):
+                    env.Replace(CPPPATH=current[:], LIBS=["x"], LINKFLAGS=[])
+                    function(env, delete_existing=(i % 5 == 0), **values)
+                    return [env[key][:] for key in values]
+
+                self.assertEqual(merge(original), merge(Base.PrependUnique))
+            self.assertGreater(stats["calls"], 0)
+
     def test_relocated_platformio_file_location_stays_a_raw_filesystem_path(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

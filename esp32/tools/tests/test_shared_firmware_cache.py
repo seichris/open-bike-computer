@@ -121,7 +121,8 @@ class SharedCoreCacheTests(unittest.TestCase):
             shared = next((self.root / "transport").rglob(core.CORE_ARCHIVE_FILENAME))
             private = entry / core.CORE_ARCHIVE_FILENAME
             with patch.object(core, "_core_archive_inventory", wraps=core._core_archive_inventory) as inspect:
-                with core.core_build_scope(), patch.object(core, "_write_core_archive", side_effect=AssertionError):
+                with core.core_build_scope(), patch.object(core, "_write_core_archive", side_effect=AssertionError), \
+                        patch.object(core, "_extract_core_archive", side_effect=AssertionError):
                     self.assertTrue(restore_shared_core(origin, self.environment))
                     with patch.object(core, "_active_core_matches", side_effect=AssertionError):
                         self.assertIn(origin / "sdkconfig.defaults", core.restored_sdkconfigs(origin, self.environment))
@@ -131,6 +132,7 @@ class SharedCoreCacheTests(unittest.TestCase):
                     self.assertEqual(private.read_bytes(), shared.read_bytes())
                     self.assertFalse(private.samefile(shared))
                     self.assertEqual(inspect.call_count, 1)
+                    self.assertFalse(inspect.call_args.kwargs["stage"].exists())
                 self.assertFalse(core.ephemeral_core_build())
                 with core.core_build_scope():
                     core._validate_core_cache_entry(origin, self.environment, key)
@@ -238,6 +240,26 @@ class SharedCoreCacheTests(unittest.TestCase):
         with self.fixture.fake_core(target):
             (target / "platformio.ini").write_text(f"[env:{self.environment}]\nplatform = different\n")
             self.assertFalse(restore_shared_core(target, self.environment))
+
+    @patch.dict(os.environ, {"OPEN_BIKE_FIRMWARE_EPHEMERAL": "1"})
+    def test_combined_inventory_mismatch_discards_stage_before_hydration(self):
+        origin = self.project("producer")
+        with self.fixture.fake_core(origin) as installed:
+            self.publish(origin)
+            manifest = next((self.root / "transport").rglob("manifest.json"))
+            data = json.loads(manifest.read_text())
+            data["coreArchiveInventorySha256"] = "0" * 64
+            manifest.chmod(0o644)
+            manifest.write_text(json.dumps(data))
+            manifest.chmod(0o444)
+            (origin / "sdkconfig.defaults").unlink()
+            marker = installed / "penv/bin/esptool"
+            marker.write_bytes(b"untouched")
+            with core.core_build_scope(), self.assertRaisesRegex(core.GeneratedSdkconfigError, "inventory"):
+                restore_shared_core(origin, self.environment)
+            self.assertEqual(marker.read_bytes(), b"untouched")
+            self.assertFalse((origin / "sdkconfig.defaults").exists())
+            self.assertEqual(list((origin / ".pio/open-bike-build/hydration").iterdir()), [])
 
     def test_corrupt_archive_is_rejected_before_hydration(self):
         origin = self.project("producer")
