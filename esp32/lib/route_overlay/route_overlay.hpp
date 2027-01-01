@@ -75,7 +75,12 @@ public:
                uint64_t scene, bool canvasValid, bool hasReferenceTrack = false);
   void draw(map_surface::Rgb565A8Surface surface, bool smoothEdges,
             map_building_coverage::RouteOcclusion occlusion);
-  void invalidate() { painted_ = false; }
+  // Called before Paint only. Direct drawing clears and owns the whole layer.
+  size_t clearPreviousAlpha(map_surface::Rgb565A8Surface surface) const;
+  void invalidate() {
+    painted_ = false;
+    previous_ = {};
+  }
 
 private:
   struct Stroke {
@@ -92,6 +97,8 @@ private:
   uint32_t revision_ = 0;
   uint16_t points_ = 0, count_ = 0;
   bool painted_ = false;
+  map_surface::Rgb565A8Surface previous_{};
+  int32_t left_ = 0, top_ = 0, right_ = 0, bottom_ = 0;
 };
 
 struct BakedRoute {
