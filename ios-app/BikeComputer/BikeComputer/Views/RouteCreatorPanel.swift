@@ -16,6 +16,7 @@ struct RouteCreatorPanel: View {
     let onCancel: () -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ScaledMetric(relativeTo: .body) private var stopRowHeight: CGFloat = 52
     /// Everything in the expanded panel except the stops list.
     @ScaledMetric(relativeTo: .body) private var expandedChromeHeight: CGFloat = 330
@@ -118,9 +119,9 @@ struct RouteCreatorPanel: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
-            // The panel grows upwards from the bottom of the screen, so the
-            // modes stay under the finger while the text above changes.
-            travelModePicker
+            if pinsTravelModes {
+                travelModePicker
+            }
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 16)
@@ -187,10 +188,23 @@ struct RouteCreatorPanel: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            if !pinsTravelModes {
+                travelModePicker
+            }
             routeSummary
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+
+    /// The panel grows upwards from the bottom of the screen, so segments below
+    /// everything else stay under the finger while the text above changes. Large
+    /// text, where the modes are a menu, and landscape leave no room for that:
+    /// there the modes scroll with the details.
+    private var pinsTravelModes: Bool {
+        !showsTravelModeMenu && verticalSizeClass != .compact
+    }
+
+    private var showsTravelModeMenu: Bool { dynamicTypeSize > .xLarge }
 
     /// Keeps its height while the next route is calculated, so a second tap on
     /// the buttons above does not land on a stop.
@@ -222,7 +236,7 @@ struct RouteCreatorPanel: View {
             }
         }
         Group {
-            if dynamicTypeSize > .xLarge {
+            if showsTravelModeMenu {
                 picker
                     .pickerStyle(.menu)
                     .frame(maxWidth: .infinity)
