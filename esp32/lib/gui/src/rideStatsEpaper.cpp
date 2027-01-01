@@ -72,8 +72,8 @@ void presentValue(const SlotObjects &slot, std::size_t index,
     lv_obj_set_pos(slot.heart, value.right() + heartGap,
                     value.y + (value.height - heartSize) / 2);
     lv_obj_set_size(slot.heart, heartSize, heartSize);
-    if (widget.available) lv_obj_clear_flag(slot.heart, LV_OBJ_FLAG_HIDDEN);
   }
+  setVisible(slot.heart, heart && widget.available);
   const char *text = widget.value.data();
   if (signBlock) {
     // Reserve a sign column even when the value is positive or unavailable.
@@ -82,9 +82,9 @@ void presentValue(const SlotObjects &slot, std::size_t index,
     const bool negative = widget.available && text[0] == '-' && text[1] != '-';
     applyMetricText(slot.sign, negative ? "-" : "", signRect, font,
                     LV_TEXT_ALIGN_LEFT);
-    lv_obj_clear_flag(slot.sign, LV_OBJ_FLAG_HIDDEN);
     if (negative) ++text;
   }
+  setVisible(slot.sign, signBlock != 0);
   // Unexpected/unsupported values fail closed; never silently clip or
   // resize a live cell. Availability does not change its font or anchor.
   if (font && (!ride_metric_typography::supportsText(font, text) ||

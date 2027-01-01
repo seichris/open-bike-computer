@@ -139,9 +139,11 @@ void setMetricTitleIfChanged(lv_obj_t *label, const char *text,
       break;
     }
   }
-  lv_obj_set_style_text_font(label, selected, 0);
+  if (lv_obj_get_style_text_font(label, LV_PART_MAIN) != selected)
+    lv_obj_set_style_text_font(label, selected, 0);
   // Captions may elide as a last resort; numeric values never do.
-  lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+  if (lv_label_get_long_mode(label) != LV_LABEL_LONG_DOT)
+    lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
   setLabelIfChanged(label, text);
 }
 
@@ -150,8 +152,10 @@ void applyMetricText(lv_obj_t *label, const char *text,
                      const lv_font_t *font, lv_text_align_t align) {
   lv_obj_set_pos(label, rect.x, rect.y);
   lv_obj_set_size(label, rect.width, rect.height);
-  lv_obj_set_style_text_align(label, align, 0);
-  lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
+  if (lv_obj_get_style_text_align(label, LV_PART_MAIN) != align)
+    lv_obj_set_style_text_align(label, align, 0);
+  if (lv_label_get_long_mode(label) != LV_LABEL_LONG_CLIP)
+    lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
   if (font != nullptr &&
       lv_obj_get_style_text_font(label, LV_PART_MAIN) != font) {
     lv_obj_set_style_text_font(label, font, 0);
@@ -200,8 +204,10 @@ void setHeartValue(lv_obj_t *label, lv_obj_t *heart, const char *text,
   applyMetricText(label, text, placement.value, font, LV_TEXT_ALIGN_LEFT);
   lv_obj_set_pos(heart, placement.heart.x, placement.heart.y);
   lv_obj_set_size(heart, placement.heart.width, placement.heart.height);
-  lv_obj_set_style_text_color(heart, lv_color_hex(0xFF3B30), 0);
-  lv_obj_clear_flag(heart, LV_OBJ_FLAG_HIDDEN);
+  const auto red = lv_color_hex(0xFF3B30);
+  if (!lv_color_eq(lv_obj_get_style_text_color(heart, LV_PART_MAIN), red))
+    lv_obj_set_style_text_color(heart, red, 0);
+  ride_stats_family::setVisible(heart, true);
 }
 // End of the label helpers shared with rideStatsFamily.
 
@@ -448,23 +454,19 @@ void hideZonePresentation() {
   displayedZoneIndex = -2;
 }
 
-void setConfigurableSlotHidden(ConfigurableSlotView &slot, bool hidden) {
-  auto set = [hidden](lv_obj_t *object) {
-    if (object == nullptr)
-      return;
-    if (hidden)
-      lv_obj_add_flag(object, LV_OBJ_FLAG_HIDDEN);
-    else
-      lv_obj_clear_flag(object, LV_OBJ_FLAG_HIDDEN);
-  };
-  set(slot.labels.title);
-  set(slot.labels.value);
-  set(slot.heart);
-  set(slot.sign);
-  for (lv_obj_t *segment : slot.zoneSegments)
-    set(segment);
-  set(slot.zoneHeart);
-  set(slot.zoneLabel);
+void showSlotParts(ConfigurableSlotView &slot, bool title, bool value) {
+  using ride_stats_family::setVisible;
+  setVisible(slot.labels.title, title);
+  setVisible(slot.labels.value, value);
+  if (!value) {
+    setVisible(slot.heart, false);
+    setVisible(slot.sign, false);
+  }
+  if (!title || value) {
+    for (lv_obj_t *segment : slot.zoneSegments) setVisible(segment, false);
+    setVisible(slot.zoneHeart, false);
+    setVisible(slot.zoneLabel, false);
+  }
 }
 
 void createConfigurableSlot(std::size_t index) {
@@ -499,7 +501,7 @@ void createConfigurableSlot(std::size_t index) {
   lv_obj_set_style_text_font(slot.zoneLabel, (i18n::chinese() ? &lv_font_montserrat_16 : &lv_font_montserrat_14), 0);
   lv_obj_set_style_text_align(slot.zoneLabel, LV_TEXT_ALIGN_CENTER, 0);
   lv_label_set_long_mode(slot.zoneLabel, LV_LABEL_LONG_CLIP);
-  setConfigurableSlotHidden(slot, true);
+  showSlotParts(slot, false, false);
 }
 
 void hideLegacyWorkoutMetrics() {
@@ -546,28 +548,27 @@ void updateConfigurableZone(
     const auto &segment = presentation.segments[index];
     lv_obj_set_pos(slot.zoneSegments[index], segment.x, segment.y);
     lv_obj_set_size(slot.zoneSegments[index], segment.width, segment.height);
-    lv_obj_set_style_bg_color(
-        slot.zoneSegments[index],
-        lv_color_hex(presentation.segmentColors[index]), 0);
-    lv_obj_clear_flag(slot.zoneSegments[index], LV_OBJ_FLAG_HIDDEN);
+    const auto color = lv_color_hex(presentation.segmentColors[index]);
+    if (!lv_color_eq(lv_obj_get_style_bg_color(slot.zoneSegments[index], LV_PART_MAIN), color))
+      lv_obj_set_style_bg_color(slot.zoneSegments[index], color, 0);
+    ride_stats_family::setVisible(slot.zoneSegments[index], true);
   }
   const lv_color_t foreground = lv_color_hex(presentation.foregroundColor);
   lv_obj_set_pos(slot.zoneHeart, presentation.heart.x, presentation.heart.y);
   lv_obj_set_size(slot.zoneHeart, presentation.heart.width,
                   presentation.heart.height);
-  lv_obj_set_style_text_color(slot.zoneHeart, foreground, 0);
-  if (presentation.heartVisible)
-    lv_obj_clear_flag(slot.zoneHeart, LV_OBJ_FLAG_HIDDEN);
-  else
-    lv_obj_add_flag(slot.zoneHeart, LV_OBJ_FLAG_HIDDEN);
+  if (!lv_color_eq(lv_obj_get_style_text_color(slot.zoneHeart, LV_PART_MAIN), foreground))
+    lv_obj_set_style_text_color(slot.zoneHeart, foreground, 0);
+  ride_stats_family::setVisible(slot.zoneHeart, presentation.heartVisible);
   lv_obj_set_pos(slot.zoneLabel, presentation.label.x, presentation.label.y);
   lv_obj_set_size(slot.zoneLabel, presentation.label.width,
                   presentation.label.height);
-  lv_obj_set_style_text_color(slot.zoneLabel, foreground, 0);
+  if (!lv_color_eq(lv_obj_get_style_text_color(slot.zoneLabel, LV_PART_MAIN), foreground))
+    lv_obj_set_style_text_color(slot.zoneLabel, foreground, 0);
   setMetricValueIfChanged(slot.zoneLabel, presentation.labelText.data(),
                            presentation.label,
                            ride_metric_typography::Role::Zone);
-  lv_obj_clear_flag(slot.zoneLabel, LV_OBJ_FLAG_HIDDEN);
+  ride_stats_family::setVisible(slot.zoneLabel, true);
 }
 
 void updateConfigurableSlots(
@@ -583,10 +584,12 @@ void updateConfigurableSlots(
       ride_stats_family::valueFonts(widgets, rideLayout);
   for (std::size_t index = 0; index < configurableSlots.size(); ++index) {
     ConfigurableSlotView &slot = configurableSlots[index];
-    setConfigurableSlotHidden(slot, true);
-    slot.displayedZone = -2;
     const auto &widget = widgets[index];
-    if (widget.kind == ride_stats_widget::PresentationKind::Empty)
+    const bool empty = widget.kind == ride_stats_widget::PresentationKind::Empty;
+    const bool zone = widget.kind == ride_stats_widget::PresentationKind::ZoneStrip &&
+                      widget.available;
+    showSlotParts(slot, !empty, !empty && !zone);
+    if (empty)
       continue;
     const auto rect =
         ride_telemetry_layout::configurableSlotRect(rideLayout, index);
@@ -600,13 +603,12 @@ void updateConfigurableSlots(
       std::snprintf(title, sizeof(title), "%s", widget.title);
     setMetricTitleIfChanged(slot.labels.title, title,
                              index == 0 ? rideLayout.heroUnit : rect);
-    lv_obj_clear_flag(slot.labels.title, LV_OBJ_FLAG_HIDDEN);
-    if (widget.kind == ride_stats_widget::PresentationKind::ZoneStrip &&
-        widget.available) {
+    if (zone) {
+      // The count, heart and layout may change at the same zone index.
+      slot.displayedZone = -2;
       updateConfigurableZone(slot, rect, widget);
       continue;
     }
-    lv_obj_clear_flag(slot.labels.value, LV_OBJ_FLAG_HIDDEN);
     ride_stats_family::presentValue(
         {slot.labels.value, slot.heart, slot.sign}, index, widget,
         layout.slots[index], model, rideLayout, rect, sharedFonts[index]);
@@ -889,7 +891,7 @@ void updateMetricLayout(const ride_telemetry_presenter::ViewModel &model) {
     return;
   }
   for (ConfigurableSlotView &slot : configurableSlots)
-    setConfigurableSlotHidden(slot, true);
+    showSlotParts(slot, false, false);
   lv_obj_clear_flag(rideSpeedValue, LV_OBJ_FLAG_HIDDEN);
   lv_obj_clear_flag(rideSpeedUnit, LV_OBJ_FLAG_HIDDEN);
   lv_obj_clear_flag(rideDistance.title, LV_OBJ_FLAG_HIDDEN);
