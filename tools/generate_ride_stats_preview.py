@@ -23,7 +23,7 @@ FUNCTIONS = (
     'metricFontRole', 'metricValueRect', 'setLabelIfChanged',
     'setMetricTitleIfChanged', 'applyMetricText', 'setMetricValueIfChanged',
     'setHeartValue', 'createMetricTitle', 'createMetric', 'drawHeartIcon',
-    'createHeartIcon', 'setConfigurableSlotHidden', 'createConfigurableSlot',
+    'createHeartIcon', 'showSlotParts', 'createConfigurableSlot',
     'updateConfigurableZone', 'updateConfigurableSlots',
 )
 INPUTS = (
