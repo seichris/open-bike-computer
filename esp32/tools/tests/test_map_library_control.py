@@ -839,8 +839,26 @@ int main(){using namespace map_transfer;
     assert(s.installer_.checksOpened==2&&!s.libraryMaps_[0].available&&s.libraryMaps_[1].available);
     // A GPS suggestion reads no payload: the comparison goes on where it was.
     reset();MapTransferHttpServer ride;parked(ride);ride.considerMapSuggestion(0,0,false);
-    assert(ride.libraryAction_=="suggest");settle(ride);
+    assert(ride.libraryAction_=="suggest");
+    ride.submitLibraryTask();assert(ride.queuedDeferrable_&&ride.runQueued());settle(ride);
     assert(ride.libraryCoverageKnown_&&ride.installer_.filesRead==4&&ride.installer_.checksOpened==1);
+  }
+  {
+    // A first frame or camera capture can refuse a suggestion. The next
+    // foreground command must not be blocked by that unsubmitted probe.
+    for(bool transfer:{false,true}){
+      reset();MapTransferHttpServer s;liveHome(s);
+      s.storageControlSubmit_=[](void(*)(void*),void*,bool deferrable){
+        assert(deferrable);return false;
+      };
+      s.considerMapSuggestion(0,0,false);assert(s.libraryAction_=="suggest");
+      s.submitLibraryTask();
+      assert(s.libraryAction_.empty()&&!s.librarySubmitted_&&!s.libraryCoverageKnown_);
+      s.considerMapSuggestion(0,0,false);assert(s.libraryAction_=="suggest");
+      s.submitLibraryTask();
+      if(transfer)assert(s.setEnabled(true));
+      else assert(s.requestMapLibrary("refresh","","",""));
+    }
   }
   {
     // A queued action, a shutdown and a transfer stop a submitted slice before
