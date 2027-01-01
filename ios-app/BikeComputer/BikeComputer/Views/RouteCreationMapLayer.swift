@@ -139,7 +139,8 @@ final class RouteCreationMapLayer {
     func update(
         _ creation: MapRouteCreation?,
         on mapView: MKMapView,
-        bottomPadding: CGFloat?
+        bottomPadding: CGFloat?,
+        leadingPadding: CGFloat = 0
     ) -> Bool {
         guard let creation else { return clear(from: mapView) }
         let previous = displayed
@@ -186,7 +187,8 @@ final class RouteCreationMapLayer {
         // A nil padding means the panel is searching or not laid out yet; a
         // tiny visible area means the keyboard is still leaving. Wait for both.
         guard pendingCameraCheck,
-              let padding = edgePadding(on: mapView, bottomPadding: bottomPadding) else { return false }
+              let padding = edgePadding(
+                  on: mapView, bottomPadding: bottomPadding, leadingPadding: leadingPadding) else { return false }
         pendingCameraCheck = false
         // The camera moves only to bring a stop or the new route into view,
         // so pans, zooms and pins dropped on screen stay where the rider put them.
@@ -279,11 +281,18 @@ final class RouteCreationMapLayer {
         annotations = kept + added
     }
 
-    /// The map left uncovered above the panel, or nil when it is unknown or
-    /// too small to fit anything into.
-    private func edgePadding(on mapView: MKMapView, bottomPadding: CGFloat?) -> UIEdgeInsets? {
+    /// The map left uncovered above or beside the panel, or nil when it is
+    /// unknown or too small to fit anything into.
+    private func edgePadding(
+        on mapView: MKMapView,
+        bottomPadding: CGFloat?,
+        leadingPadding: CGFloat
+    ) -> UIEdgeInsets? {
         guard let bottom = bottomPadding, bottom.isFinite, bottom >= 0 else { return nil }
-        let padding = UIEdgeInsets(top: 120, left: 40, bottom: bottom, right: 72)
+        // In landscape the map buttons stand inside the screen's side margin.
+        let padding = UIEdgeInsets(
+            top: 120, left: max(leadingPadding, 40), bottom: bottom, right: 72 + mapView.safeAreaInsets.right
+        )
         let visible = mapView.bounds.inset(by: padding)
         guard visible.width >= minimumVisibleSide, visible.height >= minimumVisibleSide else { return nil }
         return padding

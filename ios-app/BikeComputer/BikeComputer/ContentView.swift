@@ -115,6 +115,7 @@ struct ContentView: View {
     private let onApplicationActiveChange: (Bool) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @AppStorage(SettingsCollectionLayout.preferenceKey) private var savedRoutePhotoLayout: SettingsCollectionLayout = .grid
     @State private var savedRoutePhotoIdentities: Set<WatchRouteIdentityV1>?
     
@@ -153,8 +154,8 @@ struct ContentView: View {
     @State private var hasPendingRouteSearchAfterSheetDismissal = false
     @State private var hasPendingRouteCreationAfterSheetDismissal = false
     @State private var isRouteCreatorExpanded = true
-    /// The Create a Route panel's top edge on screen.
-    @State private var routeCreatorPanelTop: CGFloat?
+    /// Where the Create a Route panel is on screen.
+    @State private var routeCreatorPanelFrame: CGRect?
     @State private var routeCreationPolylines = RouteCreationPolylineCache()
     @State private var dismissedOfflineMapOnboarding = false
     @State private var confirmedDeviceMapMissing = false
@@ -352,7 +353,12 @@ struct ContentView: View {
                 }
 
                 VStack(spacing: 0) {
-                    topOverlay
+                    if showsRouteCreatorBesideMap, isRouteCreatorSearching {
+                        // The keyboard leaves no height for both in landscape.
+                        Color.clear.frame(height: 8)
+                    } else {
+                        topOverlay
+                    }
 
                     if workoutStore.presentation.isWorkoutActive,
                        let issue =
@@ -415,7 +421,7 @@ struct ContentView: View {
 
                     Spacer()
 
-                    if showsSupplementaryMapChrome {
+                    if showsSupplementaryMapChrome, !showsRouteCreatorBesideMap {
                         HStack {
                             Spacer()
                             mapControlCluster
@@ -592,14 +598,14 @@ struct ContentView: View {
             if identity == nil { synchronizeRideMetricsSheet() }
         }
         .onChange(of: routeCreation.isActive) { isActive in
-            routeCreatorPanelTop = nil
+            routeCreatorPanelFrame = nil
             if !isActive { synchronizeRideMetricsSheet() }
         }
-        .onPreferenceChange(RouteCreatorPanelTopKey.self) { top in
+        .onPreferenceChange(RouteCreatorPanelFrameKey.self) { frame in
             Task { @MainActor in
-                guard routeCreation.isActive, let top, top.isFinite,
-                      routeCreatorPanelTop != top else { return }
-                routeCreatorPanelTop = top
+                guard routeCreation.isActive, let frame, frame.minY.isFinite, frame.maxX.isFinite,
+                      routeCreatorPanelFrame != frame else { return }
+                routeCreatorPanelFrame = frame
             }
         }
         .task {
@@ -1659,12 +1665,25 @@ struct ContentView: View {
         routeCreation.isActive && routeCreation.searchingStopID != nil
     }
 
+    /// In landscape Create a Route stands at the side, where it can use the
+    /// screen's height. Under the map buttons only a strip would be left for it.
+    private var showsRouteCreatorBesideMap: Bool {
+        routeCreation.isActive && !coordinator.isNavigating && verticalSizeClass == .compact
+    }
+
     /// The map covered below the panel's top edge, keyboard included. Nil
     /// while searching, so the map does not move under the keyboard.
     private func routeCreationBottomPadding(in proxy: GeometryProxy) -> CGFloat? {
-        guard !isRouteCreatorSearching, let top = routeCreatorPanelTop else { return nil }
+        guard !isRouteCreatorSearching, let panel = routeCreatorPanelFrame else { return nil }
+        guard !showsRouteCreatorBesideMap else { return 24 }
         let screenBottom = proxy.frame(in: .global).maxY + proxy.safeAreaInsets.bottom
-        return max(screenBottom - top, 0) + 12
+        return max(screenBottom - panel.minY, 0) + 12
+    }
+
+    /// The map covered by the panel when it stands beside the map.
+    private var routeCreationLeadingPadding: CGFloat {
+        guard showsRouteCreatorBesideMap, let panel = routeCreatorPanelFrame else { return 0 }
+        return panel.maxX + 12
     }
 
     private func cancelRoutePlan() {
@@ -2348,21 +2367,30 @@ struct ContentView: View {
             }
 
             if !coordinator.isNavigating, routeCreation.isActive {
-                RouteCreatorPanel(
-                    session: routeCreation,
-                    destinationStore: coordinator.destinationStore,
-                    currentLocation: coordinator.currentLocation,
-                    isExpanded: $isRouteCreatorExpanded,
-                    maxHeight: maxHeight,
-                    onSave: saveCreatedRoute,
-                    onCancel: { routeCreation.end() }
-                )
-                .background {
-                    GeometryReader { layout in
-                        Color.clear.preference(
-                            key: RouteCreatorPanelTopKey.self,
-                            value: layout.frame(in: .global).minY
-                        )
+                HStack(alignment: .bottom, spacing: 12) {
+                    RouteCreatorPanel(
+                        session: routeCreation,
+                        destinationStore: coordinator.destinationStore,
+                        currentLocation: coordinator.currentLocation,
+                        isExpanded: $isRouteCreatorExpanded,
+                        maxHeight: showsRouteCreatorBesideMap ? .infinity : maxHeight,
+                        onSave: saveCreatedRoute,
+                        onCancel: { routeCreation.end() }
+                    )
+                    .background {
+                        GeometryReader { layout in
+                            Color.clear.preference(
+                                key: RouteCreatorPanelFrameKey.self,
+                                value: layout.frame(in: .global)
+                            )
+                        }
+                    }
+                    .frame(maxWidth: showsRouteCreatorBesideMap ? 360 : nil)
+                    if showsRouteCreatorBesideMap {
+                        Spacer(minLength: 0)
+                        if showsSupplementaryMapChrome {
+                            mapControlCluster
+                        }
                     }
                 }
                 .padding(.horizontal, 12)
@@ -2882,6 +2910,7 @@ struct ContentView: View {
                 ? routeCreation.mapInput(polylines: routeCreationPolylines)
                 : nil,
             routeCreationBottomPadding: routeCreationBottomPadding,
+            routeCreationLeadingPadding: routeCreationLeadingPadding,
             onRouteCreationLongPress: isCreatingRoute
                 ? { addRouteCreationStop(at: $0) }
                 : nil,
@@ -3068,11 +3097,11 @@ struct ContentView: View {
     }
 }
 
-/// The Create a Route panel's top edge, so the map fits stops above it.
-private struct RouteCreatorPanelTopKey: PreferenceKey {
-    static let defaultValue: CGFloat? = nil
+/// Where the Create a Route panel is, so the map fits stops above or beside it.
+private struct RouteCreatorPanelFrameKey: PreferenceKey {
+    static let defaultValue: CGRect? = nil
 
-    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+    static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) {
         value = nextValue() ?? value
     }
 }

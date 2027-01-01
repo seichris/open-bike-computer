@@ -18,6 +18,7 @@ private final class RecordingMapView: MKMapView {
     private(set) var deselectionCount = 0
     private(set) var cameraUpdateCount = 0
     private(set) var regionUpdateCount = 0
+    private(set) var fittedPaddings: [UIEdgeInsets] = []
     private var recordedSelectedAnnotations: [MKAnnotation] = []
     private var recordedUserTrackingMode: MKUserTrackingMode = .none
     var pointForCoordinate: ((CLLocationCoordinate2D) -> CGPoint)?
@@ -42,6 +43,10 @@ private final class RecordingMapView: MKMapView {
 
     override func setRegion(_ region: MKCoordinateRegion, animated: Bool) {
         regionUpdateCount += 1
+    }
+
+    override func setVisibleMapRect(_ mapRect: MKMapRect, edgePadding insets: UIEdgeInsets, animated: Bool) {
+        fittedPaddings.append(insets)
     }
 
     override func view(for annotation: MKAnnotation) -> MKAnnotationView? {
@@ -155,6 +160,7 @@ struct DestinationCalloutLayoutTests {
         await testFallbackAddress()
         await testStaleResolutionCancellation()
         await testRouteCreationLongPressAndStopPins()
+        testRouteCreationFitsBesideLandscapePanel()
 
         print("DestinationCalloutLayoutTests passed")
     }
@@ -275,6 +281,33 @@ struct DestinationCalloutLayoutTests {
             "outside route creation, touch and hold drops a Navigate Here pin as before"
         )
         await coordinator.waitForReverseGeocodingForTesting()
+    }
+
+    /// In landscape the Create a Route panel covers the map's left side, so a
+    /// stop behind it is out of sight and the map brings it out.
+    @MainActor
+    private static func testRouteCreationFitsBesideLandscapePanel() {
+        let map = RecordingMapView(frame: CGRect(x: 0, y: 0, width: 667, height: 375))
+        let layer = MapViewContainer.Coordinator(addressResolver: { _ in nil }).routeCreationLayer
+        func creation(_ latitude: Double) -> MapRouteCreation {
+            MapRouteCreation(
+                stops: [.init(id: UUID(), coordinate: .init(latitude: latitude, longitude: -0.1),
+                              label: "Office", kind: .destination)],
+                routeID: nil,
+                polyline: nil
+            )
+        }
+        map.pointForCoordinate = { _ in CGPoint(x: 480, y: 200) }
+        layer.update(creation(51.50), on: map, bottomPadding: 24, leadingPadding: 384)
+        precondition(map.fittedPaddings.isEmpty, "a stop beside the landscape panel leaves the map where it is")
+        map.pointForCoordinate = { _ in CGPoint(x: 200, y: 200) }
+        layer.update(creation(51.51), on: map, bottomPadding: 24, leadingPadding: 384)
+        precondition(
+            map.fittedPaddings == [UIEdgeInsets(top: 120, left: 384, bottom: 24, right: 72)],
+            "a stop behind the landscape panel is brought into the map beside it"
+        )
+        layer.update(creation(51.52), on: map, bottomPadding: 24)
+        precondition(map.fittedPaddings.count == 1, "without a panel at the side the same stop is in sight")
     }
 
     @MainActor

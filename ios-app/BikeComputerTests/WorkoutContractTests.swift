@@ -8915,7 +8915,7 @@ private struct WorkoutContractTestSuite {
         )
         expect(
             compactContent.contains(
-                "ifshowsSupplementaryMapChrome{HStack{Spacer()mapControlCluster}"
+                "ifshowsSupplementaryMapChrome,!showsRouteCreatorBesideMap{HStack{Spacer()mapControlCluster}"
             )
                 && compactContent.contains(
                     "ifshouldShowOfflineMapStatusChip,showsSupplementaryMapChrome{offlineMapStatusChip"
