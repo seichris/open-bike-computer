@@ -423,9 +423,22 @@ std::string contractError(const Bytes &blockBytes, uint32_t buildings) {
   StagedMap map;
   map.add("+0000+0000/0_0.fmb", blockBytes);
   map.add("assets/street-labels.fma", font());
-  return map.installer
-      .validateLabelContracts(map.directory, map.finish(buildings), true)
-      .code;
+  auto manifest = map.finish(buildings);
+  const auto status = map.installer.validateLabelContracts(map.directory, manifest, true);
+  using Mode = map_transfer::MapTransferInstaller::BlockDigest;
+  const auto verify = [&] {
+    return map.installer.validateLabelContracts(
+        map.directory, manifest, true, {}, Mode::DuringValidation);
+  };
+  CHECK(verify().code == status.code);
+  auto &file = manifest.files.front();
+  const auto digest = file.sha256;
+  file.sha256.assign(64, '0');
+  CHECK(verify().code == "stream_payload_integrity");
+  file.sha256 = digest;
+  CHECK(std::filesystem::remove(map.directory + "/" + file.path));
+  CHECK(verify().code == "stream_payload_integrity");
+  return status.code;
 }
 
 void testBrokenContractsAreStillRefused() {
