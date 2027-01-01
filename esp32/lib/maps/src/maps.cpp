@@ -4857,7 +4857,7 @@ bool Maps::readVectorMap(
       // The profile is copied into the immutable render request. A debug
       // session can therefore cancel and replace a job between bounded units,
       // but can never change its admission limits halfway through a pass.
-      const auto decisions = map_building_admission::select(
+      const auto decisions = map_building_admission::selectOrdered(
           candidates, quotas, &admissionDiagnostics);
       candidateBuildings = visibleRecords;
       const size_t metadataDeferred =
