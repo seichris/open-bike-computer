@@ -6022,6 +6022,19 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
   request.context.labelGutter = request.overscanPixels;
   request.context.effectiveRotationMode = rotationMode == ROT_COURSE_UP ? 1 : 0;
 
+  // The rectangular AMOLED keeps the rider free to move over a fixed
+  // guidance frame. Keep the full camera for selection and crop only the
+  // raster, using the same safety margin checked at publication.
+  if (board::identity::amoled && !MAP_RENDER_ROUND_VIEWPORT &&
+      !board::display::navigationMapMotion &&
+      map_profile_protocol::STABLE_CAMERA_ENABLED && guidanceScreenActive &&
+      !request.context.followViewportShift && !presentationGestureOwnsTransforms() &&
+      !panel_video::useFollowCamera() && !panel_video::useArrowWindows() &&
+      (request.context.style.visibilityMask & map_terrain::MASK) == 0 &&
+      request.overscanPixels > MAP_RENDER_SAFETY_PIXELS) {
+    request.followRasterInset = request.overscanPixels - MAP_RENDER_SAFETY_PIXELS;
+  }
+
   const bool recoveringExit = exitRecoveryPending_ && guidanceScreenActive &&
                               rotationMode == ROT_COURSE_UP && presentedPose.headingValid;
   if (recoveringExit && MAP_RENDER_ROUND_VIEWPORT &&
