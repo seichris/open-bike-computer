@@ -381,6 +381,10 @@ struct SurfaceWorkspace {
     bool valid;
   };
 
+  MapBuildingVector<ScreenPoint> screenRing;
+  MapBuildingVector<map_projection::GroundPoint> ground;
+  MapBuildingVector<map_projection::GroundPoint> clipped;
+
   MapBuildingVector<Vertex> vertices;
 };
 
@@ -459,11 +463,25 @@ bool renderSurfaces(const Building &building,
   const double minimumHeight =
       extrude ? building.minimumHeightDm / 10.0 : 0.0;
   const double height = extrude ? building.heightDm / 10.0 : 0.0;
-  MapBuildingVector<ScreenPoint> screenRing;
-  MapBuildingVector<map_projection::GroundPoint> ground;
-  MapBuildingVector<map_projection::GroundPoint> clipped;
-
   SurfaceWorkspace localWorkspace;
+  // Do not pin a dense outlier's temporary rings for the rest of the pass.
+  // Drop retained storage first to avoid stacking it on top of that peak.
+  constexpr size_t kRetainedRingPoints = 128;
+  bool reuse = workspace != nullptr;
+  if (reuse) {
+    for (const auto &ring : building.rings) {
+      if (ring.points.size() <= kRetainedRingPoints) continue;
+      decltype(workspace->screenRing){}.swap(workspace->screenRing);
+      decltype(workspace->ground){}.swap(workspace->ground);
+      decltype(workspace->clipped){}.swap(workspace->clipped);
+      reuse = false;
+      break;
+    }
+  }
+  auto &scratch = reuse ? *workspace : localWorkspace;
+  auto &screenRing = scratch.screenRing;
+  auto &ground = scratch.ground;
+  auto &clipped = scratch.clipped;
   auto &vertices = (workspace != nullptr ? *workspace : localWorkspace).vertices;
   vertices.clear();
   const auto groundForPoint = [&](const auto &point) {

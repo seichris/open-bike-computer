@@ -109,6 +109,49 @@ class SharedCoreCacheTests(unittest.TestCase):
             self.assertTrue(entry.is_dir())
             self.assertTrue(core.prepare_generated_sdkconfigs(origin, self.environment))
 
+    @patch.dict(os.environ, {"OPEN_BIKE_FIRMWARE_EPHEMERAL": "1"})
+    def test_ci_copy_reuses_inventory_only_within_build_and_rechecks_bytes(self):
+        origin = self.project("producer")
+        with self.fixture.fake_core(origin):
+            self.publish(origin)
+            key = core.core_input_key(origin, self.environment)
+            entry = core._core_cache_entry_dir(origin, self.environment, key)
+            core._quarantine_core_cache_entry(origin, self.environment, key, "unit test")
+            (origin / "sdkconfig.defaults").unlink()
+            shared = next((self.root / "transport").rglob(core.CORE_ARCHIVE_FILENAME))
+            private = entry / core.CORE_ARCHIVE_FILENAME
+            with patch.object(core, "_core_archive_inventory", wraps=core._core_archive_inventory) as inspect:
+                with core.core_build_scope(), patch.object(core, "_write_core_archive", side_effect=AssertionError):
+                    self.assertTrue(restore_shared_core(origin, self.environment))
+                    self.assertTrue(core.prepare_generated_sdkconfigs(origin, self.environment))
+                    self.assertEqual(private.read_bytes(), shared.read_bytes())
+                    self.assertFalse(private.samefile(shared))
+                    self.assertEqual(inspect.call_count, 1)
+                self.assertFalse(core.ephemeral_core_build())
+                with core.core_build_scope():
+                    core._validate_core_cache_entry(origin, self.environment, key)
+                    self.assertEqual(inspect.call_count, 2)
+                    data = private.read_bytes()
+                    private.chmod(0o644)
+                    private.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+                    private.chmod(0o444)
+                    with self.assertRaisesRegex(core.GeneratedSdkconfigError, "digest"):
+                        core._validate_core_cache_entry(origin, self.environment, key)
+                    self.assertEqual(shared.read_bytes(), data)
+
+    @patch.dict(os.environ, {"OPEN_BIKE_FIRMWARE_EPHEMERAL": "1"})
+    def test_ci_relocation_still_rebuilds_private_archive(self):
+        origin = self.project("producer")
+        with self.fixture.fake_core(origin):
+            self.publish(origin)
+        target = self.project("consumer")
+        with self.fixture.fake_core(target), core.core_build_scope():
+            (target / "sdkconfig.defaults").unlink()
+            with patch.object(core, "_write_core_archive", wraps=core._write_core_archive) as write:
+                self.assertTrue(restore_shared_core(target, self.environment))
+                write.assert_called_once()
+            self.assertTrue(core.prepare_generated_sdkconfigs(target, self.environment))
+
     def test_identity_mismatch_after_import_publishes_no_private_entry(self):
         # The identity check runs before an import becomes a private entry:
         # later restores prefer a valid private entry over the transport, so

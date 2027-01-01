@@ -445,12 +445,14 @@ LiveRouteCache::Action LiveRouteCache::prepare(
     invalidate();
     return Action::Direct;
   }
+  if (!canvasValid)
+    invalidate();
   if (revision_ != route.revision || points_ != route.count) {
     for (size_t i = 0; i < route.count; ++i)
       world_[i] = routeWorldPoint(route.points[i]);
     revision_ = route.revision;
     points_ = route.count;
-    invalidate();
+    painted_ = false; // Previous ink still needs clearing on this canvas.
   }
   bool equal = painted_ && canvasValid && scene_ == scene;
   uint16_t next = 0;
@@ -473,13 +475,42 @@ LiveRouteCache::Action LiveRouteCache::prepare(
   return painted_ ? Action::Reuse : Action::Paint;
 }
 
+size_t LiveRouteCache::clearPreviousAlpha(map_surface::Rgb565A8Surface surface) const {
+  if (surface.alpha != previous_.alpha || surface.width != previous_.width ||
+      surface.height != previous_.height ||
+      surface.alphaStrideBytes != previous_.alphaStrideBytes) {
+    surface.clearAlpha();
+    return static_cast<size_t>(surface.width) * surface.height;
+  }
+  if (left_ >= right_ || top_ >= bottom_)
+    return 0;
+  for (int32_t y = top_; y < bottom_; ++y)
+    std::fill_n(surface.alpha + y * surface.alphaStrideBytes + left_,
+                right_ - left_, uint8_t{0});
+  return static_cast<size_t>(right_ - left_) * (bottom_ - top_);
+}
+
 void LiveRouteCache::draw(map_surface::Rgb565A8Surface surface, bool smoothEdges,
                           map_building_coverage::RouteOcclusion occlusion) {
+  previous_ = surface;
+  left_ = surface.width;
+  top_ = surface.height;
+  right_ = bottom_ = 0;
   for (size_t i = 0; i < count_; ++i) {
     const auto &s = strokes_[i];
+    // Conservative bounds cover rounded caps, raster rounding and feathering.
+    const int32_t margin = s.width + 2;
+    left_ = std::min(left_, std::min(s.x1, s.x2) - margin);
+    top_ = std::min(top_, std::min(s.y1, s.y2) - margin);
+    right_ = std::max(right_, std::max(s.x1, s.x2) + margin + 1);
+    bottom_ = std::max(bottom_, std::max(s.y1, s.y2) + margin + 1);
     drawGuidanceStroke(surface, s.x1, s.y1, s.x2, s.y2, s.width, smoothEdges,
                        occlusion);
   }
+  left_ = std::max<int32_t>(left_, 0);
+  top_ = std::max<int32_t>(top_, 0);
+  right_ = std::min(right_, surface.width);
+  bottom_ = std::min(bottom_, surface.height);
   painted_ = true;
 }
 
@@ -488,7 +519,7 @@ std::shared_ptr<const BakedRoute> RouteOverlay::bakeSnapshot(
     const map_projection::Projection &projection, uint8_t baseLineWidth,
     const map_transform::WorldPoint &rider,
     map_building_coverage::RouteOcclusion occlusion) try {
-  if (!surface.valid() || !snapshot.hasRoute())
+  if (!surface.valid() || surface.width > UINT16_MAX || !snapshot.hasRoute())
     return {};
   const size_t inkBytes = ((static_cast<size_t>(surface.width) + 1) / 2) *
                          surface.height;
@@ -497,24 +528,31 @@ std::shared_ptr<const BakedRoute> RouteOverlay::bakeSnapshot(
       &free);
   if (!ink)
     return {};
+  using Row = map_detail_raster::RouteInkRow;
+  std::vector<Row, PsramAllocator<Row>> rows(surface.height);
   drawRouteSnapshotImpl(
       snapshot, projection, baseLineWidth, &rider, nullptr,
       [&](int16_t x1, int16_t y1, int16_t x2, int16_t y2, uint8_t width) {
         map_detail_raster::accumulateRouteInk(ink.get(), surface.width,
-                                            surface.height, x1, y1, x2, y2, width);
+                                            surface.height, x1, y1, x2, y2, width, rows.data());
       });
   auto route = std::allocate_shared<BakedRoute>(PsramAllocator<BakedRoute>{});
   route->width = baseLineWidth;
   size_t inkPixels = 0;
-  for (size_t index = 0; index < inkBytes; ++index) {
-    inkPixels += (ink.get()[index] >> 4) != 0;
-    inkPixels += (ink.get()[index] & 0xf) != 0;
+  const size_t stride = (static_cast<size_t>(surface.width) + 1) / 2;
+  for (size_t y = 0; y < rows.size(); ++y) {
+    for (size_t column = rows[y].begin; column < rows[y].end; ++column) {
+      const auto pair = ink.get()[y * stride + column];
+      inkPixels += (pair >> 4) != 0;
+      inkPixels += (pair & 0xf) != 0;
+    }
   }
   // Reserve before changing any map pixels, so allocation failure leaves the
   // original raster available to the live overlay.
   route->underlay.reserve(inkPixels);
   map_detail_raster::compositeRouteInk(
       surface, ink.get(), navigation_visual_style::ROUTE_BLUE_RGB565, occlusion,
+      rows.data(),
       [&](size_t index, uint16_t baseColor) {
         route->underlay.push_back({static_cast<uint32_t>(index), baseColor});
       });

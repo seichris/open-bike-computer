@@ -61,6 +61,7 @@ void presentValue(const SlotObjects &slot, std::size_t index,
     setHeartValue(slot.value, slot.heart, widget.value.data(), rect,
                    widget.available, sharedFont);
   } else {
+    setVisible(slot.heart, false);
     setMetricValueIfChanged(
         slot.value, widget.value.data(),
         ride_telemetry_layout::configurableValueRect(rideLayout, index),

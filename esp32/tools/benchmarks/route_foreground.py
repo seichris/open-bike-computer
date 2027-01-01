@@ -63,6 +63,8 @@ def main():
         source += draw + draw_a8.replace("RouteOverlay::drawSnapshot(", "drawSnapshot(")
         if "LiveRouteCache::prepare(" in body:
             source += "#define HAVE_ROUTE_CACHE 1\n"
+        if "LiveRouteCache::clearPreviousAlpha(" in body:
+            source += "#define HAVE_BOUNDED_CLEAR 1\n"
         if "void LiveRouteCache::draw(map_surface::Rgb565A8Surface surface, bool" in body:
             source += "#define HAVE_SMOOTH_ROUTE_CACHE 1\n"
         source += "constexpr double speed = %s;\n" % fixture["nominalSpeedMetersPerSecond"]
