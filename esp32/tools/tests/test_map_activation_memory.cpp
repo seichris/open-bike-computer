@@ -431,10 +431,13 @@ std::string contractError(const Bytes &blockBytes, uint32_t buildings) {
         map.directory, manifest, true, {}, Mode::DuringValidation);
   };
   CHECK(verify().code == status.code);
-  if (blockBytes.size() >= 4) {
-    manifest.files.front().sha256.assign(64, '0');
-    CHECK(verify().code == "stream_payload_integrity");
-  }
+  auto &file = manifest.files.front();
+  const auto digest = file.sha256;
+  file.sha256.assign(64, '0');
+  CHECK(verify().code == "stream_payload_integrity");
+  file.sha256 = digest;
+  CHECK(std::filesystem::remove(map.directory + "/" + file.path));
+  CHECK(verify().code == "stream_payload_integrity");
   return status.code;
 }
 

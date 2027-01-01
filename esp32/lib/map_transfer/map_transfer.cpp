@@ -6171,7 +6171,8 @@ InstallStatus MapTransferInstaller::validateLabelContracts(
   // leaves less free than one dense block needs.
   enum class Streamed { Ok, ReadFailed, Rejected };
   const auto stream = [&](int input, uint64_t size, auto &validator,
-                          Sha256Hasher *digest = nullptr) {
+                          Sha256Hasher *digest = nullptr,
+                          uint8_t *version = nullptr) {
     bool rejected = false;
     size_t unreported = 0;
     while (size != 0) {
@@ -6179,6 +6180,10 @@ InstallStatus MapTransferInstaller::validateLabelContracts(
           static_cast<size_t>(std::min<uint64_t>(size, buffer.size()));
       if (!descriptor_file::readExact(input, buffer.data(), count))
         return Streamed::ReadFailed;
+      if (version) {
+        if (count >= 4) *version = buffer[3];
+        version = nullptr;
+      }
       if (digest) digest->update(buffer.data(), count);
       if (!rejected && !validator.feed(buffer.data(), count)) {
         if (!digest) return Streamed::Rejected;
@@ -6245,43 +6250,39 @@ InstallStatus MapTransferInstaller::validateLabelContracts(
     const std::string path = resolvedPath(file);
     if (path.empty())
       return fail("label_block_path", "label-aware block path is invalid");
+    const bool verify = blockDigest == BlockDigest::DuringValidation;
+    const auto readFailure = [&] {
+      return verify
+          ? fail("stream_payload_integrity", "installed map payload does not match manifest")
+          : fail("label_block_open", "could not read label-aware FMB block");
+    };
     uint64_t size = 0;
     if (!fileSize(path, size) || size == 0 ||
-        size > map_block_format::kMaximumBlockBytes)
-      return fail("label_block_open", "could not read label-aware FMB block");
+        size > map_block_format::kMaximumBlockBytes || (verify && size != file.bytes))
+      return readFailure();
     FileHandle input(path.c_str(), O_RDONLY);
-    if (!input)
-      return fail("label_block_open", "could not read label-aware FMB block");
+    if (!input) return readFailure();
     const uint8_t expectedBlockVersion =
         manifest.formatVersion == 5
             ? 6
             : (manifest.formatVersion == 4
             ? 5
             : (manifest.formatVersion == 3 ? 4 : 3));
-    // Read the version by itself first: a block of another version is a
-    // different error from a damaged one.
-    std::array<uint8_t, 4> magic{};
-    const bool verify = blockDigest == BlockDigest::DuringValidation;
-    if (size < magic.size() ||
-        !descriptor_file::readExact(input.get(), magic.data(), magic.size()) ||
-        ::lseek(input.get(), 0, SEEK_SET) != 0 ||
-        (!verify && magic[3] != expectedBlockVersion))
-      return fail("label_block_version",
-                  "map block version does not match renderer target");
+    // Capture the version from the first chunk. A failed read or digest
+    // must take precedence over a format error in untrusted bytes.
+    uint8_t version = 0;
     workspace->references.reset();
     auto &block = workspace->block.emplace("block.fmb", &workspace->references);
     if (verify) workspace->digest = Sha256Hasher{};
     const Streamed streamed = stream(input.get(), size, block,
-                                     verify ? &workspace->digest : nullptr);
-    if (verify && (size != file.bytes || streamed == Streamed::ReadFailed ||
-                   descriptor_file::readSome(input.get(), buffer.data(), 1) != 0 ||
-                   workspace->digest.finalHex() != file.sha256))
-      return fail("stream_payload_integrity", "installed map payload does not match manifest");
-    if (magic[3] != expectedBlockVersion)
+                                     verify ? &workspace->digest : nullptr, &version);
+    if (streamed == Streamed::ReadFailed ||
+        (verify && (descriptor_file::readSome(input.get(), buffer.data(), 1) != 0 ||
+                    workspace->digest.finalHex() != file.sha256)))
+      return readFailure();
+    if (size < 4 || version != expectedBlockVersion)
       return fail("label_block_version",
                   "map block version does not match renderer target");
-    if (streamed == Streamed::ReadFailed)
-      return fail("label_block_open", "could not read label-aware FMB block");
     if (streamed != Streamed::Ok ||
         workspace->references.profileFingerprint != font.profileFingerprint ||
         !workspace->references.resolve(font.distinctGlyphCount, font.languageCount))
