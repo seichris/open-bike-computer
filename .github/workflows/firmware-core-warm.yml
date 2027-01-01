@@ -68,7 +68,8 @@ jobs:
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
-      max-parallel: 4
+      # Run both shipping families in one weekly wave; bound push/backfill load.
+      max-parallel: ${{ github.event_name == 'schedule' && 10 || 5 }}
       matrix:
         target: ${{ fromJSON(needs.plan.outputs.targets) }}
     defaults:

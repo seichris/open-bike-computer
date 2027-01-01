@@ -31,6 +31,15 @@ constexpr std::size_t kSlotCount = ride_telemetry_layout::kConfigurableSlotCount
 using Presentations = std::array<Presentation, kSlotCount>;
 using ValueFonts = std::array<const lv_font_t *, kSlotCount>;
 
+// Removing HIDDEN invalidates a visible object even if the flag was clear.
+inline void setVisible(lv_obj_t *object, bool visible) {
+  if (!object || lv_obj_has_flag(object, LV_OBJ_FLAG_HIDDEN) != visible) return;
+  if (visible)
+    lv_obj_clear_flag(object, LV_OBJ_FLAG_HIDDEN);
+  else
+    lv_obj_add_flag(object, LV_OBJ_FLAG_HIDDEN);
+}
+
 struct SlotObjects {
   lv_obj_t *value;
   lv_obj_t *heart;

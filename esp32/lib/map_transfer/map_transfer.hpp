@@ -460,11 +460,13 @@ public:
   bool readPendingArchiveActivation(std::string &sessionId) const;
   bool clearPendingArchiveActivation() const;
   bool discardStagedSession(const std::string &sessionId) const;
-  // Reads every FMB block once more; progress reports validated blocks.
+  // Ready selection can hash FMB bytes during validation. Other callers verify separately.
+  enum class BlockDigest { Separate, DuringValidation };
   InstallStatus validateLabelContracts(const std::string &root,
                                        const MapManifest &manifest,
                                        bool useManifestPaths,
-                                       const ActivationProgressCallback &onProgress = {}) const;
+                                       const ActivationProgressCallback &onProgress = {},
+                                       BlockDigest blockDigest = BlockDigest::Separate) const;
 
   std::string stagingRoot(const std::string &sessionId) const;
   std::string stagedArchivePath(const std::string &sessionId) const;
@@ -549,7 +551,8 @@ private:
   std::string manifestReceipt(const MapManifest &manifest) const;
   InstallStatus readInstalledManifest(const std::string &root,
                                       MapManifest &manifest,
-                                      const std::string *expectedReceipt = nullptr) const;
+                                      const std::string *expectedReceipt = nullptr,
+                                      const ReadyStreamMap *observed = nullptr) const;
   __attribute__((noinline)) bool streamPayloadMatches(
       const std::string &root, const MapManifest &manifest,
       const ActivationProgressCallback &onProgress = {}) const;
@@ -650,14 +653,16 @@ private:
       AnchorPayload payload = AnchorPayload::Contents) const;
   RootCheck checkStreamPayload(
       const std::string &root, const MapManifest &manifest,
-      const ActivationProgressCallback &onProgress = {}) const;
+      const ActivationProgressCallback &onProgress = {},
+      BlockDigest blockDigest = BlockDigest::Separate) const;
   RootCheck checkInstalledMapReceipt(const std::string &root,
                                      const MapManifest &manifest,
                                      bool verifyInstalledManifest = true) const;
   RootCheck checkInstalledMapContents(const std::string &root,
                                       const MapManifest &manifest,
                                       bool verifyInstalledManifest = true) const;
-  RootCheck checkActiveRoot(const std::string &root) const;
+  RootCheck checkActiveRoot(const std::string &root,
+                            const std::string *observedDigest = nullptr) const;
   __attribute__((noinline)) RootCheck checkRecoveryPredecessor(
       const std::string &root, const std::string &mapId,
       const std::string &receipt, const std::string &signedReceipt,

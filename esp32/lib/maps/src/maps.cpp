@@ -4857,7 +4857,7 @@ bool Maps::readVectorMap(
       // The profile is copied into the immutable render request. A debug
       // session can therefore cancel and replace a job between bounded units,
       // but can never change its admission limits halfway through a pass.
-      const auto decisions = map_building_admission::select(
+      const auto decisions = map_building_admission::selectOrdered(
           candidates, quotas, &admissionDiagnostics);
       candidateBuildings = visibleRecords;
       const size_t metadataDeferred =
@@ -6021,6 +6021,19 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
   request.context.labelViewportHeight = request.viewportHeight;
   request.context.labelGutter = request.overscanPixels;
   request.context.effectiveRotationMode = rotationMode == ROT_COURSE_UP ? 1 : 0;
+
+  // The rectangular AMOLED keeps the rider free to move over a fixed
+  // guidance frame. Keep the full camera for selection and crop only the
+  // raster, using the same safety margin checked at publication.
+  if (board::identity::amoled && !MAP_RENDER_ROUND_VIEWPORT &&
+      !board::display::navigationMapMotion &&
+      map_profile_protocol::STABLE_CAMERA_ENABLED && guidanceScreenActive &&
+      !request.context.followViewportShift && !presentationGestureOwnsTransforms() &&
+      !panel_video::useFollowCamera() && !panel_video::useArrowWindows() &&
+      (request.context.style.visibilityMask & map_terrain::MASK) == 0 &&
+      request.overscanPixels > MAP_RENDER_SAFETY_PIXELS) {
+    request.followRasterInset = request.overscanPixels - MAP_RENDER_SAFETY_PIXELS;
+  }
 
   const bool recoveringExit = exitRecoveryPending_ && guidanceScreenActive &&
                               rotationMode == ROT_COURSE_UP && presentedPose.headingValid;
@@ -11361,12 +11374,13 @@ bool Maps::generateVectorMap(uint8_t requestedZoom) {
 
 bool Maps::prepareVectorMapForScreen(uint8_t requestedZoom,
                                      bool guidanceScreenActive) {
-  // An occlusion mask belongs to a visible map. Wait for the map screen
-  // before rendering a style that would retain a new mask in PSRAM.
+  // Only guidance can retain a route occlusion mask. Standalone maps
+  // may prepare their first frame even with 3D details enabled.
   const auto &targetStyle = map_profile_protocol::select(
       mapRenderSettings.mapStyle, mapRenderSettings.mapNavigationStyle,
       guidanceScreenActive);
-  if (mapVisualStyle(rendererTuningProfile_, targetStyle.show3DDetails).occludedRoute())
+  if (guidanceScreenActive &&
+      mapVisualStyle(rendererTuningProfile_, targetStyle.show3DDetails).occludedRoute())
     return false;
   (void)recoverRenderWorkerIfNeeded();
   if (canvasMap == nullptr || canvasMapTemp == nullptr ||

@@ -433,6 +433,18 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertIn("benchmark_firmware_cache.py", source)
         self.assertIn("if: always()", source)
 
+    def test_ci_comparison_is_opt_in_and_covers_both_shipping_families(self) -> None:
+        source = workflow_source("firmware-cache-qualification.yml")
+        self.assertIn("if: inputs.qualification != 'compare-ci'", mapping_block(source, "qualify", indent=2))
+        targets = mapping_block(source, "targets", indent=2)
+        self.assertIn("if: inputs.qualification == 'compare-ci'", targets)
+        self.assertIn('select_firmware_targets("all")', targets)
+        compare = mapping_block(source, "compare", indent=2)
+        self.assertIn("fromJSON(needs.targets.outputs.profiles)", compare)
+        self.assertIn("--compare-ci", compare)
+        self.assertIn("max-parallel: 10", compare)
+        self.assertIn("if: always()", compare)
+
     def test_cache_benchmarks_are_manual_only_and_pr_ci_keeps_fast_tests(self) -> None:
         benchmark_names = ("firmware-cache-qualification.yml", "firmware-runtime-performance.yml")
         for filename in benchmark_names:
@@ -1288,7 +1300,7 @@ class FirmwareCoreWarmPolicyTests(unittest.TestCase):
         self.assertIn("firmware_core_warm.py", warm)
         self.assertIn("if: github.ref == 'refs/heads/main' && needs.plan.outputs.targets != '[]'", warm)
         self.assertIn("target: ${{ fromJSON(needs.plan.outputs.targets) }}", warm)
-        self.assertIn("max-parallel: 4", warm)
+        self.assertIn("max-parallel: ${{ github.event_name == 'schedule' && 10 || 5 }}", warm)
         self.assertIn("fail-fast: false", warm)
         action = (REPO_ROOT / ".github/actions/firmware-build-cache/action.yml").read_text()
         self.assertEqual(re.search(r"CORE_HASH: (.+)", action)[1], re.search(r"CORE_HASH: (.+)", warm)[1])
@@ -1377,15 +1389,19 @@ class FirmwareCoreWarmPolicyTests(unittest.TestCase):
         self.assertIn("run-id: ${{ steps.lookup.outputs.run-id }}", action)
         self.assertIn('--branch "$PUBLICATION_BRANCH"', action)
         self.assertIn("firmware_core_artifact.py install", action)
-        self.assertIn("if: inputs.github-token != '' &&", action)
+        self.assertIn("if: inputs.github-token != ''\n", action)
         self.assertEqual(2, action.count("continue-on-error: true"))
         self.assertIn("steps.download.outcome == 'success'", action)
-        core_step = action.split("- id: core\n", 1)[1].split("- id: lookup", 1)[0]
-        self.assertNotIn("restore-keys", core_step)
-        self.assertNotIn("github.sha", core_step)
+        self.assertNotIn("steps.core.", action)
+        self.assertNotIn("cores-v1/", "\n".join(line for line in action.splitlines() if "path:" in line))
+        self.assertEqual(2, action.count("uses: actions/cache@"))
+        self.assertIn("steps.keys.outputs.runtime-key", action)
+        self.assertIn("steps.keys.outputs.objects-key", action)
+        self.assertIn("OPEN_BIKE_FIRMWARE_EPHEMERAL=1", action)
         for workflow in ("firmware-diagnostics.yml", "speaker-firmware.yml"):
             with self.subTest(workflow=workflow):
-                self.assertNotIn("github-token", workflow_source(workflow))
+                self.assertIn("github-token: ${{ github.token }}", workflow_source(workflow))
+                self.assertIn("actions: read", workflow_source(workflow))
 
 
 if __name__ == "__main__":

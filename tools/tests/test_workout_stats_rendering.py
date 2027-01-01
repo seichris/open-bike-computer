@@ -144,6 +144,7 @@ struct lv_obj_t {
   int x=0,y=0,width=0,height=0,mode=0,flags=0;
   const lv_font_t *font = nullptr;
   lv_text_align_t align = LV_TEXT_ALIGN_LEFT;
+  uint32_t color = 0;
   std::string text;
 };
 inline void lv_obj_set_pos(lv_obj_t *o,int x,int y) { o->x=x; o->y=y; }
@@ -157,7 +158,12 @@ inline void lv_label_set_text(lv_obj_t *o,const char *s) { o->text=s; }
 inline void lv_obj_add_flag(lv_obj_t *o,int f) { o->flags|=f; }
 inline void lv_obj_clear_flag(lv_obj_t *o,int f) { o->flags&=~f; }
 inline uint32_t lv_color_hex(uint32_t c) { return c; }
-inline void lv_obj_set_style_text_color(lv_obj_t *,uint32_t,int) {}
+inline bool lv_obj_has_flag(lv_obj_t *o,int f) { return (o->flags&f)!=0; }
+inline int lv_label_get_long_mode(lv_obj_t *o) { return o->mode; }
+inline lv_text_align_t lv_obj_get_style_text_align(lv_obj_t *o,int) { return o->align; }
+inline uint32_t lv_obj_get_style_text_color(lv_obj_t *o,int) { return o->color; }
+inline void lv_obj_set_style_text_color(lv_obj_t *o,uint32_t c,int) { o->color=c; }
+inline bool lv_color_eq(uint32_t a,uint32_t b) { return a==b; }
 '''
 
 HARNESS = r'''
@@ -336,7 +342,7 @@ class WorkoutStatsRenderingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="workout-stats-") as directory:
             temp = Path(directory)
             (temp / "lvgl.h").write_text(STUB)
-            translation = ('#include "rideMetricTypography.hpp"\n#include "rideTelemetryLayout.hpp"\n'
+            translation = ('#include "rideMetricTypography.hpp"\n#include "rideTelemetryLayout.hpp"\n#include "rideStatsFamily.hpp"\n'
                            + fonts + '\nride_telemetry_layout::Layout rideLayout{};\n'
                            + helpers + HARNESS)
             (temp / "test.cpp").write_text(translation)

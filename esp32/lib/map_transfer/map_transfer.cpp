@@ -49,12 +49,18 @@ struct ActivationOperationWorkspace {
 // Everything validateLabelContracts keeps while it reads a map's blocks,
 // building pages and indexes. Its size is fixed, whatever the map holds.
 struct LabelContractWorkspace {
+  Sha256Hasher digest;
   std::array<uint8_t, 16U * 1024U> buffer;
   map_block_format::LabelReferences references;
   std::optional<map_font_asset_format::StreamValidator> font;
   std::optional<map_block_format::StreamValidator> block;
   std::optional<map_building_pages::StreamValidator> pages;
 };
+
+bool isBlockFile(const ManifestFile &file) {
+  return file.path.size() >= 4 &&
+         file.path.compare(file.path.size() - 4, 4, ".fmb") == 0;
+}
 
 constexpr const char *kVectMapPrefix = "VECTMAP/";
 constexpr const char *kActiveMapFile = "/VECTMAP/active-map.json";
@@ -2772,20 +2778,27 @@ InstallStatus MapTransferInstaller::selectReadyStreamMap(
     return fail("operation_not_accepted", "map operation authorization requires reconciliation");
   auto &readyManifest = workspace->manifest;
   const InstallStatus manifestStatus =
-      readInstalledManifest(ready.root, readyManifest, &ready.manifestReceipt);
+      readInstalledManifest(ready.root, readyManifest, &ready.manifestReceipt, &ready);
   if (!manifestStatus.ok)
     return manifestStatus;
   if (readyManifest.mapId!=ready.mapId)
     return fail("stream_manifest_identity","ready metadata map ID does not match signed content");
   // Split the first third of the final step between payload digests and
   // renderer contracts. A checkpoint describes bytes received in the past.
-  if (!streamPayloadMatches(ready.root, readyManifest, onProgress))
+  // For label-aware maps, authenticate each FMB from the same bytes
+  // consumed by the renderer validator. Legacy maps have no such pass.
+  const auto blockDigest = readyManifest.formatVersion >= 2 &&
+                                   readyManifest.formatVersion <= 5
+                               ? BlockDigest::DuringValidation
+                               : BlockDigest::Separate;
+  if (checkStreamPayload(ready.root, readyManifest, onProgress, blockDigest) !=
+      RootCheck::Ready)
     return fail("stream_payload_integrity", "installed map payload does not match manifest");
   const auto scanProgress = [&onProgress](const ActivationProgress &scan) {
     if (onProgress) onProgress({3, 3, scan.total + scan.completed, scan.total * 6});
   };
   const InstallStatus labelStatus = validateLabelContracts(
-      joinPath(storageRoot_, ready.root), readyManifest, false, scanProgress);
+      joinPath(storageRoot_, ready.root), readyManifest, false, scanProgress, blockDigest);
   if (!labelStatus.ok)
     return labelStatus;
   // The payload was just read in full, which settles an earlier verdict on it.
@@ -6031,10 +6044,16 @@ MapTransferInstaller::manifestReceipt(const MapManifest &manifest) const {
 InstallStatus
 MapTransferInstaller::readInstalledManifest(const std::string &root,
                                             MapManifest &manifest,
-                                            const std::string *expectedReceipt) const {
+                                            const std::string *expectedReceipt,
+                                            const ReadyStreamMap *observed) const {
   if (!safeActiveRoot(root))
     return fail("installed_root", "installed map root is missing");
-  const auto rootCheck = checkActiveRoot(root);
+  // Only selection has a just-verified receipt for this root. Recheck all
+  // markers, then bind the exact text below before accepting the manifest.
+  const auto *digest = observed && observed->root == root && expectedReceipt &&
+                               observed->manifestReceipt == *expectedReceipt
+                           ? expectedReceipt : nullptr;
+  const auto rootCheck = checkActiveRoot(root, digest);
   if (rootCheck == RootCheck::IoError)
     return fail("installed_root_read", "installed map root could not be read");
   if (rootCheck != RootCheck::Ready)
@@ -6059,7 +6078,8 @@ MapTransferInstaller::readInstalledManifest(const std::string &root,
 
 MapTransferInstaller::RootCheck MapTransferInstaller::checkStreamPayload(
     const std::string &root, const MapManifest &manifest,
-    const ActivationProgressCallback &onProgress) const {
+    const ActivationProgressCallback &onProgress,
+    BlockDigest blockDigest) const {
   const auto directory = joinPath(storageRoot_, root);
   uint64_t verified = 0;
   const uint64_t total = manifest.files.size();
@@ -6072,13 +6092,13 @@ MapTransferInstaller::RootCheck MapTransferInstaller::checkStreamPayload(
     if (probe == PathProbe::IoError) return RootCheck::IoError;
     if (probe != PathProbe::Present || static_cast<uint64_t>(st.st_size) != file.bytes)
       return RootCheck::MissingOrInvalid;
-    std::string digest;
-    // hashFileSha256 streams 1 KiB at a time and services the storage
-    // heartbeat every 64 KiB, including in large font and terrain files.
-    const auto hashed = hashFileSha256(path, digest, HashSource::Payload);
-    if (hashed == FileHash::IoError) return RootCheck::IoError;
-    if (hashed != FileHash::Ok || digest != file.sha256)
-      return RootCheck::MissingOrInvalid;
+    if (blockDigest != BlockDigest::DuringValidation || !isBlockFile(file)) {
+      std::string digest;
+      const auto hashed = hashFileSha256(path, digest, HashSource::Payload);
+      if (hashed == FileHash::IoError) return RootCheck::IoError;
+      if (hashed != FileHash::Ok || digest != file.sha256)
+        return RootCheck::MissingOrInvalid;
+    }
     ++verified;
     if (onProgress && verified * 100 / total != (verified - 1) * 100 / total)
       onProgress({3, 3, verified, total * 6});
@@ -6094,7 +6114,8 @@ bool MapTransferInstaller::streamPayloadMatches(
 
 InstallStatus MapTransferInstaller::validateLabelContracts(
     const std::string &root, const MapManifest &manifest,
-    bool useManifestPaths, const ActivationProgressCallback &onProgress) const try {
+    bool useManifestPaths, const ActivationProgressCallback &onProgress,
+    BlockDigest blockDigest) const try {
   if (manifest.formatVersion != 2 && manifest.formatVersion != 3 &&
       manifest.formatVersion != 4 && manifest.formatVersion != 5)
     return {true, "ok", ""};
@@ -6143,12 +6164,11 @@ InstallStatus MapTransferInstaller::validateLabelContracts(
   std::vector<map_poi_index::Entry> expectedPoiIndex;
   const ManifestFile *poiIndexFile = nullptr;
 #endif
-  // This pass reads every block again, which takes minutes on a large map.
+  // This pass reads every block, which takes minutes on a large map.
   // Report it, and feed the storage heartbeat that keeps an owner waiting.
   uint64_t blocks = 0, validated = 0, reportedPercent = 0;
   for (const ManifestFile &file : manifest.files)
-    if (file.path.size() >= 4 && file.path.compare(file.path.size() - 4, 4, ".fmb") == 0)
-      ++blocks;
+    if (isBlockFile(file)) ++blocks;
   const auto heartbeat = [&] {
     if (storageProgressCallback_) storageProgressCallback_(storageProgressContext_);
   };
@@ -6156,15 +6176,26 @@ InstallStatus MapTransferInstaller::validateLabelContracts(
   // page file is never held in memory: the renderer may be showing a map that
   // leaves less free than one dense block needs.
   enum class Streamed { Ok, ReadFailed, Rejected };
-  const auto stream = [&](int input, uint64_t size, auto &validator) {
+  const auto stream = [&](int input, uint64_t size, auto &validator,
+                          Sha256Hasher *digest = nullptr,
+                          uint8_t *version = nullptr) {
+    bool rejected = false;
     size_t unreported = 0;
     while (size != 0) {
       const size_t count =
           static_cast<size_t>(std::min<uint64_t>(size, buffer.size()));
       if (!descriptor_file::readExact(input, buffer.data(), count))
         return Streamed::ReadFailed;
-      if (!validator.feed(buffer.data(), count))
-        return Streamed::Rejected;
+      if (version) {
+        if (count >= 4) *version = buffer[3];
+        version = nullptr;
+      }
+      if (digest) digest->update(buffer.data(), count);
+      if (!rejected && !validator.feed(buffer.data(), count)) {
+        if (!digest) return Streamed::Rejected;
+        // Finish the digest so corruption still reports payload integrity.
+        rejected = true;
+      }
       size -= count;
       unreported += count;
       if (size != 0 && unreported >= 64U * 1024U) {
@@ -6172,7 +6203,7 @@ InstallStatus MapTransferInstaller::validateLabelContracts(
         unreported = 0;
       }
     }
-    return validator.finish() ? Streamed::Ok : Streamed::Rejected;
+    return !rejected && validator.finish() ? Streamed::Ok : Streamed::Rejected;
   };
 #if MAP_POIS_RUNTIME_ENABLED
   if (manifest.formatVersion == 5)
@@ -6221,38 +6252,43 @@ InstallStatus MapTransferInstaller::validateLabelContracts(
       lastBlockPath.clear();
       continue;
     }
-    if (file.path.size() < 4 ||
-        file.path.compare(file.path.size() - 4, 4, ".fmb") != 0)
-      continue;
+    if (!isBlockFile(file)) continue;
     const std::string path = resolvedPath(file);
     if (path.empty())
       return fail("label_block_path", "label-aware block path is invalid");
+    const bool verify = blockDigest == BlockDigest::DuringValidation;
+    const auto readFailure = [&] {
+      return verify
+          ? fail("stream_payload_integrity", "installed map payload does not match manifest")
+          : fail("label_block_open", "could not read label-aware FMB block");
+    };
     uint64_t size = 0;
     if (!fileSize(path, size) || size == 0 ||
-        size > map_block_format::kMaximumBlockBytes)
-      return fail("label_block_open", "could not read label-aware FMB block");
+        size > map_block_format::kMaximumBlockBytes || (verify && size != file.bytes))
+      return readFailure();
     FileHandle input(path.c_str(), O_RDONLY);
-    if (!input)
-      return fail("label_block_open", "could not read label-aware FMB block");
+    if (!input) return readFailure();
     const uint8_t expectedBlockVersion =
         manifest.formatVersion == 5
             ? 6
             : (manifest.formatVersion == 4
             ? 5
             : (manifest.formatVersion == 3 ? 4 : 3));
-    // Read the version by itself first: a block of another version is a
-    // different error from a damaged one.
-    std::array<uint8_t, 4> magic{};
-    if (size < magic.size() ||
-        !descriptor_file::readExact(input.get(), magic.data(), magic.size()) ||
-        ::lseek(input.get(), 0, SEEK_SET) != 0 || magic[3] != expectedBlockVersion)
-      return fail("label_block_version",
-                  "map block version does not match renderer target");
+    // Capture the version from the first chunk. A failed read or digest
+    // must take precedence over a format error in untrusted bytes.
+    uint8_t version = 0;
     workspace->references.reset();
     auto &block = workspace->block.emplace("block.fmb", &workspace->references);
-    const Streamed streamed = stream(input.get(), size, block);
-    if (streamed == Streamed::ReadFailed)
-      return fail("label_block_open", "could not read label-aware FMB block");
+    if (verify) workspace->digest = Sha256Hasher{};
+    const Streamed streamed = stream(input.get(), size, block,
+                                     verify ? &workspace->digest : nullptr, &version);
+    if (streamed == Streamed::ReadFailed ||
+        (verify && (descriptor_file::readSome(input.get(), buffer.data(), 1) != 0 ||
+                    workspace->digest.finalHex() != file.sha256)))
+      return readFailure();
+    if (size < 4 || version != expectedBlockVersion)
+      return fail("label_block_version",
+                  "map block version does not match renderer target");
     if (streamed != Streamed::Ok ||
         workspace->references.profileFingerprint != font.profileFingerprint ||
         !workspace->references.resolve(font.distinctGlyphCount, font.languageCount))
@@ -7297,7 +7333,8 @@ bool MapTransferInstaller::writeCanonicalActiveMap(
 }
 
 MapTransferInstaller::RootCheck
-MapTransferInstaller::checkActiveRoot(const std::string &root) const {
+MapTransferInstaller::checkActiveRoot(const std::string &root,
+                                      const std::string *observedDigest) const {
   if (!safeActiveRoot(root))
     return RootCheck::MissingOrInvalid;
   const std::string path = joinPath(storageRoot_, root);
@@ -7321,7 +7358,8 @@ MapTransferInstaller::checkActiveRoot(const std::string &root) const {
   if (finished) {
     const std::string prefix = "/VECTMAP/.maps/";
     ReadyStreamMap ready;
-    const auto status = readReadyStreamMap(root.substr(prefix.size()), ready);
+    const auto status = readStreamMapMetadata(root.substr(prefix.size()), ready,
+                                              false, nullptr, observedDigest);
     if (status.ok)
       return RootCheck::Ready;
     return status.code == "stream_ready_read" ? RootCheck::IoError

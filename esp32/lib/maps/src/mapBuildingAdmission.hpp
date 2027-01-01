@@ -134,15 +134,12 @@ enum Limiter : uint8_t {
  * order.  Records that fit the 2D budget but miss the tighter extrusion budget
  * remain admitted as deterministic flat roofs/footprints.
  */
+// The renderer compacts candidates in nearest-first order. Preserve that
+// order, including ties, without copying its PSRAM-backed candidate list.
 template <typename CandidateVector>
-inline std::vector<Decision> select(CandidateVector candidates,
-                                    const Quotas &quotas,
-                                    Diagnostics *diagnostics = nullptr) {
-  std::stable_sort(candidates.begin(), candidates.end(),
-                   [](const Candidate &left, const Candidate &right) {
-                     return nearer(left.key, right.key);
-                   });
-
+inline std::vector<Decision> selectOrdered(
+    const CandidateVector &candidates, const Quotas &quotas,
+    Diagnostics *diagnostics = nullptr) {
   std::vector<Decision> decisions;
   decisions.reserve(candidates.size());
   BaseQuotaUsage baseUsage;
@@ -205,6 +202,18 @@ inline std::vector<Decision> select(CandidateVector candidates,
   if (diagnostics != nullptr)
     *diagnostics = local;
   return decisions;
+}
+
+template <typename CandidateVector>
+inline std::vector<Decision> select(CandidateVector candidates,
+                                    const Quotas &quotas,
+                                    Diagnostics *diagnostics = nullptr) {
+  std::stable_sort(candidates.begin(), candidates.end(),
+                   [](const Candidate &left, const Candidate &right) {
+                     return nearer(left.key, right.key);
+                   });
+
+  return selectOrdered(candidates, quotas, diagnostics);
 }
 
 } // namespace map_building_admission
