@@ -20,6 +20,8 @@ struct RouteCreatorPanel: View {
     /// Everything in the expanded panel except the stops list.
     @ScaledMetric(relativeTo: .body) private var expandedChromeHeight: CGFloat = 330
     @State private var isConfirmingDiscard = false
+    /// Height of the last finished route summary.
+    @State private var routeSummaryHeight: CGFloat = 0
 
     var body: some View {
         CappedHeightLayout(maxHeight: maxHeight) {
@@ -116,6 +118,9 @@ struct RouteCreatorPanel: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
+            // The panel grows upwards from the bottom of the screen, so the
+            // modes stay under the finger while the text above changes.
+            travelModePicker
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 16)
@@ -182,14 +187,29 @@ struct RouteCreatorPanel: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            travelModePicker
+            routeSummary
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Keeps its height while the next route is calculated, so a second tap on
+    /// the buttons above does not land on a stop.
+    private var routeSummary: some View {
+        VStack(alignment: .leading, spacing: 12) {
             routeStatus
             Text(sourceFooter)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minHeight: isCalculatingRoute ? routeSummaryHeight : nil, alignment: .top)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            if !isCalculatingRoute { routeSummaryHeight = height }
+        }
+    }
+
+    private var isCalculatingRoute: Bool {
+        session.draft.issue == nil && session.currentPlan == nil && session.currentFailure == nil
     }
 
     /// Five segments; a menu from larger text sizes, where five segments
