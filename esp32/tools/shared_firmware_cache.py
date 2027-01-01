@@ -183,6 +183,11 @@ def publish_shared_download(source: Path, sha256: str, size: int) -> None:
 TRANSPORT_SKIP_ERRNOS = {errno.ENOSPC: "enospc", errno.EDQUOT: "edquot"}
 
 
+def _is_gzip(path: Path) -> bool:
+    with path.open("rb") as stream:
+        return stream.read(2) == b"\x1f\x8b"
+
+
 def publish_shared_core(project: Path, environment: str) -> str:
     """Publish this worktree's private core entry as a shared transport.
 
@@ -214,8 +219,8 @@ def publish_shared_core(project: Path, environment: str) -> str:
                 if path.name == "manifest.json":
                     continue
                 output = destination / path.name
-                if path.name == core.CORE_ARCHIVE_FILENAME:
-                    # Keep transport compact on disk and in Actions caches.
+                if path.name == core.CORE_ARCHIVE_FILENAME and not _is_gzip(path):
+                    # A same-path CI import is already compressed.
                     # The member inventory remains identical to the verified
                     # original; the compressed byte stream gets its own digest.
                     with path.open("rb") as original, output.open("xb") as target:
@@ -315,7 +320,14 @@ def restore_shared_core(project: Path, environment: str) -> bool:
         if core.core_input_key(project, environment) != key:
             raise core.GeneratedSdkconfigError("relocated core input identity changed")
         if imported is not None:
-            core._publish_core_cache_entry(project, environment, key, imported)
+            if relocate_from is None and core.ephemeral_core_build():
+                core._publish_core_cache_entry(
+                    project, environment, key, manifest,
+                    verified_archive=source / core.CORE_ARCHIVE_FILENAME,
+                )
+                print(f"FIRMWARE_CORE_IMPORT mode=verified-copy environment={environment}", flush=True)
+            else:
+                core._publish_core_cache_entry(project, environment, key, imported)
         if not core._active_core_matches(project, environment, core._validate_core_cache_entry(project, environment, key)):
             raise core.GeneratedSdkconfigError("imported core differs from its private cache")
     elapsed = round((time.monotonic() - started) * 1000)

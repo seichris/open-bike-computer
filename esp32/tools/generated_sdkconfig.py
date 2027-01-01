@@ -15,6 +15,8 @@ import sys
 import tarfile
 import tempfile
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from firmware_build_identity import (
@@ -876,6 +878,31 @@ def _walk_archive_tree(root: Path) -> list[Path]:
     return paths
 
 
+# Never persist this index or accept one from a cache. Only a full inventory
+# in this build can seed it, and every lookup hashes the actual archive again.
+_ci_inventories = ContextVar("ci_inventories", default=None)
+
+
+@contextmanager
+def core_build_scope():
+    enabled = os.environ.get("OPEN_BIKE_FIRMWARE_EPHEMERAL") == "1"
+    token = _ci_inventories.set({} if enabled else None)
+    try:
+        yield
+    finally:
+        _ci_inventories.reset(token)
+
+
+def ephemeral_core_build() -> bool:
+    return _ci_inventories.get() is not None
+
+
+def _archive_members(archive: tarfile.TarFile):
+    # Iterate in file order on CI. getmembers() first decompresses the whole
+    # archive and seeking back to read the first file decompresses it again.
+    return archive if ephemeral_core_build() else archive.getmembers()
+
+
 def _core_archive_inventory(
     archive_path: Path,
     project_dir: Path,
@@ -893,8 +920,7 @@ def _core_archive_inventory(
     symlink_names: set[str] = set()
     try:
         with tarfile.open(archive_path, mode="r:*") as archive:
-            members = archive.getmembers()
-            for member in members:
+            for member in _archive_members(archive):
                 name = member.name
                 parts = name.split("/")
                 if (
@@ -1254,16 +1280,25 @@ def _validate_core_cache_entry(
         )
     if archive_path.is_symlink() or not archive_path.is_file():
         raise GeneratedSdkconfigError("core cache archive is missing or unsafe")
-    archive_size = archive_path.stat().st_size
+    before = archive_path.stat()
+    archive_size = before.st_size
     if (
         manifest.get("coreArchiveFilename") != CORE_ARCHIVE_FILENAME
         or manifest.get("coreArchiveSize") != archive_size
         or manifest.get("coreArchiveSha256") != _file_sha256(archive_path)
     ):
         raise GeneratedSdkconfigError("core cache archive digest does not match")
-    inventory_sha256, entry_count = _core_archive_inventory(
-        archive_path, project_dir, environment
-    )
+    inventories = _ci_inventories.get()
+    identity = (project_dir.resolve(), environment, core_input_key, archive_size, manifest["coreArchiveSha256"])
+    inventory = inventories.get(identity) if inventories is not None else None
+    if inventory is None:
+        inventory = _core_archive_inventory(archive_path, project_dir, environment)
+    if inventories is not None:
+        after = archive_path.stat()
+        if not os.path.samestat(before, after) or before.st_ctime_ns != after.st_ctime_ns:
+            raise GeneratedSdkconfigError("core cache archive changed during verification")
+        inventories[identity] = inventory
+    inventory_sha256, entry_count = inventory
     if (
         manifest.get("coreArchiveInventorySha256") != inventory_sha256
         or manifest.get("coreArchiveEntryCount") != entry_count
@@ -1368,7 +1403,7 @@ def _extract_core_archive(
     names: set[str] = set()
     symlink_names: set[str] = set()
     with tarfile.open(archive_path, mode="r:*") as archive:
-        for member in archive.getmembers():
+        for member in _archive_members(archive):
             name = member.name
             parts = name.split("/")
             if (
@@ -1561,6 +1596,8 @@ def _publish_core_cache_entry(
     environment: str,
     core_input_key: str,
     core_manifest: dict[str, object],
+    *,
+    verified_archive: Path | None = None,
 ) -> dict[str, object]:
     entry = _core_cache_entry_dir(project_dir, environment, core_input_key)
     environment_root = entry.parent
@@ -1580,20 +1617,29 @@ def _publish_core_cache_entry(
                 environment_config, temporary / f"sdkconfig.{environment}"
             )
         archive_path = temporary / CORE_ARCHIVE_FILENAME
-        _require_core_archive_space(
-            environment_root, environment, _core_archive_bytes(project_dir, environment)
-        )
-        inventory_sha256, entry_count = _write_core_archive(
-            archive_path, project_dir, environment
-        )
-        published = {
-            **core_manifest,
-            "coreArchiveFilename": CORE_ARCHIVE_FILENAME,
-            "coreArchiveSize": archive_path.stat().st_size,
-            "coreArchiveSha256": _file_sha256(archive_path),
-            "coreArchiveInventorySha256": inventory_sha256,
-            "coreArchiveEntryCount": entry_count,
-        }
+        if verified_archive is not None:
+            # Same-path import only. Keep an independent sealed private copy,
+            # checked against the original manifest by the normal publish gates.
+            _require_core_archive_space(
+                environment_root, environment, verified_archive.stat().st_size
+            )
+            shutil.copyfile(verified_archive, archive_path)
+            published = core_manifest
+        else:
+            _require_core_archive_space(
+                environment_root, environment, _core_archive_bytes(project_dir, environment)
+            )
+            inventory_sha256, entry_count = _write_core_archive(
+                archive_path, project_dir, environment
+            )
+            published = {
+                **core_manifest,
+                "coreArchiveFilename": CORE_ARCHIVE_FILENAME,
+                "coreArchiveSize": archive_path.stat().st_size,
+                "coreArchiveSha256": _file_sha256(archive_path),
+                "coreArchiveInventorySha256": inventory_sha256,
+                "coreArchiveEntryCount": entry_count,
+            }
         _atomic_json(temporary / "manifest.json", published)
         _validate_core_cache_entry(
             project_dir,

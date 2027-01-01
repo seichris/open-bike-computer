@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -36,13 +37,25 @@ def _writable_tree(root):
                 path.chmod(path.stat().st_mode | 0o600)
 
 
-def benchmark(repo, environment, output):
+def _check_ci_restore(cold, record, *, optimized, objects):
+    if (record["coreCache"] != "hit" or record["sharedRestoreMs"] is None
+            or record["phaseTimingsMs"]["customCoreBootstrap"] != 0
+            or record["verifiedCopy"] != optimized
+            or bool(record["cacheObjectHits"]) != objects):
+        raise RuntimeError("CI comparison did not exercise the requested cache path")
+    for field in ("git", "coreInputKey", *IMAGE_FIELDS, "firmwareElfSha256", "flashPlanSha256"):
+        if not cold[field] or record[field] != cold[field]:
+            raise RuntimeError(f"CI restore changed {field}")
+
+
+def benchmark(repo, environment, output, *, compare_ci=False):
     revision = _run(["git", "rev-parse", "HEAD"], cwd=repo)
     output = output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     sandbox = Path(tempfile.mkdtemp(prefix="firmware-cache-qualification-")).resolve()
     cache_environment = {**os.environ, "OPEN_BIKE_FIRMWARE_BUILD_CACHE": str(sandbox / "transport")}
     cache_environment.pop("LD_LIBRARY_PATH", None)
+    cache_environment.pop("OPEN_BIKE_FIRMWARE_EPHEMERAL", None)
     active = []
     results = {}
 
@@ -74,7 +87,10 @@ def benchmark(repo, environment, output):
         contents = log.read_text()
         if not (checkout / "esp32/.pio/build" / environment / "firmware.map").is_file():
             raise RuntimeError(f"{phase} did not generate linker evidence")
+        restore = re.search(r"FIRMWARE_SHARED_CORE_CACHE .*status=hit .*restoreMs=(\d+)", contents)
         record = {
+            "sharedRestoreMs": int(restore[1]) if restore else None,
+            "verifiedCopy": "FIRMWARE_CORE_IMPORT mode=verified-copy " in contents,
             "wallMs": round((time.monotonic() - started) * 1000),
             "git": _run(["git", "rev-parse", "HEAD"], cwd=checkout),
             "coreCache": manifest["coreCache"], "coreInputKey": manifest["coreInputKey"],
@@ -84,6 +100,7 @@ def benchmark(repo, environment, output):
             "flashPlanSha256": manifest["flashPlanSha256"],
             **{key: manifest[key] for key in IMAGE_FIELDS},
         }
+        print(phase, json.dumps(record), flush=True)
         results[phase] = record
         output.write_text(json.dumps({"schema": 1, "environment": environment, "revision": revision, "builds": results}, indent=2) + "\n")
         return record
@@ -91,6 +108,28 @@ def benchmark(repo, environment, output):
     try:
         producer = add("producer", revision)
         cold = build(producer, "cold")
+        if compare_ci:
+            # Git, path, runtime, downloads and transport stay fixed. Recreate
+            # the checkout so no active SDK or private core survives a phase.
+            remove(producer)
+            saved = sandbox / "objects"
+            for phase in ("baseline", "optimized", "optimized-objects"):
+                optimized = phase != "baseline"
+                objects = phase == "optimized-objects"
+                if optimized:
+                    cache_environment["OPEN_BIKE_FIRMWARE_EPHEMERAL"] = "1"
+                checkout = add("producer", revision)
+                application = checkout / "esp32/.pio/open-bike-build/platformio" / environment / "build-cache/application"
+                if objects:
+                    application.parent.mkdir(parents=True)
+                    saved.rename(application)
+                record = build(checkout, phase)
+                _check_ci_restore(cold, record, optimized=optimized, objects=objects)
+                if phase == "baseline":
+                    application.rename(saved)
+                remove(checkout)
+            print("Verified identical CI firmware, ELF and flash plan", flush=True)
+            return results
         warm = build(producer, "warm")
         if warm["coreCache"] != "hit" or any(cold[key] != warm[key] for key in (*IMAGE_FIELDS, "firmwareElfSha256", "flashPlanSha256")):
             raise RuntimeError("same-head warm rebuild changed its artifacts")
@@ -119,7 +158,11 @@ def benchmark(repo, environment, output):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("environment", choices=("WAVESHARE_AMOLED_175", "WAVESHARE_AMOLED_175_PRODUCTION", "WAVESHARE_AMOLED_206", "WAVESHARE_AMOLED_206_PRODUCTION"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".github/scripts"))
+    from changed_components import select_firmware_targets
+
+    parser.add_argument("environment", choices=select_firmware_targets("all"))
+    parser.add_argument("--compare-ci", action="store_true", help="compare fresh CI restores at one path")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    benchmark(Path(__file__).resolve().parents[2], args.environment, args.output)
+    benchmark(Path(__file__).resolve().parents[2], args.environment, args.output, compare_ci=args.compare_ci)

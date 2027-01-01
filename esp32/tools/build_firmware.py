@@ -39,6 +39,7 @@ from generated_sdkconfig import (
     WAVESHARE_PLATFORM_PACKAGES,
     WAVESHARE_PLATFORM_PACKAGES_SHA256,
     WAVESHARE_PLATFORM_URL,
+    core_build_scope,
     core_input_key,
     current_source_identity,
     prepare_generated_sdkconfigs,
@@ -1698,7 +1699,7 @@ def build_firmware(
     firmware_elf = project_dir / ".pio" / "build" / environment / "firmware.elf"
     firmware_bin = project_dir / ".pio" / "build" / environment / "firmware.bin"
 
-    with _project_build_lock(project_dir):
+    with _project_build_lock(project_dir), core_build_scope():
         _ensure_private_directory(
             project_dir, Path(".pio/open-bike-build/phase-timings")
         )

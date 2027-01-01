@@ -45,8 +45,15 @@ The producer need not remain on disk. Shared cache entries are trusted local
 build outputs, not remotely signed releases or substitutes for the pinned
 runtime trust contract.
 Shared core transport is gzip compressed to bound storage and CI transfer cost;
-its compressed digest and original member inventory are both verified. Private
-core archives retain the existing format.
+its compressed digest and original member inventory are both verified.
+Local builds and relocated imports keep uncompressed private archives.
+With `OPEN_BIKE_FIRMWARE_EPHEMERAL=1`, a same-path import instead copies the
+verified compressed archive into a separate sealed private entry after
+checking the hydrated outputs and input key. CI reads members in file order.
+Within one build, identical archive bytes for the same project, environment
+and key reuse the fully checked member inventory. Each validation still hashes
+the archive and verifies the manifest, permissions and sidecars. No inventory
+is trusted across processes or builds.
 Publishing the transport copy is best-effort with respect to disk space. The
 private entry is written only after its size was checked against the free
 space below the cache root (`FIRMWARE_CORE_CACHE schema=1 status=publishing
@@ -91,15 +98,12 @@ plan authorizes a device write.
 
 ## CI and qualification
 
-The reusable firmware-cache action restores three content-keyed entries:
-the pinned runtime transport (keyed by the runtime lock), the verified core
-transport for one environment (keyed by every core input), and that
-environment's compiler objects (keyed by core inputs plus commit, with a
-matching-input restore prefix). Runtime and core entries are saved only when
-their exact key is absent; a commit that changes no core input uploads
-nothing. CI, release candidates, diagnostics, and speaker builds use this
-action. Mutable toolchain trees, current firmware manifests, upload plans, and
-final images are excluded. The pinned download store keeps its own job cache.
+The firmware-cache action reserves Actions cache space for the pinned
+runtime (keyed by its lock) and compiler objects (keyed by core inputs plus
+commit, with a matching-input restore prefix). Pinned downloads retain their
+own job cache. CI, the warmer, diagnostics and speaker builds look up cores
+only as trusted workflow artifacts. Mutable toolchain trees, current firmware
+manifests, upload plans and final images are excluded.
 
 The Actions cache is scoped to a branch and capped per repository, so cores
 built on one pull request never warm another and the regular 1.75-inch cores
@@ -109,7 +113,8 @@ families against the same runner, environment and content key as the restore
 action. Only a matching main artifact at most six days old can skip a build.
 The weekly schedule builds both supported families after changes and renews
 stale primary entries otherwise. An explicit family or `every` dispatch from
-main forces a backfill. At most four builds run together. No host tests, zone
+main forces a backfill. Weekly runs allow ten concurrent builds.
+Push and manual runs allow five per matrix. No host tests, zone
 contracts or merge gate run in the warmer. Each successful build publishes
 its verified core entry as an artifact with 14-day retention. The Linux runner
 keeps installed SDKs when at least 32 GiB is free before cache restore.
@@ -118,9 +123,8 @@ Shared entries are named by the request key, which a new
 worktree can compute before generated SDK sidecars exist, but the attested
 build manifest records only the core input key. `pack` therefore archives the
 single entry whose `transport.json` records that core input key, under its
-request-key name. A pull-request build whose core cache misses restores that
-artifact before building; an artifact lookup or download failure only costs a
-cold build. Only an artifact uploaded by a
+request-key name. Pull requests restore the matching artifact before building.
+A failed lookup or download costs a cold build. Only an artifact uploaded by a
 run of this repository's own `main` branch is accepted (`select` checks the
 uploading run's branch and repository id, so forks and other branches never
 supply cores), the extracted entry is sealed read-only, and
@@ -128,7 +132,16 @@ supply cores), the extracted entry is sealed read-only, and
 scopes called from `main` publish `Partial CI Gate (firmware)`, never the
 protected **CI Gate**, and promotion dispatch ignores push runs.
 
-The manual **Firmware cache qualification** workflow offers either one macOS
+The manual **Firmware cache qualification** workflow offers `compare-ci`
+for both shipping families on Linux. Each of the ten jobs builds cold, then
+recreates the same checkout path for three timed restores using one transport
+and revision. The baseline uses the original private archive path. The second
+build uses the CI copy with no compiler objects. The last also restores the
+baseline application object directory. Each must skip core bootstrap and match
+all four cold image hashes, the ELF and the flash plan. The recorded build
+times exclude runner queueing, GitHub cache transfers and artifact publication.
+
+The `macos` and `full` options offer one macOS
 1.75-inch ordinary-profile job or the full eight-job Linux/macOS matrix for both
 boards' ordinary/production profiles. Each selected job builds:
 
