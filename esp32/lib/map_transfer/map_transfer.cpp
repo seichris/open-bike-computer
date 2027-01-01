@@ -2772,7 +2772,7 @@ InstallStatus MapTransferInstaller::selectReadyStreamMap(
     return fail("operation_not_accepted", "map operation authorization requires reconciliation");
   auto &readyManifest = workspace->manifest;
   const InstallStatus manifestStatus =
-      readInstalledManifest(ready.root, readyManifest, &ready.manifestReceipt);
+      readInstalledManifest(ready.root, readyManifest, &ready.manifestReceipt, &ready);
   if (!manifestStatus.ok)
     return manifestStatus;
   if (readyManifest.mapId!=ready.mapId)
@@ -6031,10 +6031,16 @@ MapTransferInstaller::manifestReceipt(const MapManifest &manifest) const {
 InstallStatus
 MapTransferInstaller::readInstalledManifest(const std::string &root,
                                             MapManifest &manifest,
-                                            const std::string *expectedReceipt) const {
+                                            const std::string *expectedReceipt,
+                                            const ReadyStreamMap *observed) const {
   if (!safeActiveRoot(root))
     return fail("installed_root", "installed map root is missing");
-  const auto rootCheck = checkActiveRoot(root);
+  // Only selection has a just-verified receipt for this root. Recheck all
+  // markers, then bind the exact text below before accepting the manifest.
+  const auto *digest = observed && observed->root == root && expectedReceipt &&
+                               observed->manifestReceipt == *expectedReceipt
+                           ? expectedReceipt : nullptr;
+  const auto rootCheck = checkActiveRoot(root, digest);
   if (rootCheck == RootCheck::IoError)
     return fail("installed_root_read", "installed map root could not be read");
   if (rootCheck != RootCheck::Ready)
@@ -7297,7 +7303,8 @@ bool MapTransferInstaller::writeCanonicalActiveMap(
 }
 
 MapTransferInstaller::RootCheck
-MapTransferInstaller::checkActiveRoot(const std::string &root) const {
+MapTransferInstaller::checkActiveRoot(const std::string &root,
+                                      const std::string *observedDigest) const {
   if (!safeActiveRoot(root))
     return RootCheck::MissingOrInvalid;
   const std::string path = joinPath(storageRoot_, root);
@@ -7321,7 +7328,8 @@ MapTransferInstaller::checkActiveRoot(const std::string &root) const {
   if (finished) {
     const std::string prefix = "/VECTMAP/.maps/";
     ReadyStreamMap ready;
-    const auto status = readReadyStreamMap(root.substr(prefix.size()), ready);
+    const auto status = readStreamMapMetadata(root.substr(prefix.size()), ready,
+                                              false, nullptr, observedDigest);
     if (status.ok)
       return RootCheck::Ready;
     return status.code == "stream_ready_read" ? RootCheck::IoError
