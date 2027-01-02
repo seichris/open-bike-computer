@@ -1375,6 +1375,20 @@ extension OfflineRouteSaveTests {
             creator.contains("!showsTravelModeMenu && verticalSizeClass != .compact") &&
             creator.contains(".frame(minHeight: isCalculatingRoute ? routeSummaryHeight : nil, alignment: .top)"),
             "The travel-mode segments sit at the panel's fixed bottom edge, a menu and landscape keep them in the scrolling details, and the buttons hold still while a route is calculated")
+        let spaced = { (text: String) in text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        let content = spaced(try String(
+            contentsOfFile: "ios-app/BikeComputer/BikeComputer/ContentView.swift", encoding: .utf8))
+        check(spaced(expanded).contains("stopsList(height: stopsListHeight) ViewThatFits(in: .vertical) { routeDetails ScrollView { routeDetails }") &&
+            spaced(expanded).contains(".frame(idealHeight: verticalSizeClass == .compact ? nil : minimumDetailsHeight)") &&
+            spaced(expanded).contains("ScrollView { VStack(alignment: .leading, spacing: 12) { stopsList(height: fullStopsListHeight) routeDetails } }") &&
+            creator.contains("ProposedViewSize(width: proposal.width, height: .infinity)"),
+            "Where the details have no room below the stops, both scroll together inside the panel")
+        check(content.contains("routeCreation.isActive && !coordinator.isNavigating && verticalSizeClass == .compact") &&
+            content.contains("if showsSupplementaryMapChrome, !showsRouteCreatorBesideMap { HStack { Spacer() mapControlCluster }") &&
+            content.contains("maxHeight: showsRouteCreatorBesideMap ? .infinity : maxHeight,") &&
+            content.contains("if showsRouteCreatorBesideMap { Spacer(minLength: 0) if showsSupplementaryMapChrome { mapControlCluster } }") &&
+            content.contains("routeCreationLeadingPadding: routeCreationLeadingPadding,"),
+            "In landscape the panel stands beside the map buttons instead of under them, and the map fits the route next to it")
     }
 
     /// Shortest Path keeps the start and destination; the modes are Road,

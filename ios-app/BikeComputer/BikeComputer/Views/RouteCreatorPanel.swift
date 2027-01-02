@@ -20,6 +20,8 @@ struct RouteCreatorPanel: View {
     @ScaledMetric(relativeTo: .body) private var stopRowHeight: CGFloat = 52
     /// Everything in the expanded panel except the stops list.
     @ScaledMetric(relativeTo: .body) private var expandedChromeHeight: CGFloat = 330
+    /// Room the details need to scroll by themselves below the stops.
+    @ScaledMetric(relativeTo: .body) private var minimumDetailsHeight: CGFloat = 52
     @State private var isConfirmingDiscard = false
     /// Height of the last finished route summary.
     @State private var routeSummaryHeight: CGFloat = 0
@@ -100,6 +102,8 @@ struct RouteCreatorPanel: View {
             .accessibilityHint("Shows the stops")
             saveButton
                 .buttonStyle(.borderedProminent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 14)
@@ -110,12 +114,26 @@ struct RouteCreatorPanel: View {
     private var expandedContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
-            stopsList
-            // Large text scrolls the details instead of squeezing them.
+            // Large text scrolls the details instead of squeezing them. Where
+            // even that leaves them no room, and in landscape, the stops
+            // scroll with them, so everything stays inside the panel.
             ViewThatFits(in: .vertical) {
-                routeDetails
+                VStack(alignment: .leading, spacing: 12) {
+                    stopsList(height: stopsListHeight)
+                    ViewThatFits(in: .vertical) {
+                        routeDetails
+                        ScrollView {
+                            routeDetails
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                    }
+                    .frame(idealHeight: verticalSizeClass == .compact ? nil : minimumDetailsHeight)
+                }
                 ScrollView {
-                    routeDetails
+                    VStack(alignment: .leading, spacing: 12) {
+                        stopsList(height: fullStopsListHeight)
+                        routeDetails
+                    }
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
@@ -277,6 +295,9 @@ struct RouteCreatorPanel: View {
                 saveButton
                     .fontWeight(.semibold)
             }
+            // A second line would take the height the stops scroll in.
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
         }
     }
 
@@ -309,19 +330,17 @@ struct RouteCreatorPanel: View {
             .accessibilityIdentifier("saveCreatedRoute")
     }
 
-    private var stopsListHeight: CGFloat {
-        let full = CGFloat(session.draft.stops.count) * stopRowHeight
-        let available = max(maxHeight - expandedChromeHeight, stopRowHeight * 2)
-        return min(full, available)
+    private var fullStopsListHeight: CGFloat {
+        CGFloat(session.draft.stops.count) * stopRowHeight
     }
 
-    private var stopsListScrolls: Bool {
-        CGFloat(session.draft.stops.count) * stopRowHeight > stopsListHeight + 1
+    private var stopsListHeight: CGFloat {
+        min(fullStopsListHeight, max(maxHeight - expandedChromeHeight, stopRowHeight * 2))
     }
 
     /// A list kept in edit mode shows drag handles without an Edit button;
     /// rows remove themselves with their clear button instead of swipes.
-    private var stopsList: some View {
+    private func stopsList(height: CGFloat) -> some View {
         List {
             ForEach(Array(session.draft.stops.enumerated()), id: \.element.id) { index, stop in
                 stopRow(stop, index: index)
@@ -333,10 +352,10 @@ struct RouteCreatorPanel: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .scrollDisabled(!stopsListScrolls)
+        .scrollDisabled(fullStopsListHeight <= height + 1)
         .environment(\.editMode, .constant(.active))
         .environment(\.defaultMinListRowHeight, stopRowHeight)
-        .frame(height: stopsListHeight)
+        .frame(height: height)
     }
 
     private func stopRow(_ stop: MultiStopRouteStop, index: Int) -> some View {
@@ -347,11 +366,16 @@ struct RouteCreatorPanel: View {
                 session.search(forStopID: stop.id)
             } label: {
                 HStack(spacing: 12) {
+                    // The largest sizes would cut the badge off and wrap the
+                    // role, which pushes the place out of the row.
                     RouteCreatorStopBadge(role: role)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(role.title)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
                         Text(stop.place?.label ?? String(localized: "Search or hold the map"))
                             .foregroundStyle(stop.place == nil ? .secondary : .primary)
                             .lineLimit(1)
@@ -718,6 +742,7 @@ private struct RouteStopSearchContent: View {
     let onSelect: (MultiStopRoutePlace) -> Void
     let onCancel: () -> Void
 
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @StateObject private var completer = AddressSearchCompleter()
     @StateObject private var resolver = RouteStopPlaceResolver()
     @State private var query = ""
@@ -745,8 +770,10 @@ private struct RouteStopSearchContent: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 HStack(spacing: 10) {
+                    // Icons at the largest sizes would leave the text no width.
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     TextField("Search for \(title)", text: $query)
                         .focused($isSearchFocused)
                         .submitLabel(.search)
@@ -760,6 +787,7 @@ private struct RouteStopSearchContent: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .accessibilityLabel("Clear search")
                     }
                 }
@@ -770,6 +798,8 @@ private struct RouteStopSearchContent: View {
                     in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                 )
                 Button("Cancel", role: .cancel, action: onCancel)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
             }
 
             if let error = resolver.errorMessage {
@@ -787,9 +817,12 @@ private struct RouteStopSearchContent: View {
                 }
             }
 
-            Text("Or touch and hold the map.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            // In landscape the keyboard leaves room for the results only.
+            if verticalSizeClass != .compact {
+                Text("Or touch and hold the map.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
@@ -936,13 +969,15 @@ private struct RouteStopSearchContent: View {
 /// Takes its content's natural height up to `maxHeight` and never more, so
 /// a short panel stays short; taller content gets `maxHeight` to scroll in.
 /// A plain `frame(maxHeight:)` would grow to any larger height it is offered.
+/// The natural height is the one taken with unlimited room, not the ideal one:
+/// the ideal of content that can scroll is the least it makes do with.
 private struct CappedHeightLayout: Layout {
     let maxHeight: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let content = subviews.first else { return .zero }
         let cap = min(maxHeight, proposal.height ?? .infinity)
-        let natural = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        let natural = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: .infinity))
         let height = min(natural.height, cap)
         let size = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: height))
         return CGSize(width: size.width, height: min(size.height, height))

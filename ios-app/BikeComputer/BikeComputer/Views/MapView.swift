@@ -344,6 +344,7 @@ struct MapViewContainer: UIViewRepresentable {
     /// Create a Route on the main map: its stops and planned route.
     var routeCreation: MapRouteCreation? = nil
     var routeCreationBottomPadding: CGFloat? = nil
+    var routeCreationLeadingPadding: CGFloat = 0
     /// While creating a route, touch and hold adds a stop instead of a pin.
     var onRouteCreationLongPress: ((CLLocationCoordinate2D) -> Void)? = nil
     var onRouteCreationStopRemoval: ((UUID) -> Void)? = nil
@@ -510,7 +511,8 @@ struct MapViewContainer: UIViewRepresentable {
         let endedRouteCreation = context.coordinator.routeCreationLayer.update(
             isNavigating ? nil : routeCreation,
             on: uiView,
-            bottomPadding: routeCreationBottomPadding
+            bottomPadding: routeCreationBottomPadding,
+            leadingPadding: routeCreationLeadingPadding
         )
         if endedRouteCreation, preview == nil, !isNavigating, route == nil, routeAlternatives.isEmpty {
             // Discarding a route returns the map to the rider, like hiding a
