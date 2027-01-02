@@ -34,6 +34,14 @@ constexpr size_t mapStreamWriteBufferBytes(size_t freeBytes,
   return 0;
 }
 
+// Internal DMA memory of kMapStreamWriteBufferBytes that another part of the
+// firmware keeps and can spare during an upload. The upload then takes nothing
+// from the heap. borrow() returns null when it has nothing to spare.
+struct MapStreamWriteMemoryLoan {
+  uint8_t *(*borrow)() = nullptr;
+  void (*giveBack)() = nullptr;
+};
+
 // Held for the payload phase of one upload. Capacity 0 is valid and means
 // that the caller writes directly.
 class MapStreamWriteBuffer final {
@@ -43,8 +51,16 @@ public:
   MapStreamWriteBuffer(const MapStreamWriteBuffer &) = delete;
   MapStreamWriteBuffer &operator=(const MapStreamWriteBuffer &) = delete;
 
-  void reserve(size_t maximumBytes) {
+  void reserve(size_t maximumBytes, const MapStreamWriteMemoryLoan &loan = {}) {
     release();
+    if (loan.borrow != nullptr && maximumBytes >= kMapStreamWriteBufferBytes) {
+      data_ = loan.borrow();
+      if (data_ != nullptr) {
+        giveBack_ = loan.giveBack;
+        capacity_ = kMapStreamWriteBufferBytes;
+        return;
+      }
+    }
 #if defined(ARDUINO) && defined(BOARD_HAS_PSRAM)
     constexpr uint32_t caps =
         MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT;
@@ -63,6 +79,11 @@ public:
   }
 
   void release() {
+    if (giveBack_ != nullptr) {
+      giveBack_();
+      giveBack_ = nullptr;
+      data_ = nullptr;
+    }
 #if defined(ARDUINO) && defined(BOARD_HAS_PSRAM)
     heap_caps_free(data_);
 #else
@@ -81,6 +102,7 @@ public:
 private:
   uint8_t *data_ = nullptr;
   size_t capacity_ = 0;
+  void (*giveBack_)() = nullptr;
 };
 
 } // namespace map_transfer

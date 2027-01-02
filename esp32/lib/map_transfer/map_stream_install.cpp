@@ -718,7 +718,7 @@ bool MapStreamInstallSession::onManifest(
       return fail("stream_sd_full", "remove a map from Maps on this Bike Computer before installing another");
   }
   if (prepared && status_.durableFilePrefix < status_.totalFiles) {
-    writeBuffer_.reserve(maximumWriteBufferBytes_);
+    writeBuffer_.reserve(maximumWriteBufferBytes_, writeMemoryLoan_);
     status_.writeBufferBytes = static_cast<uint32_t>(writeBuffer_.capacity());
   }
   publishStatus();

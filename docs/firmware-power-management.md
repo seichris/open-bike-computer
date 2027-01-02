@@ -328,6 +328,11 @@ These locks prevent automatic light sleep while a peripheral or timing-critical
 operation is in progress. They are intentionally no-ops in DFS-only builds,
 where there is no automatic light sleep to block.
 
+One lock works in every 1.75-inch build: while a frame is sent to the panel in
+strips, the CPU stays at 240 MHz. The sending task sleeps between strips, and
+without the lock the CPU would drop to 80 MHz and back more than a hundred times
+a frame. See [display-transfer.md](display-transfer.md).
+
 The startup lock is released only after wake sources, callbacks, the UI
 notifier, and setup are ready.
 

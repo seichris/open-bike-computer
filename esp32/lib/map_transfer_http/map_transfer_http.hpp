@@ -52,6 +52,7 @@ public:
     poisHealthy_ = pois;
   }
   void setStreamStorageSpaceProbe(MapStreamFreeSpaceProbe probe) { streamStorageSpaceProbe_ = std::move(probe); }
+  void setStreamWriteMemoryLoan(const MapStreamWriteMemoryLoan &loan) { streamWriteMemoryLoan_ = loan; }
   bool refreshStreamStorageCapability(bool requireWritable = true);
   bool streamInstallSupported() const;
   std::array<uint64_t, 4> statusStorageRevision() const;
@@ -254,6 +255,7 @@ private:
   bool streamStorageAvailable_ = false;
   std::function<bool()> streamStorageProbe_;
   MapStreamFreeSpaceProbe streamStorageSpaceProbe_;
+  MapStreamWriteMemoryLoan streamWriteMemoryLoan_;
   std::string pendingMapRoot_;
   std::string pendingMapSessionId_;
   std::string pendingMapId_;

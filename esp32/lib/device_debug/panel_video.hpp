@@ -10,6 +10,7 @@ bool pollShutdownQuiescence();
 void poll(uint32_t now);
 void offer(const uint16_t *pixels, uint16_t width, uint16_t height,
            uint32_t shownAt, uint32_t writtenPixels, uint32_t transferUs);
+bool capturing();
 bool useArrowWindows();
 bool useFollowCamera();
 uint32_t arrowWindowEpoch();

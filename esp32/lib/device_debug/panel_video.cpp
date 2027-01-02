@@ -553,6 +553,7 @@ void offer(const uint16_t *pixels, uint16_t width, uint16_t height,
   offering.store(false);
 }
 
+bool capturing() { return active.load(); }
 bool useArrowWindows() { return active.load() && captureMode == Mode::Arrow; }
 bool useFollowCamera() { return active.load() && captureMode == Mode::Follow; }
 uint32_t arrowWindowEpoch() { return windowEpoch; }

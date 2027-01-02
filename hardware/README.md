@@ -504,6 +504,12 @@ as closed.
 | QSPI D2 | GPIO 6 |
 | QSPI D3 | GPIO 7 |
 | RST | GPIO 39 |
+| TE / `LCD_TE` | GPIO 13 |
+
+TE is high in the pause between two scans of the panel, after command `0x35`.
+Measured on a 1.75-inch board on 2026-12-25: one pulse of 0.62 ms every
+16.78 ms. The firmware times its frames with it; see
+[display-transfer.md](../docs/display-transfer.md).
 
 ### SD Card (native one-bit SDMMC)
 
