@@ -41,10 +41,10 @@ target. The experimental e-paper profiles are described below.
   profiles. World Radio remains development-only.
 
 AMOLED production and ordinary builds use Balanced with route depth and
-mapped trees. Each board size also has seven nonshipping comparison profiles.
-`*_MAP_CLASSIC` restores the original colors. `*_MAP_ENHANCED`,
-`*_MAP_BALANCED` and `*_MAP_FULL` each have a corresponding `_DAY` profile.
-Plain Balanced keeps the foreground route and omits trees. CI and release
+mapped trees. Each board size also has four nonshipping comparison profiles:
+`*_MAP_CLASSIC`, which restores the original colors, `*_MAP_ENHANCED`,
+`*_MAP_BALANCED` and `*_MAP_FULL`. Day and night colors are a setting, not a
+profile. Plain Balanced keeps the foreground route and omits trees. CI and release
 workflows skip comparison images. See [Map visual styles](map-visual-style.md).
 
 Production keeps native USB hardware support (`ARDUINO_USB_MODE=1`) but sets

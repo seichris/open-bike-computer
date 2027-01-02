@@ -42,6 +42,14 @@ constexpr uint8_t MAP_NAVIGATION_3D_BUILDINGS_SETTING_ID = 35;
 constexpr uint8_t MAP_NAVIGATION_ROTATION_SETTING_ID = 37;
 constexpr uint8_t MAP_NAVIGATION_BATTERY_SAVING_SETTING_ID =
     ride_ble_protocol_generated::NAVIGATION_BATTERY_SAVING_SETTING_ID;
+constexpr uint8_t MAP_THEME_SETTING_ID =
+    ride_ble_protocol_generated::MAP_THEME_SETTING_ID;
+static_assert(
+    static_cast<uint8_t>(map_visual_style::Theme::Night) ==
+            static_cast<uint8_t>(ride_ble_protocol_generated::MapTheme::Night) &&
+        static_cast<uint8_t>(map_visual_style::Theme::Day) ==
+            static_cast<uint8_t>(ride_ble_protocol_generated::MapTheme::Day),
+    "map_visual_style::Theme numbers are the contract's");
 constexpr bool STABLE_CAMERA_ENABLED = MAP_STABLE_CAMERA != 0;
 
 constexpr bool movesMapWithRider(bool boardSupportsMotion, bool batterySaving,

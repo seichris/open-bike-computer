@@ -922,6 +922,8 @@ private struct BicinoHardwareSettingsSections: View {
             .disabled(!bleManager.supportsDeviceSettings)
         }
 
+        MapThemeSection(bleManager: bleManager)
+
         if bleManager.supportsDisplayBrightness {
             Section(
                 header: Text("Device Brightness"),

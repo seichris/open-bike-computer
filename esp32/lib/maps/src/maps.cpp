@@ -1116,13 +1116,16 @@ static_assert(!board::display::monochrome ||
                   !map_visual_style::kBuildStyle.occludedRoute(),
               "Route occlusion needs a color panel");
 static constexpr map_visual_style::Style
-mapVisualStyle(renderer_tuning::Profile profile, bool show3DDetails = true) {
-  return board::display::monochrome ? map_visual_style::Style{}
-                                    : map_visual_style::forProfile(profile, show3DDetails);
+mapVisualStyle(renderer_tuning::Profile profile, map_visual_style::Theme theme,
+               bool show3DDetails = true) {
+  return board::display::monochrome
+             ? map_visual_style::Style{}
+             : map_visual_style::forProfile(profile, theme, show3DDetails);
 }
 // What shows beside a map frame that is being pinched.
-static constexpr uint32_t mapBackdropRgb888(renderer_tuning::Profile profile) {
-  const auto visual = mapVisualStyle(profile);
+static constexpr uint32_t mapBackdropRgb888(renderer_tuning::Profile profile,
+                                            map_visual_style::Theme theme) {
+  const auto visual = mapVisualStyle(profile, theme);
   return visual.enhancedPalette()
              ? map_visual_palette::forTheme(visual.theme).landRgb888
              : kMapBackgroundColor;
@@ -2437,6 +2440,7 @@ bool Maps::drawStreetPreview(const RenderRequest &request, RenderResult &result,
     return millis() - started >= 1750U || shouldCancelMapRenderWork();
   };
   const auto visual = mapVisualStyle(request.context.tuning.profile,
+                                     request.context.theme,
                                      request.context.style.show3DDetails);
   const auto &palette = map_visual_palette::forTheme(visual.theme);
   surface.clear(visual.enhancedPalette() ? palette.land : kMapBackgroundColor);
@@ -3651,7 +3655,8 @@ bool Maps::readVectorMap(
   const uint32_t drawStartMs = MAPIO_TIME_MS();
   const auto stageTime = [diagnostics]() { return diagnostics ? millis() : 0U; };
   const uint32_t drawProfileStart = stageTime();
-  const auto visual = mapVisualStyle(context.tuning.profile, context.style.show3DDetails);
+  const auto visual = mapVisualStyle(context.tuning.profile, context.theme,
+                                     context.style.show3DDetails);
   const auto &palette = map_visual_palette::forTheme(visual.theme);
   const bool enhanced = visual.enhancedPalette();
   // Replay-only comparison of the coverage mask with a full-frame reference.
@@ -5508,6 +5513,7 @@ Maps::RenderContext Maps::captureRenderContextForScreen(
   context.style = map_profile_protocol::select(
       mapRenderSettings.mapStyle, mapRenderSettings.mapNavigationStyle,
       guidanceScreenActive);
+  context.theme = mapRenderSettings.mapTheme;
   context.measuredGpsWorld = {lon2x(gps.gpsData.longitude),
                               lat2y(gps.gpsData.latitude)};
   if (nowMs != 0)
@@ -5523,7 +5529,8 @@ Maps::RenderContext Maps::captureRenderContextForScreen(
       isRouteOverlayVisible(mapRenderSettings) &&
       (!RouteReferenceTrack::ENABLED || !routeReferenceTrack.hasTrack()) &&
       (context.style.visibilityMask & map_terrain::MASK) == 0 &&
-      mapVisualStyle(context.tuning.profile, context.style.show3DDetails).occludedRoute();
+      mapVisualStyle(context.tuning.profile, context.theme,
+                     context.style.show3DDetails).occludedRoute();
   context.navigationSessionActive =
       routeOverlay.hasRoute() || hasCurrentNavigationData();
   context.followPosition = followGps || guidanceScreenActive;
@@ -5593,6 +5600,7 @@ uint64_t Maps::styleSignature(const ScreenMapRenderSettings &style) const {
   hash = fnvMix64(hash, style.labelLanguageMode);
   hash = fnvMix64(hash, style.labelTextSize);
   hash = fnvMix64(hash, style.labelOrientation);
+  hash = fnvMix64(hash, static_cast<uint8_t>(mapRenderSettings.mapTheme));
   hash = fnvMix64(hash, mapRenderSettings.navigationOverlayVisibilityMask);
   hash = fnvMix64(hash,
                   mapRenderSettings.mapNavigation3DBuildingsEnabled ? 1U : 0U);
@@ -5772,7 +5780,8 @@ void Maps::cancelActiveRenderWork(bool discardPending) {
 void Maps::releaseRouteCoverageOnScreenExit() {
   restoreBakedRoute();
   const bool canHoldRouteCoverage =
-      mapVisualStyle(rendererTuningProfile_).occludedRoute();
+      mapVisualStyle(rendererTuningProfile_, mapRenderSettings.mapTheme)
+          .occludedRoute();
   if (!visibleRenderResult.buildingCoverage && !canHoldRouteCoverage)
     return;
 
@@ -7973,6 +7982,7 @@ void Maps::renderLiveForeground() {
       48, std::max<int>(1, currentMapStyleSettings().routeLineWidth)));
   const bool smooth =
       mapVisualStyle(visibleRenderResult.tuningProfile,
+                     mapRenderSettings.mapTheme,
                      currentMapStyleSettings().show3DDetails).occludedRoute();
   uint64_t presentationSignature = 1469598103934665603ULL;
   presentationSignature =
@@ -10651,7 +10661,10 @@ bool Maps::beginPinchPreview(int16_t midpointX, int16_t midpointY,
         lv_obj_add_flag(Maps::canvasForeground, LV_OBJ_FLAG_HIDDEN);
       lastForegroundPresentationSignature = 0;
       lv_obj_set_style_bg_color(
-          mapTile, lv_color_hex(mapBackdropRgb888(rendererTuningProfile_)), 0);
+          mapTile,
+          lv_color_hex(mapBackdropRgb888(rendererTuningProfile_,
+                                         mapRenderSettings.mapTheme)),
+          0);
       lv_obj_set_style_bg_opa(mapTile, LV_OPA_COVER, 0);
       applyViewPresentation();
 #ifdef WAVESHARE_TOUCH_DIAGNOSTICS
@@ -10755,7 +10768,10 @@ bool Maps::beginPinchPreview(int16_t midpointX, int16_t midpointY,
 
   lv_obj_clear_flag(mapTile, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
   lv_obj_set_style_bg_color(
-      mapTile, lv_color_hex(mapBackdropRgb888(rendererTuningProfile_)), 0);
+      mapTile,
+      lv_color_hex(mapBackdropRgb888(rendererTuningProfile_,
+                                     mapRenderSettings.mapTheme)),
+      0);
   lv_obj_set_style_bg_opa(mapTile, LV_OPA_COVER, 0);
   lv_image_set_pivot(Maps::canvasMap, pinchPresentation.pivotLocalX,
                      pinchPresentation.pivotLocalY);
@@ -11380,7 +11396,8 @@ bool Maps::prepareVectorMapForScreen(uint8_t requestedZoom,
       mapRenderSettings.mapStyle, mapRenderSettings.mapNavigationStyle,
       guidanceScreenActive);
   if (guidanceScreenActive &&
-      mapVisualStyle(rendererTuningProfile_, targetStyle.show3DDetails).occludedRoute())
+      mapVisualStyle(rendererTuningProfile_, mapRenderSettings.mapTheme,
+                     targetStyle.show3DDetails).occludedRoute())
     return false;
   (void)recoverRenderWorkerIfNeeded();
   if (canvasMap == nullptr || canvasMapTemp == nullptr ||

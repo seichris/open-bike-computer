@@ -6328,6 +6328,7 @@ static void notifyDeviceCapabilities(NimBLECharacteristic *pChar,
           UNSUPPORTED_EXTENDED_FEATURES;
     }
     const bool batterySaving = mapNavigationBatterySavingEnabled();
+    const uint8_t mapTheme = static_cast<uint8_t>(mapRenderSettings.mapTheme);
     responseSize = device_capabilities_protocol::encodeCap2(
         featureFlags, powerPayload,
         includePowerButtonConfig && powerButtonHonkAvailable, response,
@@ -6336,7 +6337,8 @@ static void notifyDeviceCapabilities(NimBLECharacteristic *pChar,
         includeDisplay ? displayMetadata : nullptr,
         includePositionSource ? positionSourceMetadata : nullptr,
         supportsNavigationMotion ? &batterySaving : nullptr,
-        includeLanguage ? languageRecord : nullptr);
+        includeLanguage ? languageRecord : nullptr,
+        map_visual_style::kSupportsThemes ? &mapTheme : nullptr);
     if (responseSize == 0) {
       Serial.println("BLE Capabilities: CAP2 encoding failed");
       return;
@@ -7759,6 +7761,23 @@ static void handleMapSetting(uint8_t settingId, int32_t settingValue,
       requestMapRender(map_render_policy::Reason::Style);
     }
     return;
+  }
+  case map_profile_protocol::MAP_THEME_SETTING_ID: {
+    if (!map_visual_style::kSupportsThemes ||
+        !map_visual_style::isTheme(settingValue))
+      return;
+    const auto theme = map_visual_style::themeFromValue(settingValue);
+    if (mapRenderSettings.mapTheme == theme)
+      return;
+    if (!settingsPrefs.begin("mapSettings", false))
+      return;
+    const bool saved =
+        settingsPrefs.putUChar("mapTheme", static_cast<uint8_t>(theme)) == 1;
+    settingsPrefs.end();
+    if (!saved)
+      return;
+    mapRenderSettings.mapTheme = theme;
+    break;
   }
   default:
     Serial.printf("BLE Settings: Unknown setting ID %d from %s\n", settingId,
@@ -9297,6 +9316,8 @@ static void loadSettingsFromNVS() {
       map_profile_persistence::loadNavigationRotation(prefs);
   navigationBatterySaving.store(
       supportsNavigationMotion && prefs.getBool("navBattery", false));
+  mapRenderSettings.mapTheme =
+      map_visual_style::themeFromValue(prefs.getUChar("mapTheme", 0));
   mapRenderSettings.tapToSwitchScreens = prefs.getUChar("tapSwitch", 0);
   mapRenderSettings.friendMarkerScalePercent = social_riders::clampMarkerScale(
       prefs.getUShort("friendScale", social_riders::MIN_MARKER_SCALE));

@@ -11836,6 +11836,49 @@ extension NavigationProtocolTests {
         assertEqual(manager.positionSourceMetadata?.hasGNSSReceiver, true,
                     "the previous TLV still decodes with Battery Saving appended")
 
+        let themeHeader = [RideBLEGeneratedProtocolV1.mapThemeTLVType,
+                           RideBLEGeneratedProtocolV1.mapThemePayloadBytes]
+        let withSaving = header + extended + receiverRecord + batterySaving
+        assert(manager.mapTheme == nil, "firmware with one palette offers no map colors")
+        manager.setMapTheme(.day)
+        assert(manager.mapTheme == nil, "firmware with one palette cannot be set to day")
+        assert(manager.handleDeviceCapabilitiesNotification(withSaving + Data(themeHeader + [1])),
+               "the map theme can follow Battery Saving")
+        assertEqual(manager.mapTheme, .day, "the firmware map theme is restored")
+        assertEqual(manager.navigationBatterySaving, true,
+                    "the previous TLV still decodes with the map theme appended")
+        assert(manager.handleDeviceCapabilitiesNotification(withSaving + Data(themeHeader + [0])),
+               "a night record is handled")
+        assertEqual(manager.mapTheme, .night, "night is a theme, not a missing record")
+        assert(manager.handleDeviceCapabilitiesNotification(withSaving + Data(themeHeader + [9])),
+               "a theme this app does not know is handled")
+        assert(manager.mapTheme == nil && manager.hasReceivedDeviceCapabilities,
+               "an unknown theme hides the choice and keeps the capabilities")
+        assert(manager.handleDeviceCapabilitiesNotification(
+            withSaving + Data([themeHeader[0], 2, 1, 1])), "a long theme record is handled")
+        assert(manager.mapTheme == nil && !manager.hasReceivedDeviceCapabilities,
+               "a theme record of another length is rejected")
+        assert(manager.handleDeviceCapabilitiesNotification(withSaving + Data(themeHeader + [1])),
+               "a valid response recovers")
+        assertEqual(manager.mapTheme, .day, "the recovered response restores the theme")
+
+        var sentPackets: [Data] = []
+        manager.supportsDeviceSettings = true
+        manager.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+            maximumWriteLength: 20,
+            canSend: { true },
+            write: { sentPackets.append($0) }
+        ))
+        manager.setMapTheme(.night)
+        let themePackets = sentPackets.filter {
+            $0.count == 9 &&
+            String(data: $0.prefix(4), encoding: .utf8) == DeviceBLEProtocol.settingsFallbackPrefix &&
+            $0[4] == RideBLEGeneratedProtocolV1.mapThemeSettingID
+        }
+        assertEqual(themePackets.count, 1, "choosing night sends map setting 43 once")
+        assertEqual(readInt32LE(themePackets[0], offset: 5), 0, "night is sent as 0")
+        assertEqual(manager.mapTheme, .night, "the sent choice shows at once")
+
         // Older firmware without these records still negotiates.
         assert(manager.handleDeviceCapabilitiesNotification(header),
                "a response without the record is handled")
@@ -11843,5 +11886,6 @@ extension NavigationProtocolTests {
                "firmware without the record keeps its capabilities and no record")
         assert(manager.navigationBatterySaving == nil,
                "firmware without Battery Saving clears the optional setting")
+        assert(manager.mapTheme == nil, "firmware without the map theme clears the choice")
     }
 }

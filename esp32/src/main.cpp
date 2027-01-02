@@ -1371,7 +1371,8 @@ static void processIdleShutdown() {
       displayPowerManager.savedBrightnessPercent(),
       displayPowerManager.automaticDisplayOffEnabled(),
       mapRenderSettings.tapToSwitchScreens != 0,
-      mapNavigationBatterySavingEnabled()};
+      mapNavigationBatterySavingEnabled(),
+      static_cast<uint8_t>(mapRenderSettings.mapTheme)};
   static auto previousSettings = settings;
   disconnected_shutdown_policy::Activity activity;
   activity.riderInput =

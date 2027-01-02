@@ -130,13 +130,14 @@ int main() {
       ride_ble_protocol_generated::TERRAIN_EXPERIMENTS_FEATURE,
       extendedPower, true, output, sizeof(output), screens, sizeof(screens),
       ride_ble_protocol_generated::EXTENDED_GROUP_RIDERS_V1_FEATURE);
-  // The optional display, position-source, battery-setting and language
-  // records follow the extended word.
+  // The optional display, position-source, battery-setting, language and map
+  // theme records follow the extended word.
   assert(extendedSize == 36 &&
          extendedSize + device_capabilities_protocol::BOARD_DISPLAY_TLV_BYTES +
                  device_capabilities_protocol::POSITION_SOURCE_TLV_BYTES +
                  device_capabilities_protocol::NAVIGATION_BATTERY_SAVING_TLV_BYTES +
-                 device_capabilities_protocol::DEVICE_LANGUAGE_TLV_BYTES ==
+                 device_capabilities_protocol::DEVICE_LANGUAGE_TLV_BYTES +
+                 device_capabilities_protocol::MAP_THEME_TLV_BYTES ==
              sizeof(output));
   assert(output[8] == 0x80); // Terrain keeps its shipped first-word allocation.
   assert(output[9] == 1 && output[14] == 2); // Power and screen TLVs survive.
@@ -455,7 +456,7 @@ int main() {
                  (ride_ble_protocol_generated::EXTENDED_EXPLICIT_LEASE_FEATURE |
                   ride_ble_protocol_generated::EXTENDED_MUSIC_LIFECYCLE_FEATURE)) == 0);
   static_assert(device_capabilities_protocol::DEVICE_LANGUAGE_TLV_BYTES == 7);
-  static_assert(device_capabilities_protocol::CAP2_MAX_BYTES == 59);
+  static_assert(device_capabilities_protocol::CAP2_MAX_BYTES == 62);
   assert(!device_capabilities_protocol::supportsDeviceLanguage(9));
   assert(device_capabilities_protocol::supportsDeviceLanguage(10));
   assert(device_capabilities_protocol::supportsDeviceLanguage(27));
@@ -517,6 +518,30 @@ int main() {
                0, nullptr, false, response, 9 + 6 + 6, nullptr, 0,
                ride_ble_protocol_generated::EXTENDED_DEVICE_LANGUAGE_V1_FEATURE,
                nullptr, nullptr, nullptr, englishOnly) == 0);
+    // The map theme (CAP2 record 8, map setting 43) follows every other
+    // record and leaves their bytes alone.
+    static_assert(ride_ble_protocol_generated::MAP_THEME_TLV_TYPE == 8);
+    static_assert(ride_ble_protocol_generated::MAP_THEME_SETTING_ID == 43);
+    const uint8_t day =
+        static_cast<uint8_t>(ride_ble_protocol_generated::MapTheme::Day);
+    uint8_t themed[sizeof(response)]{};
+    assert(device_capabilities_protocol::encodeCap2(
+               0, nullptr, false, response, sizeof(response), nullptr, 0,
+               ride_ble_protocol_generated::EXTENDED_DEVICE_LANGUAGE_V1_FEATURE,
+               nullptr, nullptr, &saving, englishOnly) == withLanguage);
+    assert(device_capabilities_protocol::encodeCap2(
+               0, nullptr, false, themed, sizeof(themed), nullptr, 0,
+               ride_ble_protocol_generated::EXTENDED_DEVICE_LANGUAGE_V1_FEATURE,
+               nullptr, nullptr, &saving, englishOnly, &day) ==
+           withLanguage + 3);
+    for (size_t index = 0; index < withLanguage; ++index)
+      assert(themed[index] == response[index]);
+    assert(themed[withLanguage] == 8 && themed[withLanguage + 1] == 1 &&
+           themed[withLanguage + 2] == 1);
+    assert(device_capabilities_protocol::encodeCap2(
+               0, nullptr, false, themed, withLanguage + 2, nullptr, 0,
+               ride_ble_protocol_generated::EXTENDED_DEVICE_LANGUAGE_V1_FEATURE,
+               nullptr, nullptr, &saving, englishOnly, &day) == 0);
   }
   // E-paper draws the European languages.
   static_assert((device_capabilities_protocol::epaper_policy::

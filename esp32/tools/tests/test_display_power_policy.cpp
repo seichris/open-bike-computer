@@ -250,7 +250,7 @@ int main() {
                      uint8_t{20}, uint8_t{21}, uint8_t{22}, uint8_t{25},
                      uint8_t{26}, uint8_t{27}, uint8_t{28}, uint8_t{29},
                      uint8_t{30}, uint8_t{31}, uint8_t{32}, uint8_t{33},
-                     uint8_t{34}}) {
+                     uint8_t{34}, uint8_t{43}}) {
     assert(map_setting_redraw_policy::invalidatesMap(id));
   }
   // 39, the friend-marker size, only changes the overlay drawn every tick.

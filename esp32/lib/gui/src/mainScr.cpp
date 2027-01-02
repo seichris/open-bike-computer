@@ -277,6 +277,7 @@ uint64_t settingsSignature() {
   hashScalar(hash, mapRenderSettings.defaultScreen);
   hashScalar(hash, mapRenderSettings.disconnectedSleepTimeoutSeconds);
   hashScalar(hash, mapRenderSettings.navigationOverlayVisibilityMask);
+  hashScalar(hash, mapRenderSettings.mapTheme);
   hashScalar(hash, zoom);
   return hash;
 }

@@ -13,7 +13,7 @@ debugging, map-signing trust, route replay and the building quotas.
 | `2` | Full | Enhanced, plus facade windows, outlined streets, a smooth route that passes behind buildings, the mapped Orchard Road trees, and denser label defaults. |
 
 The numbers are build IDs. Ordinary and production AMOLED builds use
-`4` at night, including the GNSS variant. This keeps the solid road strokes,
+`4`, including the GNSS variant. This keeps the solid road strokes,
 window patterns and label defaults of Balanced. The choice does not change
 saved settings or require an app update. The tree data is local to Orchard
 Road, so maps outside that area show no added trees.
@@ -27,11 +27,20 @@ look. Windows, road widths, label settings, building limits and the separate
 3D Buildings control stay as they were. Full also keeps its road outlines.
 Nearby and e-paper screens do not offer the switch.
 
-An explicit `MAP_VISUAL_DETAIL` overrides the board default. Use
-`MAP_VISUAL_DAY=1` for the day palette in any style except Classic.
-Remote Debug's design replay profiles keep Full and their own day or night
-palette. E-paper keeps its monochrome drawing. Styles that require a
-route mask cannot be built for monochrome panels.
+## Day and night colors
+
+Every style except Classic has a dark palette for night and a light one for
+daylight. The rider chooses in the app with **Map Colors**, in **Settings →
+Bicino & Bike Sensors** or in the settings of any map screen. The choice covers all map screens of
+that Bicino, is stored on the device and starts as Night. It changes colors
+only: widths, windows, trees, labels and building limits stay the same. See
+map setting `43` and CAP2 TLV type `8` in `ble-protocol.md`.
+E-paper and Classic images have one palette and do not offer the choice.
+
+An explicit `MAP_VISUAL_DETAIL` overrides the board default. A Remote Debug
+image starts with the rider's palette. Replay profiles that name a palette keep
+it, and all of them keep Full. E-paper keeps its monochrome drawing. Styles
+that require a route mask cannot be built for monochrome panels.
 
 ## Compare the styles on a board
 
@@ -44,11 +53,8 @@ debug service, development signer, replay or POI search.
 | Balanced with depth and trees | `WAVESHARE_AMOLED_175_PRODUCTION` | `WAVESHARE_AMOLED_206_PRODUCTION` |
 | Classic | `WAVESHARE_AMOLED_175_MAP_CLASSIC` | `WAVESHARE_AMOLED_206_MAP_CLASSIC` |
 | Enhanced | `WAVESHARE_AMOLED_175_MAP_ENHANCED` | `WAVESHARE_AMOLED_206_MAP_ENHANCED` |
-| Enhanced, day | `WAVESHARE_AMOLED_175_MAP_ENHANCED_DAY` | `WAVESHARE_AMOLED_206_MAP_ENHANCED_DAY` |
 | Balanced | `WAVESHARE_AMOLED_175_MAP_BALANCED` | `WAVESHARE_AMOLED_206_MAP_BALANCED` |
-| Balanced, day | `WAVESHARE_AMOLED_175_MAP_BALANCED_DAY` | `WAVESHARE_AMOLED_206_MAP_BALANCED_DAY` |
 | Full | `WAVESHARE_AMOLED_175_MAP_FULL` | `WAVESHARE_AMOLED_206_MAP_FULL` |
-| Full, day | `WAVESHARE_AMOLED_175_MAP_FULL_DAY` | `WAVESHARE_AMOLED_206_MAP_FULL_DAY` |
 
 ```sh
 cd esp32
@@ -58,7 +64,8 @@ python3 tools/build_firmware.py WAVESHARE_AMOLED_175_MAP_BALANCED
 Identify the connected board before a build or upload, as `AGENTS.md`
 describes. Keep the same installed map, position, zoom, tilt, route and label
 settings for every image. Compare all five styles at night with navigation labels off. Check Full
-separately at its default density.
+separately at its default density. Then switch **Map Colors** to Day on the same
+image; no separate build is needed.
 Include both a dense center and a quieter area. Check that minor streets remain
 distinct from major roads and the route stays readable through turns.
 

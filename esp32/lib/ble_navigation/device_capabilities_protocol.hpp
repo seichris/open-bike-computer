@@ -280,16 +280,18 @@ constexpr size_t POSITION_SOURCE_TLV_BYTES =
     2 + ride_ble_protocol_generated::POSITION_SOURCE_PAYLOAD_BYTES;
 constexpr size_t DEVICE_LANGUAGE_TLV_BYTES =
     2 + ride_ble_protocol_generated::DEVICE_LANGUAGE_PAYLOAD_BYTES;
+constexpr size_t MAP_THEME_TLV_BYTES =
+    2 + ride_ble_protocol_generated::MAP_THEME_PAYLOAD_BYTES;
 constexpr size_t CAP2_MAX_BYTES =
     CAP2_BASE_BYTES + 2 + POWER_BUTTON_CONFIG_BYTES +
     SCREEN_CONFIGURATION_TLV_BYTES + EXTENDED_FEATURE_TLV_BYTES +
     BOARD_DISPLAY_TLV_BYTES + POSITION_SOURCE_TLV_BYTES +
-    DEVICE_LANGUAGE_TLV_BYTES;
+    DEVICE_LANGUAGE_TLV_BYTES + MAP_THEME_TLV_BYTES;
 constexpr size_t CAP2_MAX_BYTES_WITH_NAVIGATION_BATTERY_SAVING =
     CAP2_MAX_BYTES + NAVIGATION_BATTERY_SAVING_TLV_BYTES;
 
-// Append display, position source, Battery Saving and the device language
-// in that order. Older responses retain their byte layout when optional
+// Append display, position source, Battery Saving, the device language and the
+// map theme in that order. Older responses retain their byte layout when optional
 // records are absent.
 inline size_t encodeCap2(uint32_t featureFlags, const uint8_t *powerConfig,
                          bool includePowerConfig, uint8_t *output,
@@ -299,7 +301,8 @@ inline size_t encodeCap2(uint32_t featureFlags, const uint8_t *powerConfig,
                          const uint8_t *displayMetadata = nullptr,
                          const uint8_t *positionSource = nullptr,
                          const bool *navigationBatterySaving = nullptr,
-                         const uint8_t *deviceLanguage = nullptr) {
+                         const uint8_t *deviceLanguage = nullptr,
+                         const uint8_t *mapTheme = nullptr) {
   if (additionalTLVLength > SCREEN_CONFIGURATION_TLV_BYTES)
     return 0;
   const size_t displayBytes =
@@ -310,13 +313,14 @@ inline size_t encodeCap2(uint32_t featureFlags, const uint8_t *powerConfig,
       ? NAVIGATION_BATTERY_SAVING_TLV_BYTES : 0;
   const size_t languageBytes =
       deviceLanguage != nullptr ? DEVICE_LANGUAGE_TLV_BYTES : 0;
+  const size_t themeBytes = mapTheme != nullptr ? MAP_THEME_TLV_BYTES : 0;
   const size_t required = CAP2_BASE_BYTES +
                           (includePowerConfig ? 2 + POWER_BUTTON_CONFIG_BYTES
                                               : 0) +
                           additionalTLVLength +
                           (extendedFeatureFlags != 0 ? EXTENDED_FEATURE_TLV_BYTES : 0) +
                           displayBytes + positionBytes + navigationBytes +
-                          languageBytes;
+                          languageBytes + themeBytes;
   if (output == nullptr || capacity < required ||
       (includePowerConfig && powerConfig == nullptr) ||
       (additionalTLVLength != 0 && additionalTLV == nullptr))
@@ -344,8 +348,8 @@ inline size_t encodeCap2(uint32_t featureFlags, const uint8_t *powerConfig,
   }
   if (extendedFeatureFlags != 0) {
     const size_t offset =
-        required - languageBytes - navigationBytes - positionBytes -
-        displayBytes - EXTENDED_FEATURE_TLV_BYTES;
+        required - themeBytes - languageBytes - navigationBytes -
+        positionBytes - displayBytes - EXTENDED_FEATURE_TLV_BYTES;
     output[offset] = ride_ble_protocol_generated::EXTENDED_FEATURE_TLV_TYPE;
     output[offset + 1] = 4;
     for (uint8_t index = 0; index < 4; ++index)
@@ -354,8 +358,8 @@ inline size_t encodeCap2(uint32_t featureFlags, const uint8_t *powerConfig,
   }
   if (displayMetadata != nullptr) {
     const size_t offset =
-        required - languageBytes - navigationBytes - positionBytes -
-        BOARD_DISPLAY_TLV_BYTES;
+        required - themeBytes - languageBytes - navigationBytes -
+        positionBytes - BOARD_DISPLAY_TLV_BYTES;
     output[offset] = ride_ble_protocol_generated::BOARD_DISPLAY_TLV_TYPE;
     output[offset + 1] = ride_ble_protocol_generated::BOARD_DISPLAY_PAYLOAD_BYTES;
     for (size_t index = 0;
@@ -364,7 +368,8 @@ inline size_t encodeCap2(uint32_t featureFlags, const uint8_t *powerConfig,
   }
   if (positionSource != nullptr) {
     const size_t offset =
-        required - languageBytes - navigationBytes - POSITION_SOURCE_TLV_BYTES;
+        required - themeBytes - languageBytes - navigationBytes -
+        POSITION_SOURCE_TLV_BYTES;
     output[offset] = ride_ble_protocol_generated::POSITION_SOURCE_TLV_TYPE;
     output[offset + 1] =
         ride_ble_protocol_generated::POSITION_SOURCE_PAYLOAD_BYTES;
@@ -374,19 +379,26 @@ inline size_t encodeCap2(uint32_t featureFlags, const uint8_t *powerConfig,
       output[offset + 2 + index] = positionSource[index];
   }
   if (navigationBatterySaving != nullptr) {
-    const size_t offset = required - languageBytes - navigationBytes;
+    const size_t offset =
+        required - themeBytes - languageBytes - navigationBytes;
     output[offset] = ride_ble_protocol_generated::NAVIGATION_BATTERY_SAVING_TLV_TYPE;
     output[offset + 1] = ride_ble_protocol_generated::NAVIGATION_BATTERY_SAVING_PAYLOAD_BYTES;
     output[offset + 2] = *navigationBatterySaving ? 1 : 0;
   }
   if (deviceLanguage != nullptr) {
-    const size_t offset = required - languageBytes;
+    const size_t offset = required - themeBytes - languageBytes;
     output[offset] = ride_ble_protocol_generated::DEVICE_LANGUAGE_TLV_TYPE;
     output[offset + 1] = ride_ble_protocol_generated::DEVICE_LANGUAGE_PAYLOAD_BYTES;
     for (size_t index = 0;
          index < ride_ble_protocol_generated::DEVICE_LANGUAGE_PAYLOAD_BYTES;
          ++index)
       output[offset + 2 + index] = deviceLanguage[index];
+  }
+  if (mapTheme != nullptr) {
+    const size_t offset = required - themeBytes;
+    output[offset] = ride_ble_protocol_generated::MAP_THEME_TLV_TYPE;
+    output[offset + 1] = ride_ble_protocol_generated::MAP_THEME_PAYLOAD_BYTES;
+    output[offset + 2] = *mapTheme;
   }
   return required;
 }

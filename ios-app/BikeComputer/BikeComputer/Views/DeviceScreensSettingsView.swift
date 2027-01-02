@@ -522,6 +522,7 @@ private struct DeviceScreenInstanceEditorView: View {
                         bleManager.activeMapPoiDataHealthy &&
                         bleManager.activeMapPoiIndexHealthy
                 )
+                MapThemeSection(bleManager: bleManager)
                 FriendMarkerSizeSection(bleManager: bleManager)
                 if instance.type == .mapPlusNavigation {
                     NavigationBatterySavingSection(bleManager: bleManager)
@@ -662,6 +663,32 @@ struct NavigationBatterySavingSection: View {
                 ))
             } footer: {
                 Text("Keeps the map still between redraws while the rider arrow moves. Applies to all Map + Navigation screens on this Bicino.")
+            }
+            .disabled(!bleManager.supportsDeviceSettings ||
+                      !bleManager.hasReceivedDeviceCapabilities)
+        }
+    }
+}
+
+struct MapThemeSection: View {
+    @ObservedObject var bleManager: BLEManager
+
+    var body: some View {
+        if let theme = bleManager.mapTheme {
+            Section {
+                Picker("Map Colors", selection: Binding(
+                    get: { bleManager.mapTheme ?? theme },
+                    set: { bleManager.setMapTheme($0) }
+                )) {
+                    Text("Day").tag(RideBLEMapThemeV1.day)
+                    Text("Night").tag(RideBLEMapThemeV1.night)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("map-theme")
+            } header: {
+                Text("Map Colors")
+            } footer: {
+                Text("Day is a light map, Night a dark one. Applies to all map screens on this Bicino.")
             }
             .disabled(!bleManager.supportsDeviceSettings ||
                       !bleManager.hasReceivedDeviceCapabilities)
