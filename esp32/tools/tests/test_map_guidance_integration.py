@@ -880,6 +880,78 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
         )
         self.assertNotIn("routeRevision", current)
 
+    def test_a_real_turn_replaces_the_frame_that_faces_the_old_street(self):
+        request = function_body(
+            MAP_RENDERER_SOURCE, "bool Maps::buildRenderRequestForScreen"
+        )
+        self.assertIn("-posePresenter.settledHeading()", request)
+        self.assertIn(
+            "renderer_tuning::preparesTurns(request.context.tuning.profile, movingGuidance)",
+            request,
+        )
+        submit = function_body(MAP_RENDERER_SOURCE, "bool Maps::submitRenderRequest")
+        stop = submit.index("turnedAwayStop_.take(")
+        # The stop also lets an already queued prepared turn start sooner.
+        self.assertLess(stop, submit.index("kTurnQueueLimitMs"))
+        self.assertLess(stop, submit.index("renderJobs.submit(request.version)"))
+        self.assertIn("Source::Measured", submit[:stop])
+        self.assertIn("!cameraHeadingValid_", submit[:stop])
+        take = function_body(MAP_RENDERER_SOURCE, "bool Maps::takeWorkerRequest")
+        recorded = take[take.index("activeCourseBearing_.reset();") :]
+        recorded = recorded[: recorded.index("activeCourseBearing_ = request.rotationRad;")]
+        self.assertIn("!request.cameraTurn", recorded)
+        self.assertIn("RenderDetail::Full", recorded)
+        self.assertIn("RenderDetail::UpgradeStreetPreview", recorded)
+        publish = function_body(MAP_RENDERER_SOURCE, "bool Maps::publishReadyFrame")
+        self.assertRegex(
+            publish,
+            r"if \(!isStreetsOnly\(result\.detail\)\)\s+turnedAwayStop_\.completeMapShown\(\);",
+        )
+
+    def test_a_turn_without_a_prepared_view_shows_its_streets_first(self):
+        request = function_body(
+            MAP_RENDERER_SOURCE, "bool Maps::buildRenderRequestForScreen"
+        )
+        left = request[request.index("const bool leftShownStreet") :]
+        left = left[: left.index(";")]
+        for condition in (
+            "movingGuidance",
+            "Source::Measured",
+            "publishedMapFound",
+            "renderResultStillCurrent(visibleRenderResult)",
+            "facesAnotherStreet(visibleRenderResult.rotationRad",
+        ):
+            self.assertIn(condition, left)
+        # A later corner waits until the map faces the street being ridden.
+        self.assertLess(
+            request.index("!leftShownStreet && guidanceScreenActive"),
+            request.index("map_camera::upcomingCameraTurn("),
+        )
+        submit = function_body(MAP_RENDERER_SOURCE, "bool Maps::submitRenderRequest")
+        queue = submit[submit.index("kTurnQueueLimitMs = ") :]
+        self.assertIn(
+            "request.detail != RenderDetail::TryTurnPreview",
+            queue[: queue.index("return true;")],
+        )
+        worker = function_body(MAP_RENDERER_SOURCE, "void Maps::renderWorkerLoop")
+        # Streets in memory are drawn without card access. A turn beyond the
+        # loaded blocks reads them first and still shows its streets early.
+        covered = worker.index("bool streetsLoaded = turnedStreets && preparedScene.covers(")
+        loads = worker.index("streetsLoaded = prepareMapScene(request, result);")
+        streets = worker.index("if (streetsLoaded && !shouldCancelMapRenderWork())")
+        self.assertIn(
+            "} else if (request.detail == RenderDetail::TryTurnPreview",
+            worker[covered:loads],
+        )
+        self.assertLess(covered, loads)
+        self.assertLess(loads, streets)
+        self.assertLess(
+            streets, worker.index("const bool blocksLoaded = prepareMapScene(")
+        )
+        # A route refresh may not reject the view: the route is drawn live.
+        pair = MAP_HEADER_SOURCE[MAP_HEADER_SOURCE.index("static bool isExitPreviewPair") :]
+        self.assertNotIn("TryTurnPreview", pair[: pair.index("}")])
+
     def test_building_admission_is_spatial_bounded_and_allocation_only_fallback(self):
         render = function_body(MAP_RENDERER_SOURCE, "bool Maps::readVectorMap")
         self.assertIn("map_building_admission::retainNearest", render)

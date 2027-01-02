@@ -43,6 +43,31 @@ qualified.
   accepted. Navigation never replaces an available map with a loading label.
   Static views do not expire merely because time passes. Gesture ownership is
   explicitly excluded from camera screenshot evidence.
+- Map + Navigation prepares planned turns wherever the map moves with the rider
+  (1.75-inch, bird's-eye, Battery Saving and 3D Terrain off). Within the time a
+  frame needs, and at most 25 m before a corner of 25 to 135 degrees, the worker
+  draws the view along the next street. That frame waits in the back buffer until
+  a measured fix confirms the exit (`turnPublication` in `mapCameraTurn.hpp`). A
+  missed turn, a wrong fork or a new route discards it. A refreshed route window
+  that still takes the same corner and exit keeps it, and so does a rider who
+  brakes and reaches the corner up to three seconds later than allowed for.
+  Short legs that round a corner in the map data count as part of it: the turn
+  begins where they begin, and the view faces the street 8 to 20 m behind them.
+  Within 3 m of the corner a position cannot tell the two streets apart, so the
+  course alone decides at 3 m/s or faster. Two fixes that agree with the movement
+  between them also settle the turn: along the exit they show the view of a rider
+  who cuts the corner, along neither street they discard it. After a stop, the
+  stricter check on the exit still applies.
+- A Course Up frame aims at the measured course, not at the rider arrow's 350 ms
+  blend toward it. When the course leaves the frame being drawn by 30 degrees or
+  more, the worker drops that frame and starts the new view. The number of drops
+  between two complete maps is limited (`TurnedAwayStop` in `mapCamera.hpp`), so
+  an erratic course cannot stop the map.
+- On the same 1.75-inch view, a turn without a prepared view shows its streets
+  and the live route first. The complete map follows from the newest camera. Map
+  blocks that only the new direction needs are loaded before the streets. This
+  applies when the measured course differs by 30 degrees or more from the shown
+  map at 2 m/s or faster.
 - On the flat standalone Map, pan and pinch share one presentation policy,
   `mapViewPresenter.hpp`. It keeps three cameras apart: the requested camera,
   the accepted raster with the projection it was rendered with, and the

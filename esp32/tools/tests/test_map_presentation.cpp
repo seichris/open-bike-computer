@@ -206,6 +206,12 @@ int main() {
   confirmedTurn.observe({{3.0, -4.0}, 333.0, true, 7.0, 1.0, 2000}, 2000);
   const Presenter positionReference = confirmedTurn;
   assert(confirmedTurn.present(2010).headingDegrees < 250.0);
+  // A map frame started now aims at the end of the blend, not at 222-250.
+  assert(confirmedTurn.settledHeading() == 333.0);
+  assert(confirmedTurn.present(2350).headingDegrees == 333.0);
+  Presenter lostCourse = confirmedTurn;
+  lostCourse.observe({{3.0, -4.0}, 0.0, false, 7.0, 1.0, 3000}, 3000);
+  assert(lostCourse.settledHeading() == lostCourse.present(3000).headingDegrees);
   confirmedTurn.settleHeading(333.0);
   for (const uint32_t time : {2010U, 2300U, 4000U}) {
     const auto before = positionReference.present(time);

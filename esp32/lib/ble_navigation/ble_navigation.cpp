@@ -7231,13 +7231,13 @@ static void handleGpsPayload(
 
 #if FIRMWARE_DIAGNOSTICS
   Serial.printf("BLE: %s GPS position received: heading=%u rtcSync=%d "
-                "gapMs=%lu maxGapMs=%lu\n",
+                "gapMs=%lu maxGapMs=%lu t=%lu\n",
                 source == nullptr ? "unknown" : source,
                 (unsigned)gps.gpsData.heading,
                 rtcTimestampSynced,
                 (unsigned long)bleDebugStats.read().lastGpsPacketGapMs,
-                (unsigned long)bleDebugStats.read().maximumGpsPacketGapMs
-  );
+                (unsigned long)bleDebugStats.read().maximumGpsPacketGapMs,
+                (unsigned long)millis());
 #endif
 
   if (noteNavigationInputForMapEntry()) {

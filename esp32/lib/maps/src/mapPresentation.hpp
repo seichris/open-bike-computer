@@ -392,6 +392,14 @@ public:
 
   bool hasFix() const { return hasFix_; }
 
+  // The direction the presented heading is turning to. A map frame takes
+  // longer to draw than the convergence lasts, so one aimed at the blended
+  // heading would show a bearing that the rider has already left.
+  double settledHeading() const {
+    return current_.headingValid ? current_.headingDegrees
+                                 : previousPresented_.headingDegrees;
+  }
+
   PresentedPose present(uint32_t nowMs) const {
     if (!hasFix_)
       return {};
