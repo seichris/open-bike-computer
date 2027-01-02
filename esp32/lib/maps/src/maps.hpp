@@ -702,6 +702,9 @@ private:
   RenderRequest latestRenderRequest{};
   // Captured with renderJobs.active() under renderStateMutex.
   std::optional<map_camera::CameraTurn> activeCameraTurn_;
+  // Bearing of the active full Course Up frame, unless it prepares a turn.
+  std::optional<double> activeCourseBearing_;
+  map_camera::TurnedAwayStop turnedAwayStop_;
   RenderResult readyRenderResult{};
   bool latestRenderRequestValid = false;
   uint32_t lastTakenRenderSequence = 0;

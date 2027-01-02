@@ -143,6 +143,29 @@ inline double turnLookaheadMeters(double speed, uint32_t fixAgeMs,
   return freshness * std::min(25.0, speed * (horizonMs / 1000.0));
 }
 
+// A frame that faces the old street is no use once the rider has turned. Stop
+// drawing it so that the next one starts at once. Allow one stop per displayed
+// frame: an erratic course must not keep the map from finishing any view.
+class TurnedAwayStop {
+public:
+  static constexpr double kDegrees = 30.0;
+
+  void displayed() { spent_ = false; }
+
+  bool take(double activeBearing, double requestedBearing, double speed) {
+    if (spent_ || !std::isfinite(speed) || speed < 1.0 ||
+        std::fabs(map_presentation::signedHeadingDelta(
+            activeBearing * 180.0 / map_presentation::kPi,
+            requestedBearing * 180.0 / map_presentation::kPi)) < kDegrees)
+      return false;
+    spent_ = true;
+    return true;
+  }
+
+private:
+  bool spent_ = false;
+};
+
 inline uint64_t projectionSignature(const map_projection::Projection &p) {
   uint64_t hash = 1469598103934665603ULL;
   const auto &c = p.config();

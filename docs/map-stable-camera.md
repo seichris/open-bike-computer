@@ -43,6 +43,16 @@ qualified.
   accepted. Navigation never replaces an available map with a loading label.
   Static views do not expire merely because time passes. Gesture ownership is
   explicitly excluded from camera screenshot evidence.
+- Map + Navigation prepares planned turns wherever the map moves with the rider
+  (1.75-inch, bird's-eye, Battery Saving and 3D Terrain off). Within the time a
+  frame needs, and at most 25 m before a corner of 25 to 135 degrees, the worker
+  draws the view along the next street. That frame waits in the back buffer until
+  a measured fix confirms the exit (`turnPublication` in `mapCameraTurn.hpp`). A
+  missed turn, a wrong fork or a new route discards it.
+- A Course Up frame aims at the measured course, not at the rider arrow's 350 ms
+  blend toward it. When the course leaves the frame being drawn by 30 degrees or
+  more, the worker drops that frame and starts the new view. This happens at most
+  once per displayed frame, so an erratic course cannot stop the map.
 - On the flat standalone Map, pan and pinch share one presentation policy,
   `mapViewPresenter.hpp`. It keeps three cameras apart: the requested camera,
   the accepted raster with the projection it was rendered with, and the

@@ -42,6 +42,13 @@ constexpr bool hasCameraLead(Profile profile, bool movingGuidance) {
          profile == Profile::DesignNightTurns;
 }
 
+// Draw the view along the next street before the rider reaches the corner and
+// show it once a fix confirms the turn. It needs the camera lead above.
+constexpr bool preparesTurns(Profile profile, bool movingGuidance) {
+  return hasCameraLead(profile, movingGuidance) &&
+         (!kDesignReplayEnabled || profile == Profile::DesignNightTurns);
+}
+
 struct BuildingQuotas {
   size_t maximumRecords = 384;
   size_t maximumPoints = 20000;

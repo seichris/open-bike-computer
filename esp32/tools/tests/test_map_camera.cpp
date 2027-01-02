@@ -510,6 +510,20 @@ void testExpiredTurnRetryGuard() {
   assert(!guard.blocks(turn, 1.0));
 }
 
+void testTurnedAwayStop() {
+  constexpr double degree = map_presentation::kPi / 180.0;
+  map_camera::TurnedAwayStop stop;
+  assert(!stop.take(-157 * degree, -140 * degree, 4)); // An ordinary bend.
+  assert(!stop.take(-157 * degree, -66 * degree, 0.5)); // No course when still.
+  assert(!stop.take(-157 * degree, -66 * degree, NAN));
+  assert(stop.take(-157 * degree, -66 * degree, 4));
+  // An erratic course cannot stop frame after frame.
+  assert(!stop.take(-66 * degree, -157 * degree, 4));
+  stop.displayed();
+  assert(!stop.take(-350 * degree, -10 * degree, 4)); // 20 degrees across north.
+  assert(stop.take(-350 * degree, -30 * degree, 4));
+}
+
 } // namespace
 
 int main() {
@@ -526,6 +540,16 @@ int main() {
   static_assert(!renderer_tuning::hasCameraLead(Profile::DesignNightReference, false));
   static_assert(renderer_tuning::hasCameraLead(Profile::DesignNightPredictive, false) ==
                 renderer_tuning::kDesignReplayEnabled);
+  // Ordinary and production images prepare turns wherever the map moves with
+  // the rider. Of the replay profiles, only the turn benchmark does.
+  static_assert(renderer_tuning::preparesTurns(Profile::Current, moving) ==
+                !renderer_tuning::kDesignReplayEnabled);
+  static_assert(!renderer_tuning::preparesTurns(Profile::Current, saving));
+  static_assert(!renderer_tuning::preparesTurns(Profile::Current, unsupported));
+  static_assert(!renderer_tuning::preparesTurns(Profile::DesignNightPredictive, false));
+  static_assert(renderer_tuning::preparesTurns(Profile::DesignNightTurns, false) ==
+                renderer_tuning::kDesignReplayEnabled);
+  testTurnedAwayStop();
   assert(predictiveLeadMeters(7, 100, 2000, 1) == 14);
   assert(predictiveLeadMeters(7, 100, 2800, 1) == 18);
   assert(predictiveLeadMeters(10, 100, 2800, 0.5) == 25);

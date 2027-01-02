@@ -6057,7 +6057,7 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
       lastCourseUpRotationValid_ = true;
     } else if (hasPresentedPose && presentedPose.headingValid) {
       request.rotationRad =
-          -presentedPose.headingDegrees * 3.14159265358979323846 / 180.0;
+          -posePresenter.settledHeading() * 3.14159265358979323846 / 180.0;
       lastCourseUpRotationRad_ = request.rotationRad;
       lastCourseUpRotationValid_ = true;
     } else if (publishedMapFrame &&
@@ -6119,7 +6119,7 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
     request.cameraLeadMeters = leadMeters;
     const double leadHeading = recoveringExit ? presentedPose.headingDegrees : gps.gpsData.heading;
     const double course = leadHeading * map_presentation::kPi / 180.0;
-    if (request.context.tuning.profile == renderer_tuning::Profile::DesignNightTurns &&
+    if (renderer_tuning::preparesTurns(request.context.tuning.profile, movingGuidance) &&
         !recoveringExit && guidanceScreenActive && publishedMapFrame && rotationMode == ROT_COURSE_UP &&
         visibleRenderResult.detail != RenderDetail::TryStreetPreview &&
         visibleRenderResult.detail != RenderDetail::TryExitPreview &&
@@ -6268,6 +6268,18 @@ bool Maps::submitRenderRequest(const RenderRequest &immutableRequest) {
     if (request.detail == RenderDetail::TryStreetPreview)
       request.detail = RenderDetail::UpgradeStreetPreview;
   }
+  if (!request.cameraTurn && activeCourseBearing_ && !cameraHeadingValid_ &&
+      renderJobs.state() == map_render_job::State::Rendering &&
+      request.context.effectiveRotationMode == 1 &&
+      headingResolver.source() == map_presentation::HeadingResolver::Source::Measured &&
+      turnedAwayStop_.take(*activeCourseBearing_, request.rotationRad,
+                           gps.gpsData.speed / 3.6)) {
+    // The worker stops at its next checkpoint and takes the newest request,
+    // or the prepared turn that is already queued below.
+    renderJobs.requestCancellation();
+    gMapRenderCancellationGeneration.fetch_add(1, std::memory_order_acq_rel);
+    activeCourseBearing_.reset();
+  }
   // Give an already planned turn a chance to start after the active job
   // yields. A late ordinary request can otherwise overwrite the turn as the
   // rider crosses the corner. Expired turns and new map semantics still win.
@@ -6377,6 +6389,10 @@ bool Maps::takeWorkerRequest(RenderRequest &request) {
           gMapRenderCancellationGeneration.load(std::memory_order_acquire);
       lastTakenRenderSequence = request.version.sequence;
       activeCameraTurn_ = request.cameraTurn;
+      activeCourseBearing_.reset();
+      if (!request.cameraTurn && request.detail == RenderDetail::Full &&
+          request.context.followPosition && request.context.effectiveRotationMode == 1)
+        activeCourseBearing_ = request.rotationRad;
       if (request.rigidFollowPixelsPerSecond > 0.0 && rigidFollowReference_ &&
           map_render_job::Version::sameFrame(rigidFollowReference_->version, request.version) &&
           rigidFollowReference_->projectionSignature == request.projectionSignature)
@@ -7393,6 +7409,7 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
 #endif
   result = std::move(readyRenderResult);
   discardReadyRenderResult();
+  turnedAwayStop_.displayed();
   [[maybe_unused]] bool turnDroppedQueued = false;
   if (confirmedTurnHeading) {
     // While Ready, the worker cannot take the queued request. Retire any

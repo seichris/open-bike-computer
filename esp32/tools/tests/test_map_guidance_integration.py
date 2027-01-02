@@ -880,6 +880,29 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
         )
         self.assertNotIn("routeRevision", current)
 
+    def test_a_real_turn_replaces_the_frame_that_faces_the_old_street(self):
+        request = function_body(
+            MAP_RENDERER_SOURCE, "bool Maps::buildRenderRequestForScreen"
+        )
+        self.assertIn("-posePresenter.settledHeading()", request)
+        self.assertIn(
+            "renderer_tuning::preparesTurns(request.context.tuning.profile, movingGuidance)",
+            request,
+        )
+        submit = function_body(MAP_RENDERER_SOURCE, "bool Maps::submitRenderRequest")
+        stop = submit.index("turnedAwayStop_.take(")
+        # The stop also lets an already queued prepared turn start sooner.
+        self.assertLess(stop, submit.index("kTurnQueueLimitMs"))
+        self.assertLess(stop, submit.index("renderJobs.submit(request.version)"))
+        self.assertIn("Source::Measured", submit[:stop])
+        self.assertIn("!cameraHeadingValid_", submit[:stop])
+        take = function_body(MAP_RENDERER_SOURCE, "bool Maps::takeWorkerRequest")
+        self.assertIn(
+            "if (!request.cameraTurn && request.detail == RenderDetail::Full &&", take
+        )
+        publish = function_body(MAP_RENDERER_SOURCE, "bool Maps::publishReadyFrame")
+        self.assertIn("turnedAwayStop_.displayed();", publish)
+
     def test_building_admission_is_spatial_bounded_and_allocation_only_fallback(self):
         render = function_body(MAP_RENDERER_SOURCE, "bool Maps::readVectorMap")
         self.assertIn("map_building_admission::retainNearest", render)
