@@ -6102,6 +6102,18 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
       !visibleRenderResult.cameraTurn &&
       visibleRenderResult.projectionSignature == request.projectionSignature &&
       renderResultStillCurrent(visibleRenderResult);
+  // The shown map still faces the street that the rider has left. Draw the new
+  // street's view at once, its streets first, before preparing a later turn.
+  // A slower rider's measured course is too uncertain for that.
+  const bool leftShownStreet = movingGuidance && !recoveringExit &&
+      guidanceScreenActive && followPosition && rotationMode == ROT_COURSE_UP &&
+      !cameraHeadingValid_ && speedMetersPerSecond >= 2.0 && hasPresentedPose &&
+      headingResolver.source() == map_presentation::HeadingResolver::Source::Measured &&
+      publishedMapFrame && publishedMapFound &&
+      visibleRenderResult.effectiveRotationMode == 1 &&
+      renderResultStillCurrent(visibleRenderResult) &&
+      map_camera::facesAnotherStreet(visibleRenderResult.rotationRad,
+                                     request.rotationRad);
   // The first completed draw may include a block load. Predict the first
   // moving frame from its paint time plus a UI handoff margin when following
   // the same warm camera, so startup I/O cannot over-lead the rider.
@@ -6120,9 +6132,9 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
     const double leadHeading = recoveringExit ? presentedPose.headingDegrees : gps.gpsData.heading;
     const double course = leadHeading * map_presentation::kPi / 180.0;
     if (renderer_tuning::preparesTurns(request.context.tuning.profile, movingGuidance) &&
-        !recoveringExit && guidanceScreenActive && publishedMapFrame && rotationMode == ROT_COURSE_UP &&
-        visibleRenderResult.detail != RenderDetail::TryStreetPreview &&
-        visibleRenderResult.detail != RenderDetail::TryExitPreview &&
+        !recoveringExit && !leftShownStreet && guidanceScreenActive &&
+        publishedMapFrame && rotationMode == ROT_COURSE_UP &&
+        !isStreetsOnly(visibleRenderResult.detail) &&
         renderResultStillCurrent(visibleRenderResult) &&
         leadMeters > 0.0) {
       const auto route = routeOverlay.snapshot();
@@ -6173,10 +6185,12 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
       }
     }
     if (!request.cameraTurn) {
-      if (warmRigidFollow) {
+      if (warmRigidFollow || leftShownStreet) {
+        constexpr uint32_t kTurnPreviewLatencyMs = 250;
         leadMeters = map_camera::predictiveLeadMeters(
             speedMetersPerSecond, presentedPose.observationAgeMs,
-            warmFollowLatencyMs, pixelsPerMeter);
+            leftShownStreet ? kTurnPreviewLatencyMs : warmFollowLatencyMs,
+            pixelsPerMeter);
         request.cameraLeadMeters = leadMeters;
       }
       const double leadWorld = worldUnitsPerMeter * leadMeters;
@@ -6208,6 +6222,9 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
   if (request.recoveryRasterInset != 0 &&
       cachedBlockCount.load(std::memory_order_acquire) != 0) {
     request.detail = RenderDetail::TryExitPreview;
+  } else if (leftShownStreet &&
+             cachedBlockCount.load(std::memory_order_acquire) != 0) {
+    request.detail = RenderDetail::TryTurnPreview;
   } else if (map_profile_protocol::STABLE_CAMERA_ENABLED && !board::display::monochrome &&
       mapVisible && !request.cameraTurn &&
       (request.context.style.visibilityMask & map_terrain::MASK) == 0 &&
@@ -6265,7 +6282,10 @@ bool Maps::submitRenderRequest(const RenderRequest &immutableRequest) {
       xSemaphoreGive(renderStateMutex);
       return true;
     }
-    if (request.detail == RenderDetail::TryStreetPreview)
+    if (request.detail == RenderDetail::TryStreetPreview ||
+        (request.detail == RenderDetail::TryTurnPreview &&
+         !map_camera::facesAnotherStreet(latestRenderRequest.rotationRad,
+                                         request.rotationRad)))
       request.detail = RenderDetail::UpgradeStreetPreview;
   }
   if (!request.cameraTurn && activeCourseBearing_ && !cameraHeadingValid_ &&
@@ -6273,9 +6293,10 @@ bool Maps::submitRenderRequest(const RenderRequest &immutableRequest) {
       request.context.effectiveRotationMode == 1 &&
       headingResolver.source() == map_presentation::HeadingResolver::Source::Measured &&
       turnedAwayStop_.take(*activeCourseBearing_, request.rotationRad,
-                           gps.gpsData.speed / 3.6)) {
+                           gps.gpsData.speed / 3.6,
+                           request.detail == RenderDetail::TryTurnPreview)) {
     // The worker stops at its next checkpoint and takes the newest request,
-    // or the prepared turn that is already queued below.
+    // or a prepared turn that is already queued below.
     renderJobs.requestCancellation();
     gMapRenderCancellationGeneration.fetch_add(1, std::memory_order_acq_rel);
     activeCourseBearing_.reset();
@@ -6283,8 +6304,10 @@ bool Maps::submitRenderRequest(const RenderRequest &immutableRequest) {
   // Give an already planned turn a chance to start after the active job
   // yields. A late ordinary request can otherwise overwrite the turn as the
   // rider crosses the corner. Expired turns and new map semantics still win.
+  // So does a rider who has already turned: the streets alone are quicker.
   constexpr uint32_t kTurnQueueLimitMs = 1500;
   if (!request.cameraTurn && latestRenderRequestValid &&
+      request.detail != RenderDetail::TryTurnPreview &&
       latestRenderRequest.cameraTurn &&
       latestRenderRequest.version.sequence > lastTakenRenderSequence &&
       map_render_job::Version::sameFrame(latestRenderRequest.version, request.version) &&
@@ -6390,7 +6413,9 @@ bool Maps::takeWorkerRequest(RenderRequest &request) {
       lastTakenRenderSequence = request.version.sequence;
       activeCameraTurn_ = request.cameraTurn;
       activeCourseBearing_.reset();
-      if (!request.cameraTurn && request.detail == RenderDetail::Full &&
+      if (!request.cameraTurn &&
+          (request.detail == RenderDetail::Full ||
+           request.detail == RenderDetail::UpgradeStreetPreview) &&
           request.context.followPosition && request.context.effectiveRotationMode == 1)
         activeCourseBearing_ = request.rotationRad;
       if (request.rigidFollowPixelsPerSecond > 0.0 && rigidFollowReference_ &&
@@ -6834,12 +6859,29 @@ void Maps::renderWorkerLoop() {
             if (!completed)
               result.detail = RenderDetail::Full;
           }
+          const bool turnedStreets = request.detail == RenderDetail::TryExitPreview ||
+                                     request.detail == RenderDetail::TryTurnPreview;
+          if (turnedStreets && preparedScene.covers(request.version.mapEpoch,
+                  result.viewport.bbox.min.x, result.viewport.bbox.min.y,
+                  result.viewport.bbox.max.x, result.viewport.bbox.max.y)) {
+            // A covered view has its streets in memory. Only its buildings can
+            // need the card, and the complete map after this one loads them.
+            const uint32_t streetsStartMs = millis();
+            result.sceneReused = true;
+            result.sceneGeneration = preparedScene.generation;
+            result.mapFound = isMapFound.load(std::memory_order_acquire);
+            completed = readVectorMap(
+                result.viewport, memCache, target, request.zoom,
+                request.rotationRad, result.projection, request.context,
+                false, true, nullptr, nullptr, nullptr, &result.previewSegments);
+            result.drawMs = millis() - streetsStartMs;
+          }
+          if (turnedStreets && !completed) {
+            result.detail = RenderDetail::Full;
+            result.previewSegments = 0;
+          }
           if (!completed && !shouldCancelMapRenderWork()) {
             const uint32_t blocksStartMs = millis();
-            const bool cachedExitScene = request.detail == RenderDetail::TryExitPreview &&
-                preparedScene.covers(request.version.mapEpoch,
-                    result.viewport.bbox.min.x, result.viewport.bbox.min.y,
-                    result.viewport.bbox.max.x, result.viewport.bbox.max.y);
             const bool blocksLoaded = prepareMapScene(request, result);
             result.blocksMs = millis() - blocksStartMs;
             result.mapFound = isMapFound.load(std::memory_order_acquire);
@@ -6849,23 +6891,11 @@ void Maps::renderWorkerLoop() {
                   runtime_watchdog_diagnostics::Phase::MapRaster,
                   request.version.sequence);
               const uint32_t drawStartMs = millis();
-              if (cachedExitScene) {
-                completed = readVectorMap(
-                    result.viewport, memCache, target, request.zoom,
-                    request.rotationRad, result.projection, request.context,
-                    false, true, nullptr, nullptr, nullptr, &result.previewSegments);
-              }
-              if (request.detail == RenderDetail::TryExitPreview && !completed) {
-                result.detail = RenderDetail::Full;
-                result.previewSegments = 0;
-              }
-              if (!completed && !shouldCancelMapRenderWork()) {
-                completed = readVectorMap(
-                    result.viewport, memCache, target, request.zoom,
-                    request.rotationRad, result.projection, request.context, true,
-                    false, &result.raster, &result.navigationTerrain,
-                    &result.buildingCoverage);
-              }
+              completed = readVectorMap(
+                  result.viewport, memCache, target, request.zoom,
+                  request.rotationRad, result.projection, request.context, true,
+                  false, &result.raster, &result.navigationTerrain,
+                  &result.buildingCoverage);
               if (completed && result.mapFound && request.context.bakeGuidanceRoute &&
                   result.buildingCoverage && !shouldCancelMapRenderWork()) {
                 const RouteSnapshot route = routeOverlay.snapshot();
@@ -7063,7 +7093,8 @@ void Maps::renderWorkerLoop() {
               (unsigned long)result.psramFree,
               (unsigned long)result.psramLargest);
           result.readyAtMs = millis();
-          if (result.detail == RenderDetail::TryStreetPreview &&
+          if ((result.detail == RenderDetail::TryStreetPreview ||
+               result.detail == RenderDetail::TryTurnPreview) &&
               latestRenderRequestValid &&
               latestRenderRequest.version.sequence > request.version.sequence &&
               !map_camera::streetPreviewServes(
@@ -7071,10 +7102,13 @@ void Maps::renderWorkerLoop() {
                   latestRenderRequest.cameraTurn.has_value(), isExitPreviewPair(latestRenderRequest.detail))) {
             // Keep the already submitted newest version. Publish the usable
             // preview below while the worker prepares that camera in full.
-            if (latestRenderRequest.detail == RenderDetail::TryStreetPreview)
+            // A rider who has turned further still needs its streets first.
+            if (latestRenderRequest.detail == RenderDetail::TryStreetPreview ||
+                (latestRenderRequest.detail == RenderDetail::TryTurnPreview &&
+                 !map_camera::facesAnotherStreet(result.rotationRad,
+                                                 latestRenderRequest.rotationRad)))
               latestRenderRequest.detail = RenderDetail::UpgradeStreetPreview;
-          } else if (result.detail == RenderDetail::TryStreetPreview ||
-                     result.detail == RenderDetail::TryExitPreview) {
+          } else if (isStreetsOnly(result.detail)) {
             RenderRequest upgrade = request;
             upgrade.detail = result.detail == RenderDetail::TryExitPreview
                 ? RenderDetail::UpgradeExitPreview : RenderDetail::UpgradeStreetPreview;
@@ -7409,7 +7443,8 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
 #endif
   result = std::move(readyRenderResult);
   discardReadyRenderResult();
-  turnedAwayStop_.displayed();
+  if (!isStreetsOnly(result.detail))
+    turnedAwayStop_.completeMapShown();
   [[maybe_unused]] bool turnDroppedQueued = false;
   if (confirmedTurnHeading) {
     // While Ready, the worker cannot take the queued request. Retire any
@@ -7490,8 +7525,7 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
       result.capturedHeadingDegrees,
       result.capturedHeadingValid,
   };
-  if (result.detail != RenderDetail::TryStreetPreview &&
-      result.detail != RenderDetail::TryExitPreview)
+  if (!isStreetsOnly(result.detail))
     lastCompletedRenderDurationMs = std::max<uint32_t>(250U, result.durationMs);
   visibleProjection = result.projection;
   hasVisibleProjection = true;
@@ -7547,7 +7581,7 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   MAPIO_LOG(
       "MAPIO: render-publish seq=%lu durationMs=%lu uiSwapUs=%lu "
       "mapFound=%u allocationFallback=%u cancelled=%lu stale=%lu "
-      "invariant=%lu units=%lu longestUnitUs=%lu\n",
+      "invariant=%lu units=%lu longestUnitUs=%lu detail=%u t=%lu\n",
       (unsigned long)result.version.sequence,
       (unsigned long)result.durationMs, (unsigned long)swapDurationUs,
       result.mapFound ? 1U : 0U,
@@ -7556,7 +7590,8 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
       (unsigned long)jobDiagnostics.stalePublications,
       (unsigned long)jobDiagnostics.invariantFailures,
       (unsigned long)jobDiagnostics.boundedSlices,
-      (unsigned long)jobDiagnostics.longestSliceUs);
+      (unsigned long)jobDiagnostics.longestSliceUs,
+      static_cast<unsigned>(result.detail), (unsigned long)nowMs);
 
   if (renderWorkerTaskHandle != nullptr)
     xTaskNotifyGive(renderWorkerTaskHandle);
@@ -7575,8 +7610,7 @@ void Maps::beginForwardHandoff(const RenderResult &next, uint32_t nowMs) {
       !next.projection.isBirdsEye() || old.projection.isHorizontal() ||
       next.projection.isHorizontal() || old.cameraTurn || next.cameraTurn ||
       isExitPreviewPair(old.detail) || isExitPreviewPair(next.detail) ||
-      old.detail == RenderDetail::TryStreetPreview ||
-      next.detail == RenderDetail::TryStreetPreview ||
+      isStreetsOnly(old.detail) || isStreetsOnly(next.detail) ||
       old.projectionSignature != next.projectionSignature ||
       !map_render_job::Version::sameFrame(old.version, next.version) ||
       map_camera::predictionFreshness(gps.gpsData.speed / 3.6,
@@ -8308,8 +8342,7 @@ void Maps::noteColdMapPanelFlush(uint32_t nowMs) {
       frame.version.sequence == lastColdMapPanelSequence_)
     return;
   lastColdMapPanelSequence_ = frame.version.sequence;
-  const bool preview = frame.detail == RenderDetail::TryStreetPreview ||
-                       frame.detail == RenderDetail::TryExitPreview;
+  const bool preview = isStreetsOnly(frame.detail);
   Serial.printf("%s window=%lu frame=%lu stage=%s zoom=%u t=%lu req=%lu "
                 "blockMs=%lu drawMs=%lu segments=%lu buildings=%lu maskBytes=%u "
                 "cxDm=%ld cyDm=%ld bearingTenths=%ld\n",

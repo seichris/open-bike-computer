@@ -305,8 +305,16 @@ private:
   };
 
   enum class RenderDetail : uint8_t {
-    Full, TryStreetPreview, UpgradeStreetPreview, TryExitPreview, UpgradeExitPreview
+    Full, TryStreetPreview, UpgradeStreetPreview, TryExitPreview, UpgradeExitPreview,
+    // The streets of the view along a street the rider has just turned into.
+    // Like a cold preview, its complete map follows the newest camera.
+    TryTurnPreview
   };
+  static bool isStreetsOnly(RenderDetail detail) {
+    return detail == RenderDetail::TryStreetPreview ||
+           detail == RenderDetail::TryExitPreview ||
+           detail == RenderDetail::TryTurnPreview;
+  }
   static bool isExitPreviewPair(RenderDetail detail) {
     return detail == RenderDetail::TryExitPreview ||
            detail == RenderDetail::UpgradeExitPreview;

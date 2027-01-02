@@ -177,6 +177,9 @@ bool routeWindowKeepsTurnExit(const CameraTurn &turn, size_t count,
   const double approach = turn.approachDegrees * map_presentation::kPi / 180.0;
   const double approachEast = std::sin(approach), approachNorth = std::cos(approach);
   const double reach = turn.distanceToCorner + 5.0;
+  // A window keeps the last vertex the rider has passed, which can lie far
+  // back on the approach. Allow for a slight bend in that street.
+  constexpr double kApproachSpread = 0.35; // About 19 degrees.
 
   struct Match { bool found = false; size_t segment = 0; double along = 0.0, distance = 0.0; };
   const auto project = [&](map_transform::WorldPoint p, size_t first) {
@@ -230,7 +233,10 @@ bool routeWindowKeepsTurnExit(const CameraTurn &turn, size_t count,
         onExit = true;
         reached = total;
         break;
-      } else if (std::hypot(p.x, p.y) > reach || alongApproach > tolerance) {
+      } else if (alongApproach > tolerance ||
+                 (std::hypot(p.x, p.y) > reach &&
+                  (alongApproach >= 0.0 ||
+                   approachDistance > -alongApproach * kApproachSpread))) {
         return false;
       }
       previous = p;
@@ -323,6 +329,29 @@ struct TurnApproachProgress {
   }
 };
 
+// A course that fits neither the approach nor the saved exit, measured at two
+// fixes clear of the corner: the rider has taken another street. One noisy
+// course, or a wide corner still being ridden, must not drop a good view.
+struct OtherStreetFix {
+  std::optional<uint32_t> fixAtMs;
+  double fromCornerMeters = 0.0;
+
+  bool observe(uint32_t measuredFixMs, double fromCorner, bool fits) {
+    if (fits) {
+      fixAtMs.reset();
+      return false;
+    }
+    const uint32_t elapsed = fixAtMs ? measuredFixMs - *fixAtMs : 0;
+    if (fixAtMs && (elapsed == 0 || elapsed > INT32_MAX))
+      return false;
+    const bool confirmed = fixAtMs && elapsed <= 2000U &&
+                           fromCorner - fromCornerMeters >= 1.5;
+    fixAtMs = measuredFixMs;
+    fromCornerMeters = fromCorner;
+    return confirmed;
+  }
+};
+
 struct TurnFrameWait {
   struct ExitFix {
     uint32_t atMs;
@@ -332,6 +361,7 @@ struct TurnFrameWait {
   };
 
   TurnApproachProgress approach;
+  OtherStreetFix otherStreet;
   std::optional<uint32_t> resumeAtRequestAgeMs;
   std::optional<uint32_t> expiryApproachFixMs;
   std::optional<ExitFix> exitFix;
@@ -511,6 +541,13 @@ inline TurnPublication turnPublication(
   if (alongApproach >= 10.0)
     return TurnPublication::MissedTurn;
   if (wait) {
+    constexpr double kClearOfCornerMeters = 6.0;
+    const double fromCorner = std::hypot(dx, dy);
+    const bool fits = fromCorner < kClearOfCornerMeters || speed < 2.0 ||
+        approachHeadingError < 30.0 || exitHeadingError <= 25.0 ||
+        (alongApproach < 0.0 && std::fabs(crossApproach) <= 4.0);
+    if (wait->otherStreet.observe(measuredFixMs, fromCorner, fits))
+      return TurnPublication::MissedTurn;
     const bool onContinuation = alongApproach >= 0.5 &&
         std::fabs(crossApproach) <= 4.0 && approachHeadingError <= 12.0 &&
         exitHeadingError > 25.0;

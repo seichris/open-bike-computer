@@ -126,6 +126,16 @@ void testOrchardReroute() {
   assert(keeps(*turn, afterTurn));
   assert(publication(*turn, onExit, kApproach + 76, true) == TurnPublication::Publish);
 
+  // A window keeps the last vertex passed, here far back on a street that
+  // bends by 15 degrees. One that reaches the corner from a side street is a
+  // different route.
+  const auto farBack = offset(kStart, 60, kApproach - 180 + 15);
+  const WorldPoint longApproach[] = {farBack, kStart, kJunction, originalExit, originalEnd};
+  const WorldPoint sideStreet[] = {offset(kJunction, 60, kApproach - 90), kJunction,
+                                   originalExit, originalEnd};
+  assert(keeps(*turn, longApproach));
+  assert(!keeps(*turn, sideStreet));
+
   // The replacement goes straight 18 m and turns left onto 147 degrees.
   const auto newJunction = offset(kJunction, 18, kApproach);
   const auto newExit = offset(newJunction, 60, kApproach - 75);
@@ -513,15 +523,57 @@ void testExpiredTurnRetryGuard() {
 void testTurnedAwayStop() {
   constexpr double degree = map_presentation::kPi / 180.0;
   map_camera::TurnedAwayStop stop;
-  assert(!stop.take(-157 * degree, -140 * degree, 4)); // An ordinary bend.
-  assert(!stop.take(-157 * degree, -66 * degree, 0.5)); // No course when still.
-  assert(!stop.take(-157 * degree, -66 * degree, NAN));
-  assert(stop.take(-157 * degree, -66 * degree, 4));
+  assert(!stop.take(-157 * degree, -140 * degree, 4, false)); // An ordinary bend.
+  assert(!stop.take(-157 * degree, -66 * degree, 0.5, false)); // No course when still.
+  assert(!stop.take(-157 * degree, -66 * degree, NAN, false));
+  assert(stop.take(-157 * degree, -66 * degree, 4, false));
   // An erratic course cannot stop frame after frame.
-  assert(!stop.take(-66 * degree, -157 * degree, 4));
-  stop.displayed();
-  assert(!stop.take(-350 * degree, -10 * degree, 4)); // 20 degrees across north.
-  assert(stop.take(-350 * degree, -30 * degree, 4));
+  assert(!stop.take(-66 * degree, -157 * degree, 4, false));
+  stop.completeMapShown();
+  assert(!stop.take(-350 * degree, -10 * degree, 4, false)); // 20 degrees across north.
+  assert(stop.take(-350 * degree, -30 * degree, 4, false));
+
+  // With the streets shown first, a corner ridden in two steps may stop twice
+  // before the complete map has to finish.
+  stop.completeMapShown();
+  assert(stop.take(0, -45 * degree, 4, true));
+  assert(stop.take(-45 * degree, -90 * degree, 4, true));
+  assert(!stop.take(-90 * degree, -45 * degree, 4, true));
+  stop.completeMapShown();
+  assert(stop.take(-90 * degree, -45 * degree, 4, true));
+}
+
+void testOtherStreetDropsThePreparedTurn() {
+  using namespace map_camera;
+  using Decision = TurnPublication;
+  // Approach north, prepared exit 76 degrees right, taken exit 28 degrees
+  // sharper: the two streets of the Orchard fork.
+  CameraTurn turn;
+  turn.exitDegrees = 76;
+  turn.expectedArrivalAfterRequestMs = 1500;
+  TurnFrameWait wait;
+  const auto check = [&](WorldPoint at, double course, uint32_t fixMs, double speed = 5) {
+    return turnPublication(turn, at, true, course, speed, 100, true, 1000, 1600, &wait, fixMs);
+  };
+  const auto wrong = [](double metres) { return offset({0, 0}, metres, 104); };
+  assert(check(wrong(3), 104, 1000) == Decision::Wait); // Still in the corner.
+  assert(check(wrong(8), 104, 2000) == Decision::Wait);
+  assert(check(wrong(8), 104, 2000) == Decision::Wait); // The same fix again.
+  assert(check(wrong(13), 104, 3000) == Decision::MissedTurn);
+
+  // One bad course on the planned exit keeps the view for the next fix.
+  wait = {};
+  assert(check(offset({0, 0}, 7, 76), 104, 1000) == Decision::Wait);
+  assert(check(offset({0, 0}, 12, 76), 78, 2000) == Decision::Publish);
+
+  // Nor does an erratic course while the rider is still on the approach.
+  wait = {};
+  assert(check({0, -12}, 40, 1000) == Decision::Wait);
+  assert(check({1, -7}, 320, 2000) == Decision::Wait);
+  // A slow rider's course says little.
+  wait = {};
+  assert(check(wrong(7), 130, 1000, 1.5) == Decision::Wait);
+  assert(check(wrong(9), 130, 2000, 1.5) == Decision::Wait);
 }
 
 } // namespace
@@ -550,6 +602,7 @@ int main() {
   static_assert(renderer_tuning::preparesTurns(Profile::DesignNightTurns, false) ==
                 renderer_tuning::kDesignReplayEnabled);
   testTurnedAwayStop();
+  testOtherStreetDropsThePreparedTurn();
   assert(predictiveLeadMeters(7, 100, 2000, 1) == 14);
   assert(predictiveLeadMeters(7, 100, 2800, 1) == 18);
   assert(predictiveLeadMeters(10, 100, 2800, 0.5) == 25);

@@ -143,27 +143,35 @@ inline double turnLookaheadMeters(double speed, uint32_t fixAgeMs,
   return freshness * std::min(25.0, speed * (horizonMs / 1000.0));
 }
 
+// The rider has left the street that a Course Up view faces. An ordinary bend
+// stays below this and turns with the next complete frame.
+inline bool facesAnotherStreet(double viewBearing, double courseBearing) {
+  constexpr double kDegrees = 30.0;
+  return std::fabs(map_presentation::signedHeadingDelta(
+             viewBearing * 180.0 / map_presentation::kPi,
+             courseBearing * 180.0 / map_presentation::kPi)) >= kDegrees;
+}
+
 // A frame that faces the old street is no use once the rider has turned. Stop
-// drawing it so that the next one starts at once. Allow one stop per displayed
-// frame: an erratic course must not keep the map from finishing any view.
+// drawing it so that the next one starts at once. The stops between complete
+// maps are bounded: an erratic course must not keep the map from finishing any
+// view. Where the streets show first, a corner ridden in two steps may take a
+// second stop.
 class TurnedAwayStop {
 public:
-  static constexpr double kDegrees = 30.0;
+  void completeMapShown() { stops_ = 0; }
 
-  void displayed() { spent_ = false; }
-
-  bool take(double activeBearing, double requestedBearing, double speed) {
-    if (spent_ || !std::isfinite(speed) || speed < 1.0 ||
-        std::fabs(map_presentation::signedHeadingDelta(
-            activeBearing * 180.0 / map_presentation::kPi,
-            requestedBearing * 180.0 / map_presentation::kPi)) < kDegrees)
+  bool take(double activeBearing, double requestedBearing, double speed,
+            bool streetsFirst) {
+    if (stops_ >= (streetsFirst ? 2U : 1U) || !std::isfinite(speed) ||
+        speed < 1.0 || !facesAnotherStreet(activeBearing, requestedBearing))
       return false;
-    spent_ = true;
+    ++stops_;
     return true;
   }
 
 private:
-  bool spent_ = false;
+  uint8_t stops_ = 0;
 };
 
 inline uint64_t projectionSignature(const map_projection::Projection &p) {

@@ -897,11 +897,51 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
         self.assertIn("Source::Measured", submit[:stop])
         self.assertIn("!cameraHeadingValid_", submit[:stop])
         take = function_body(MAP_RENDERER_SOURCE, "bool Maps::takeWorkerRequest")
-        self.assertIn(
-            "if (!request.cameraTurn && request.detail == RenderDetail::Full &&", take
-        )
+        recorded = take[take.index("activeCourseBearing_.reset();") :]
+        recorded = recorded[: recorded.index("activeCourseBearing_ = request.rotationRad;")]
+        self.assertIn("!request.cameraTurn", recorded)
+        self.assertIn("RenderDetail::Full", recorded)
+        self.assertIn("RenderDetail::UpgradeStreetPreview", recorded)
         publish = function_body(MAP_RENDERER_SOURCE, "bool Maps::publishReadyFrame")
-        self.assertIn("turnedAwayStop_.displayed();", publish)
+        self.assertRegex(
+            publish,
+            r"if \(!isStreetsOnly\(result\.detail\)\)\s+turnedAwayStop_\.completeMapShown\(\);",
+        )
+
+    def test_a_turn_without_a_prepared_view_shows_its_streets_first(self):
+        request = function_body(
+            MAP_RENDERER_SOURCE, "bool Maps::buildRenderRequestForScreen"
+        )
+        left = request[request.index("const bool leftShownStreet") :]
+        left = left[: left.index(";")]
+        for condition in (
+            "movingGuidance",
+            "Source::Measured",
+            "publishedMapFound",
+            "renderResultStillCurrent(visibleRenderResult)",
+            "facesAnotherStreet(visibleRenderResult.rotationRad",
+        ):
+            self.assertIn(condition, left)
+        # A later corner waits until the map faces the street being ridden.
+        self.assertLess(
+            request.index("!leftShownStreet && guidanceScreenActive"),
+            request.index("map_camera::upcomingCameraTurn("),
+        )
+        submit = function_body(MAP_RENDERER_SOURCE, "bool Maps::submitRenderRequest")
+        queue = submit[submit.index("kTurnQueueLimitMs = ") :]
+        self.assertIn(
+            "request.detail != RenderDetail::TryTurnPreview",
+            queue[: queue.index("return true;")],
+        )
+        worker = function_body(MAP_RENDERER_SOURCE, "void Maps::renderWorkerLoop")
+        # The streets are in memory: no card access before they are drawn.
+        streets = worker.index("if (turnedStreets && preparedScene.covers(")
+        self.assertLess(
+            streets, worker.index("const bool blocksLoaded = prepareMapScene(")
+        )
+        # A route refresh may not reject the view: the route is drawn live.
+        pair = MAP_HEADER_SOURCE[MAP_HEADER_SOURCE.index("static bool isExitPreviewPair") :]
+        self.assertNotIn("TryTurnPreview", pair[: pair.index("}")])
 
     def test_building_admission_is_spatial_bounded_and_allocation_only_fallback(self):
         render = function_body(MAP_RENDERER_SOURCE, "bool Maps::readVectorMap")
