@@ -97,6 +97,18 @@ python3 "${DEV_SWIFT_COMPILER}" navigation-8 -- \
 
 "${MAP_APPEARANCE_CATALYST_OUT}"
 
+SEGMENTED_PICKER_OUT="${TMPDIR:-/tmp}/open-bike-segmented-picker-tests"
+python3 "${DEV_SWIFT_COMPILER}" navigation-11 -- \
+  -D HOST_TESTING \
+  -parse-as-library \
+  -target "$(uname -m)-apple-ios16.4-macabi" \
+  -sdk "${MACOS_SDK}" \
+  -F "${IOS_SUPPORT}/System/Library/Frameworks" \
+  -I "${IOS_SUPPORT}/usr/lib/swift" \
+  -L "${IOS_SUPPORT}/usr/lib/swift" \
+  -o "${SEGMENTED_PICKER_OUT}"
+"${SEGMENTED_PICKER_OUT}"
+
 PREVIEW_CATALYST_OUT="${TMPDIR:-/tmp}/open-bike-saved-map-preview-tests"
 
 python3 "${DEV_SWIFT_COMPILER}" navigation-9 -- \

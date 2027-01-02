@@ -215,6 +215,12 @@
         "common-3"
       ]
     },
+    "navigation-11": {
+      "sources": [
+        "ios-app/BikeComputer/BikeComputer/Views/SteadySegmentedPicker.swift",
+        "ios-app/BikeComputerTests/SteadySegmentedPickerTests.swift"
+      ]
+    },
     "navigation-8": {
       "sources": [
         "ios-app/BikeComputerTests/MapAppearanceTests.swift",
