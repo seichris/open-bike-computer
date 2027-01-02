@@ -601,9 +601,17 @@ inline TurnPublication turnPublication(
     }
     return TurnPublication::Wait;
   }
-  if (onExit) {
+  // A position is not accurate enough to tell the last metres of the approach
+  // from the first ones of the exit. At the corner itself, a riding rider's
+  // course decides: it points along the exit and well away from the approach.
+  constexpr double kAtCornerMeters = 3.0;
+  const bool turnedAtCorner = speed >= 3.0 && std::hypot(dx, dy) < kAtCornerMeters &&
+      exitHeadingError <= 15.0 && approachHeadingError >= 25.0;
+  if (onExit || turnedAtCorner) {
     if (!wait || (!wait->retainedAtStop && !recentlyStopped))
       return TurnPublication::Publish;
+  }
+  if (onExit) {
 
     // Close to the fork, a fix can land on the exit while its course is
     // already veering away. Check where that course crosses a line farther

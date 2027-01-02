@@ -90,7 +90,11 @@ void testSharpContinuation() {
   // project forward onto the exit.
   assert(publication(*turn, offset(kJunction, 3, kApproach - 180), kApproach + 110,
                      true) == Decision::Wait);
-  assert(publication(*turn, kJunction, kApproach + 110, true) == Decision::Wait);
+  // Within 3 m of the corner the position cannot tell the two apart. There a
+  // riding rider's course decides, but not a slow rider's or another street's.
+  assert(publication(*turn, kJunction, kApproach + 110, true) == Decision::Publish);
+  assert(publication(*turn, kJunction, kApproach + 110, true, 2.9) == Decision::Wait);
+  assert(publication(*turn, kJunction, kApproach + 105, true) == Decision::Wait);
   // On the exit but riding against it, or with the approach course.
   assert(publication(*turn, afterBend, kApproach + 123 - 180, refreshed) == Decision::Wait);
   assert(publication(*turn, onFirstLeg, kApproach, refreshed) == Decision::Wait);
@@ -209,6 +213,8 @@ void testWarmTurnConfirmation() {
   // The old ready-only deadline discarded the Orchard frame at this age.
   const auto onExit = offset({0, 0}, 6, turn.exitDegrees);
   assert(turnPublication(turn, {0, -0.5}, true, 75, 7, 728, true, 1592, 3381) ==
+         Decision::Publish);
+  assert(turnPublication(turn, {0, -3.5}, true, 75, 7, 728, true, 1592, 3381) ==
          Decision::Wait);
   assert(turnPublication(turn, onExit, true, 75, 7, 50, true, 1870, 3659) ==
          Decision::Publish);
@@ -672,6 +678,11 @@ void testCutCorner() {
   wait = {};
   assert(check({0, -11}, 84, 1000) == Decision::Wait);
   assert(check({0, -6}, 84, 2000) == Decision::Wait);
+  // After a stop the course at the corner is not enough.
+  wait = {};
+  assert(turnPublication(turn, {0, -1}, true, 90, 5, 100, true, 1000, 1600, &wait,
+                         4000, 2000) == Decision::Wait);
+  assert(!wait.exitFix);
   // After a stop only the stricter check on the exit counts.
   wait = {};
   wait.retainedAtStop = true;
