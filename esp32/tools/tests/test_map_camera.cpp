@@ -212,7 +212,22 @@ void testWarmTurnConfirmation() {
          Decision::Publish);
   assert(turnPublication(turn, {0, -4}, true, 0, 2, 200, true, 3404, 5193) ==
          Decision::Wait);
-  assert(turnPublication(turn, onExit, true, 75, 7, 50, true, 3405, 5194) ==
+  // A rider who brakes arrives later than estimated. The view stays for the
+  // approach, the corner and the confirming fix, but not without end.
+  assert(turnPublication(turn, {0, -4}, true, 0, 2, 200, true, 4400, 6189) ==
+         Decision::Wait);
+  assert(turnPublication(turn, {1, 1}, true, 40, 2, 200, true, 5400, 7189) ==
+         Decision::Wait);
+  assert(turnPublication(turn, onExit, true, 75, 2, 50, true, 6404, 8193) ==
+         Decision::Publish);
+  assert(turnPublication(turn, onExit, true, 75, 2, 50, true, 6405, 8194) ==
+         Decision::Expired);
+  assert(turnPublication(turn, {0, -4}, true, 0, 2, 200, true, 6405, 8194) ==
+         Decision::Expired);
+  // Riding on past the corner, or away from the approach, does not extend it.
+  assert(turnPublication(turn, {0, 4}, true, 0, 7, 200, true, 3405, 5194) ==
+         Decision::Expired);
+  assert(turnPublication(turn, {-9, -6}, true, 300, 7, 200, true, 3405, 5194) ==
          Decision::Expired);
   // The hardware's next presentation tick arrived 1616 ms after the
   // estimated corner time. The confirming fix was already available.
@@ -238,9 +253,9 @@ void testWarmTurnConfirmation() {
   // ready-time grace. A timestamp sampled before readiness is also valid.
   assert(turnPublication(turn, onExit, true, 75, 7, 50, true, -1, 5000) ==
          Decision::Publish);
-  assert(turnPublication(turn, onExit, true, 75, 7, 50, true, 1499, 6499) ==
-         Decision::Publish);
-  assert(turnPublication(turn, onExit, true, 75, 7, 50, true, 1500, 6500) ==
+  assert(turnPublication(turn, {0, 4}, true, 0, 7, 50, true, 1499, 6499) ==
+         Decision::Wait);
+  assert(turnPublication(turn, {0, 4}, true, 0, 7, 50, true, 1500, 6500) ==
          Decision::Expired);
 }
 
@@ -707,7 +722,8 @@ int main() {
   assert(turnPublication(*turn, {5, 0}, false, 90, 7, 200, true, 900, 1600) == Decision::NoMeasuredHeading);
   assert(turnPublication(*turn, {5, 0}, true, 90, 7, 1700, true, 900, 1600) == Decision::StaleFix);
   assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, false, 900, 1600) == Decision::RouteChanged);
-  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, true, 1500, 2500) == Decision::Expired);
+  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, true, 1500, 2500) == Decision::Publish);
+  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, true, 4500, 5500) == Decision::Expired);
   for (auto mode : {Mode::Flat, Mode::BirdsEye}) {
     for (auto dimensions : {std::pair<int, int>{466, 366}, {466, 466},
                             {410, 402}, {410, 502}, {502, 410}}) {

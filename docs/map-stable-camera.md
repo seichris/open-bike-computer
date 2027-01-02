@@ -49,7 +49,8 @@ qualified.
   draws the view along the next street. That frame waits in the back buffer until
   a measured fix confirms the exit (`turnPublication` in `mapCameraTurn.hpp`). A
   missed turn, a wrong fork or a new route discards it. A refreshed route window
-  that still takes the same corner and exit keeps it.
+  that still takes the same corner and exit keeps it, and so does a rider who
+  brakes and reaches the corner up to three seconds later than allowed for.
 - A Course Up frame aims at the measured course, not at the rider arrow's 350 ms
   blend toward it. When the course leaves the frame being drawn by 30 degrees or
   more, the worker drops that frame and starts the new view. The number of drops

@@ -439,12 +439,16 @@ inline TurnPublication turnPublication(
   // Allow two 1 Hz fixes and time for the presenter to check them after the
   // expected corner arrival. The heading can change one fix before the rider
   // is far enough onto the exit to confirm. The estimate is fixed at request
-  // time so new fixes cannot extend the hold.
+  // time. Only a rider who is still coming to the corner, or in it, extends the
+  // hold, by a bounded time: braking makes the arrival later than estimated.
   constexpr uint32_t kArrivalGraceMs = 2500;
+  constexpr uint32_t kLateArrivalMs = 3000;
   constexpr uint32_t kStraightArrivalGraceMs = 1500;
   constexpr int32_t kReadyGraceMs = 1500;
-  if (!firstExit && (!wait || !wait->retainedAtStop) && readyAgeMs >= kReadyGraceMs &&
-      requestAgeMs >= turn.expectedArrivalAfterRequestMs + kArrivalGraceMs)
+  const uint32_t deadlineMs = turn.expectedArrivalAfterRequestMs + kArrivalGraceMs;
+  const bool pastDeadline = !firstExit && (!wait || !wait->retainedAtStop) &&
+      readyAgeMs >= kReadyGraceMs && requestAgeMs >= deadlineMs;
+  if (pastDeadline && requestAgeMs >= deadlineMs + kLateArrivalMs)
     return TurnPublication::Expired;
   const double exit = turn.exitDegrees * map_presentation::kPi / 180.0;
   const double alongExit = dx * std::sin(exit) + dy * std::cos(exit);
@@ -461,6 +465,14 @@ inline TurnPublication turnPublication(
   const bool onExit = alongExit >= 1.0 && std::fabs(crossExit) <= 12.0 &&
       std::fabs(crossExit) < approachDistance &&
       exitHeadingError <= 25.0 && exitHeadingError < approachHeadingError;
+  if (pastDeadline && !onExit) {
+    const bool coming = alongApproach <= 0.5 && std::fabs(crossApproach) <= 6.0 &&
+                        approachHeadingError <= 30.0;
+    const bool turning = std::hypot(dx, dy) <= 8.0 &&
+        exitHeadingError < courseDifference(turn.approachDegrees, turn.exitDegrees) - 15.0;
+    if (!coming && !turning)
+      return TurnPublication::Expired;
+  }
   if (retainedDeadline) {
     // A rider who has restarted and is just short of the corner can be one
     // GPS sample away from a decision. Bound the gap between captured fixes

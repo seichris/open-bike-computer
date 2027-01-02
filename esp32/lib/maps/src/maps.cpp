@@ -7581,7 +7581,8 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   MAPIO_LOG(
       "MAPIO: render-publish seq=%lu durationMs=%lu uiSwapUs=%lu "
       "mapFound=%u allocationFallback=%u cancelled=%lu stale=%lu "
-      "invariant=%lu units=%lu longestUnitUs=%lu detail=%u t=%lu\n",
+      "invariant=%lu units=%lu longestUnitUs=%lu detail=%u "
+      "rotation=%.3f t=%lu\n",
       (unsigned long)result.version.sequence,
       (unsigned long)result.durationMs, (unsigned long)swapDurationUs,
       result.mapFound ? 1U : 0U,
@@ -7591,7 +7592,8 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
       (unsigned long)jobDiagnostics.invariantFailures,
       (unsigned long)jobDiagnostics.boundedSlices,
       (unsigned long)jobDiagnostics.longestSliceUs,
-      static_cast<unsigned>(result.detail), (unsigned long)nowMs);
+      static_cast<unsigned>(result.detail), result.rotationRad,
+      (unsigned long)nowMs);
 
   if (renderWorkerTaskHandle != nullptr)
     xTaskNotifyGive(renderWorkerTaskHandle);
