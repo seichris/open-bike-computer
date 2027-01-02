@@ -6861,14 +6861,25 @@ void Maps::renderWorkerLoop() {
           }
           const bool turnedStreets = request.detail == RenderDetail::TryExitPreview ||
                                      request.detail == RenderDetail::TryTurnPreview;
-          if (turnedStreets && preparedScene.covers(request.version.mapEpoch,
-                  result.viewport.bbox.min.x, result.viewport.bbox.min.y,
-                  result.viewport.bbox.max.x, result.viewport.bbox.max.y)) {
+          bool streetsLoaded = turnedStreets && preparedScene.covers(
+              request.version.mapEpoch,
+              result.viewport.bbox.min.x, result.viewport.bbox.min.y,
+              result.viewport.bbox.max.x, result.viewport.bbox.max.y);
+          if (streetsLoaded) {
             // A covered view has its streets in memory. Only its buildings can
             // need the card, and the complete map after this one loads them.
-            const uint32_t streetsStartMs = millis();
             result.sceneReused = true;
             result.sceneGeneration = preparedScene.generation;
+          } else if (request.detail == RenderDetail::TryTurnPreview &&
+                     !shouldCancelMapRenderWork()) {
+            // The new direction reaches beyond the loaded blocks. The complete
+            // map needs them as well, and the streets are still much sooner.
+            const uint32_t blocksStartMs = millis();
+            streetsLoaded = prepareMapScene(request, result);
+            result.blocksMs = millis() - blocksStartMs;
+          }
+          if (streetsLoaded && !shouldCancelMapRenderWork()) {
+            const uint32_t streetsStartMs = millis();
             result.mapFound = isMapFound.load(std::memory_order_acquire);
             completed = readVectorMap(
                 result.viewport, memCache, target, request.zoom,

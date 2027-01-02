@@ -934,8 +934,17 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
             queue[: queue.index("return true;")],
         )
         worker = function_body(MAP_RENDERER_SOURCE, "void Maps::renderWorkerLoop")
-        # The streets are in memory: no card access before they are drawn.
-        streets = worker.index("if (turnedStreets && preparedScene.covers(")
+        # Streets in memory are drawn without card access. A turn beyond the
+        # loaded blocks reads them first and still shows its streets early.
+        covered = worker.index("bool streetsLoaded = turnedStreets && preparedScene.covers(")
+        loads = worker.index("streetsLoaded = prepareMapScene(request, result);")
+        streets = worker.index("if (streetsLoaded && !shouldCancelMapRenderWork())")
+        self.assertIn(
+            "} else if (request.detail == RenderDetail::TryTurnPreview",
+            worker[covered:loads],
+        )
+        self.assertLess(covered, loads)
+        self.assertLess(loads, streets)
         self.assertLess(
             streets, worker.index("const bool blocksLoaded = prepareMapScene(")
         )

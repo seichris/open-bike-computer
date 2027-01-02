@@ -51,13 +51,19 @@ qualified.
   missed turn, a wrong fork or a new route discards it. A refreshed route window
   that still takes the same corner and exit keeps it, and so does a rider who
   brakes and reaches the corner up to three seconds later than allowed for.
+  Short legs that round a corner in the map data count as part of it: the turn
+  begins where they begin, and the view faces the street 8 to 20 m behind them.
+  Two fixes that agree with the movement between them also settle the turn: along
+  the exit they show the view of a rider who cuts the corner, along neither
+  street they discard it.
 - A Course Up frame aims at the measured course, not at the rider arrow's 350 ms
   blend toward it. When the course leaves the frame being drawn by 30 degrees or
   more, the worker drops that frame and starts the new view. The number of drops
   between two complete maps is limited (`TurnedAwayStop` in `mapCamera.hpp`), so
   an erratic course cannot stop the map.
 - On the same 1.75-inch view, a turn without a prepared view shows its streets
-  and the live route first. The complete map follows from the newest camera. This
+  and the live route first. The complete map follows from the newest camera. Map
+  blocks that only the new direction needs are loaded before the streets. This
   applies when the measured course differs by 30 degrees or more from the shown
   map at 2 m/s or faster.
 - On the flat standalone Map, pan and pinch share one presentation policy,

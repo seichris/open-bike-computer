@@ -56,6 +56,42 @@ inline double segmentDistance(map_transform::WorldPoint p,
   return std::hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
+// The direction of the street behind a corner. Maps often draw a corner
+// rounded, with a few short legs before the street itself, so the first leg
+// alone can point 20 degrees past it. leg is the index of the leg's end.
+template <typename PointAt>
+double exitStreetDegrees(size_t count, PointAt pointAt,
+                         map_transform::WorldPoint corner, size_t leg,
+                         double firstLegDegrees) {
+  constexpr double kFromMeters = 8.0, kToMeters = 20.0;
+  constexpr double kRoundedDegrees = 30.0;
+  std::optional<map_transform::WorldPoint> from;
+  auto last = corner;
+  double travelled = 0.0;
+  for (size_t i = leg; i < count; ++i) {
+    const auto next = pointAt(i);
+    const double dx = next.x - last.x, dy = next.y - last.y;
+    const double length = std::hypot(dx, dy);
+    if (length < 0.1) continue;
+    // Another corner this close by is not part of this one.
+    if (courseDifference(courseDegrees(dx, dy), firstLegDegrees) > kRoundedDegrees)
+      break;
+    const auto at = [&](double meters) {
+      const double t = (meters - travelled) / length;
+      return map_transform::WorldPoint{last.x + dx * t, last.y + dy * t};
+    };
+    if (!from && travelled + length > kFromMeters)
+      from = at(kFromMeters);
+    if (travelled + length >= kToMeters) {
+      const auto to = at(kToMeters);
+      return courseDegrees(to.x - from->x, to.y - from->y);
+    }
+    travelled += length;
+    last = next;
+  }
+  return firstLegDegrees;
+}
+
 template <typename PointAt>
 std::optional<CameraTurn> upcomingCameraTurn(size_t count, PointAt pointAt,
                                             double measuredDegrees,
@@ -94,29 +130,47 @@ std::optional<CameraTurn> upcomingCameraTurn(size_t count, PointAt pointAt,
     return std::nullopt;
 
   auto corner = pointAt(approach + 1);
-  for (size_t i = approach + 2; i < count && remaining <= maxDistance; ++i) {
+  // Short legs that already bend towards the exit belong to the corner: a
+  // rider turns in where they begin.
+  constexpr double kBendStartDegrees = 12.0;
+  constexpr double kRoundedCornerMeters = 12.0;
+  struct { map_transform::WorldPoint start; size_t first = 0; double meters = 0.0, side = 0.0; } bend;
+  for (size_t i = approach + 2; i < count && remaining - bend.meters <= maxDistance; ++i) {
     const auto end = pointAt(i);
     const double dx = end.x - corner.x, dy = end.y - corner.y;
     const double length = std::hypot(dx, dy);
     if (length < 0.1)
       continue;
     const double exit = courseDegrees(dx, dy);
-    const double angle = courseDifference(exit, approachDegrees);
+    const double side = map_presentation::signedHeadingDelta(approachDegrees, exit);
+    const double angle = std::fabs(side);
     if (length < kMinimumLegMeters) {
       // A short leg that continues the approach, such as a stop-line split,
       // moves the corner forward. A short turning chamfer stays part of the
       // chord to the next vertex.
       if (angle < kApproachToleranceDegrees) {
         remaining += length;
+        if (bend.meters > 0.0) bend.meters += length;
         corner = end;
       }
       continue;
     }
     if (angle >= kApproachToleranceDegrees) {
       if (angle > 135.0) return std::nullopt;
+      double street = exitStreetDegrees(count, pointAt, corner, i, exit);
+      const double streetAngle = courseDifference(street, approachDegrees);
+      if (streetAngle < kApproachToleranceDegrees || streetAngle > 135.0)
+        street = exit;
+      const bool rounded = bend.meters > 0.0 && bend.meters <= kRoundedCornerMeters &&
+                           bend.side * side > 0.0;
+      if (rounded) {
+        corner = bend.start;
+        remaining -= bend.meters;
+      }
+      if (remaining > maxDistance) return std::nullopt;
       // Keep a short exit polyline so a refreshed window that has already
       // dropped early exit vertices can still be matched in order.
-      CameraTurn turn{approachDegrees, exit, corner, {}, 0, remaining};
+      CameraTurn turn{approachDegrees, street, corner, {}, 0, remaining};
       auto last = corner;
       double travelled = 0.0;
       const auto append = [&](map_transform::WorldPoint next) {
@@ -132,17 +186,30 @@ std::optional<CameraTurn> upcomingCameraTurn(size_t count, PointAt pointAt,
         last = next;
         return turn.exitPathCount < kExitPathPoints;
       };
-      if (append(end)) {
+      bool more = true;
+      for (size_t j = rounded ? bend.first : i; j <= i && more; ++j) {
+        const auto next = pointAt(j);
+        if (std::hypot(next.x - last.x, next.y - last.y) >= 0.1)
+          more = append(next);
+      }
+      if (more) {
         for (size_t j = i + 1; j < count; ++j) {
           const auto next = pointAt(j);
           const double legX = next.x - last.x, legY = next.y - last.y;
           if (std::hypot(legX, legY) < 0.1) continue;
-          if (courseDifference(courseDegrees(legX, legY), exit) > kExitBendDegrees ||
+          if (courseDifference(courseDegrees(legX, legY), street) > kExitBendDegrees ||
               !append(next))
             break;
         }
       }
       return turn;
+    }
+    if (angle < kBendStartDegrees || bend.meters > kRoundedCornerMeters ||
+        bend.side * side < 0.0)
+      bend = {};
+    if (angle >= kBendStartDegrees) {
+      if (bend.meters == 0.0) bend = {corner, i, 0.0, side};
+      bend.meters += length;
     }
     remaining += length;
     corner = end;
@@ -329,26 +396,38 @@ struct TurnApproachProgress {
   }
 };
 
-// A course that fits neither the approach nor the saved exit, measured at two
-// fixes clear of the corner: the rider has taken another street. One noisy
-// course, or a wide corner still being ridden, must not drop a good view.
-struct OtherStreetFix {
+// Two measured fixes that agree on a course, with the movement between them
+// pointing the same way: the rider is riding in that direction. One noisy
+// course, a wide corner still being ridden, or the same fix sent twice is not
+// enough.
+struct SettledCourse {
   std::optional<uint32_t> fixAtMs;
-  double fromCornerMeters = 0.0;
+  map_transform::WorldPoint at{};
+  double course = 0.0;
 
-  bool observe(uint32_t measuredFixMs, double fromCorner, bool fits) {
-    if (fits) {
-      fixAtMs.reset();
-      return false;
-    }
+  bool observe(uint32_t measuredFixMs, map_transform::WorldPoint rider,
+               double measuredCourse, double speed) {
+    constexpr double kMinimumSpeed = 2.0, kMinimumMeters = 1.5;
+    constexpr double kCourseSpread = 15.0, kMovementSpread = 30.0;
     const uint32_t elapsed = fixAtMs ? measuredFixMs - *fixAtMs : 0;
     if (fixAtMs && (elapsed == 0 || elapsed > INT32_MAX))
       return false;
-    const bool confirmed = fixAtMs && elapsed <= 2000U &&
-                           fromCorner - fromCornerMeters >= 1.5;
+    if (speed < kMinimumSpeed) {
+      fixAtMs.reset();
+      return false;
+    }
+    const double dx = rider.x - at.x, dy = rider.y - at.y;
+    const bool recent = fixAtMs && elapsed <= 2000U;
+    const bool sameCourse = courseDifference(measuredCourse, course) <= kCourseSpread;
+    // Wait for enough movement instead of comparing with an almost equal fix.
+    if (recent && sameCourse && std::hypot(dx, dy) < kMinimumMeters)
+      return false;
+    const bool settled = recent && sameCourse &&
+        courseDifference(courseDegrees(dx, dy), measuredCourse) <= kMovementSpread;
     fixAtMs = measuredFixMs;
-    fromCornerMeters = fromCorner;
-    return confirmed;
+    at = rider;
+    course = measuredCourse;
+    return settled;
   }
 };
 
@@ -361,7 +440,7 @@ struct TurnFrameWait {
   };
 
   TurnApproachProgress approach;
-  OtherStreetFix otherStreet;
+  SettledCourse settled;
   std::optional<uint32_t> resumeAtRequestAgeMs;
   std::optional<uint32_t> expiryApproachFixMs;
   std::optional<ExitFix> exitFix;
@@ -553,13 +632,23 @@ inline TurnPublication turnPublication(
   if (alongApproach >= 10.0)
     return TurnPublication::MissedTurn;
   if (wait) {
-    constexpr double kClearOfCornerMeters = 6.0;
-    const double fromCorner = std::hypot(dx, dy);
-    const bool fits = fromCorner < kClearOfCornerMeters || speed < 2.0 ||
-        approachHeadingError < 30.0 || exitHeadingError <= 25.0 ||
-        (alongApproach < 0.0 && std::fabs(crossApproach) <= 4.0);
-    if (wait->otherStreet.observe(measuredFixMs, fromCorner, fits))
-      return TurnPublication::MissedTurn;
+    if (wait->settled.observe(measuredFixMs, riderFromCorner, course, speed)) {
+      // A rider who cuts the corner is riding along the exit before the
+      // position says so. The checks after a stop need their own evidence.
+      constexpr double kCutCornerMeters = 12.0;
+      const double fromCorner = std::hypot(dx, dy);
+      if (fromCorner <= kCutCornerMeters && exitHeadingError <= 15.0 &&
+          exitHeadingError + 10.0 <= approachHeadingError &&
+          !wait->retainedAtStop && !recentlyStopped)
+        return TurnPublication::Publish;
+      // A direction that fits neither street, clear of the corner: the rider
+      // has taken another one.
+      constexpr double kClearOfCornerMeters = 4.0;
+      if (fromCorner >= kClearOfCornerMeters && approachHeadingError >= 30.0 &&
+          exitHeadingError > 25.0 &&
+          (alongApproach >= 0.0 || std::fabs(crossApproach) > 4.0))
+        return TurnPublication::MissedTurn;
+    }
     const bool onContinuation = alongApproach >= 0.5 &&
         std::fabs(crossApproach) <= 4.0 && approachHeadingError <= 12.0 &&
         exitHeadingError > 25.0;

@@ -4,7 +4,9 @@
 #include "../../lib/ble_navigation/device_capabilities_protocol.hpp"
 #include <cassert>
 #include <cmath>
+#include <initializer_list>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -48,10 +50,10 @@ void testSharpContinuation() {
   const WorldPoint sharp[] = {kStart, kJunction, chamfer, exitVertex, sharpEnd};
   const auto turn = map_camera::upcomingCameraTurn(
       5, [&](size_t i) { return sharp[i]; }, kApproach, 25);
-  // The 2.8 m leg continues the approach, so the exit is the real 332 degree
-  // leg rather than the 303 degree chord from the junction.
+  // The 2.8 m leg continues the approach, so the corner lies behind it. The
+  // exit faces the 345 degree street, not the 5.7 m rounding before it.
   assert(turn && near(turn->corner, chamfer));
-  assert(std::fabs(turn->exitDegrees - 332.0) < 1e-6);
+  assert(std::fabs(turn->exitDegrees - 345.0) < 1e-6);
   assert(std::fabs(turn->distanceToCorner - 17.8) < 1e-6);
   // The 13 degree bend stays in the bounded exit, clipped at 30 m.
   assert(turn->exitPathCount == 2 && near(turn->exitPath[0], exitVertex));
@@ -572,9 +574,14 @@ void testOtherStreetDropsThePreparedTurn() {
   };
   const auto wrong = [](double metres) { return offset({0, 0}, metres, 104); };
   assert(check(wrong(3), 104, 1000) == Decision::Wait); // Still in the corner.
-  assert(check(wrong(8), 104, 2000) == Decision::Wait);
-  assert(check(wrong(8), 104, 2000) == Decision::Wait); // The same fix again.
-  assert(check(wrong(13), 104, 3000) == Decision::MissedTurn);
+  assert(check(wrong(3), 104, 1000) == Decision::Wait); // The same fix again.
+  assert(check(wrong(3), 104, 1350) == Decision::Wait); // Sent twice.
+  assert(check(wrong(8), 104, 2000) == Decision::MissedTurn);
+
+  // A wide corner: the course still changes from fix to fix.
+  wait = {};
+  assert(check(offset({0, 0}, 4, 30), 32, 1000) == Decision::Wait);
+  assert(check(offset(offset({0, 0}, 4, 30), 5, 50), 50, 2000) == Decision::Wait);
 
   // One bad course on the planned exit keeps the view for the next fix.
   wait = {};
@@ -589,6 +596,87 @@ void testOtherStreetDropsThePreparedTurn() {
   wait = {};
   assert(check(wrong(7), 130, 1000, 1.5) == Decision::Wait);
   assert(check(wrong(9), 130, 2000, 1.5) == Decision::Wait);
+}
+
+// The two London corners that the map data draws with short rounding legs.
+void testRoundedCorners() {
+  using namespace map_camera;
+  using Decision = TurnPublication;
+  const auto route = [](std::initializer_list<std::pair<double, double>> legs) {
+    std::vector<WorldPoint> points{{0, 0}};
+    for (const auto &[metres, bearing] : legs)
+      points.push_back(offset(points.back(), metres, bearing));
+    return points;
+  };
+  const auto plan = [](const std::vector<WorldPoint> &points, WorldPoint rider,
+                       double course, double maxDistance = 25) {
+    return upcomingCameraTurn(points.size(), [&](size_t i) {
+      return WorldPoint{points[i].x - rider.x, points[i].y - rider.y};
+    }, course, maxDistance);
+  };
+
+  // 20 degrees of a 28 degree bend come 6.7 m before its last vertex.
+  const auto bend = route({{20.2, 38}, {3.7, 41}, {3.2, 43}, {6.7, 58}, {6.4, 67},
+                           {15.5, 66}, {30.5, 66}});
+  const auto turn = plan(bend, bend[0], 38, 40);
+  assert(turn && near(turn->corner, bend[3]));
+  assert(std::fabs(turn->distanceToCorner - 27.1) < 1e-6);
+  assert(courseDifference(turn->exitDegrees, 66) < 1.0);
+  assert(turn->exitPathCount >= 3 && near(turn->exitPath[0], bend[4]));
+  // Route windows on the way through the bend keep the turn.
+  for (size_t first = 0; first <= 4; ++first) {
+    assert(routeWindowKeepsTurnExit(*turn, bend.size() - first,
+        [&](size_t i) { return bend[first + i]; }, 1.0));
+  }
+  // The first fix on the bend shows the prepared view.
+  const auto inBend = offset(bend[3], 3, 58);
+  assert(publication(*turn, inBend, 62, true) == Decision::Publish);
+
+  // The corner starts with 6.8 m towards 147 and 138 degrees. The street
+  // itself runs towards 128.
+  const auto rounded = route({{25.4, 63}, {4.2, 147}, {2.6, 138}, {45, 128}, {21.7, 128}});
+  const auto corner = plan(rounded, rounded[0], 63, 40);
+  assert(corner && near(corner->corner, rounded[1]));
+  assert(courseDifference(corner->exitDegrees, 128) < 0.5);
+  assert(near(corner->exitPath[0], rounded[2]) && near(corner->exitPath[1], rounded[3]));
+  const auto past = offset(rounded[3], 1, 128);
+  assert(publication(*corner, past, 118, true) == Decision::Publish);
+
+  // A second corner right behind the first one does not bend the first exit,
+  // and a long gentle leg before a corner does not move that corner.
+  const auto twoCorners = route({{20, 0}, {10, 90}, {40, 0}});
+  assert(std::fabs(plan(twoCorners, twoCorners[0], 0)->exitDegrees - 90) < 1e-6);
+  const auto gentle = route({{10, 0}, {14, 15}, {40, 60}});
+  const auto afterGentle = plan(gentle, gentle[0], 0);
+  assert(afterGentle && near(afterGentle->corner, gentle[2]));
+  const auto longGentle = route({{10, 0}, {40, 15}, {40, 60}});
+  assert(!plan(longGentle, longGentle[0], 0));
+}
+
+// A rider who cuts the corner rides along the exit before reaching it.
+void testCutCorner() {
+  using namespace map_camera;
+  using Decision = TurnPublication;
+  CameraTurn turn;
+  turn.exitDegrees = 90;
+  turn.expectedArrivalAfterRequestMs = 1500;
+  TurnFrameWait wait;
+  const auto check = [&](WorldPoint at, double course, uint32_t fixMs) {
+    return turnPublication(turn, at, true, course, 5, 100, true, 1000, 1600, &wait, fixMs);
+  };
+  const WorldPoint early{0.5, -6};
+  assert(check(early, 84, 1000) == Decision::Wait); // One course proves little.
+  assert(check(early, 84, 1350) == Decision::Wait);
+  assert(check({4.5, -5.5}, 84, 2000) == Decision::Publish);
+  // The course says exit, but the rider still moves along the approach.
+  wait = {};
+  assert(check({0, -11}, 84, 1000) == Decision::Wait);
+  assert(check({0, -6}, 84, 2000) == Decision::Wait);
+  // After a stop only the stricter check on the exit counts.
+  wait = {};
+  wait.retainedAtStop = true;
+  assert(check(early, 84, 1000) == Decision::Wait);
+  assert(check({4.5, -5.5}, 84, 2000) == Decision::Wait);
 }
 
 } // namespace
@@ -618,6 +706,8 @@ int main() {
                 renderer_tuning::kDesignReplayEnabled);
   testTurnedAwayStop();
   testOtherStreetDropsThePreparedTurn();
+  testRoundedCorners();
+  testCutCorner();
   assert(predictiveLeadMeters(7, 100, 2000, 1) == 14);
   assert(predictiveLeadMeters(7, 100, 2800, 1) == 18);
   assert(predictiveLeadMeters(10, 100, 2800, 0.5) == 25);
