@@ -1376,6 +1376,9 @@ extension OfflineRouteSaveTests {
             creator.contains(".frame(minHeight: isCalculatingRoute ? routeSummaryHeight : nil, alignment: .top)"),
             "The travel-mode segments sit at the panel's fixed bottom edge, a menu and landscape keep them in the scrolling details, and the buttons hold still while a route is calculated")
         let spaced = { (text: String) in text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        check(spaced(creator).contains("SteadySegmentedPicker( selection: $session.travelMode,") &&
+            !creator.contains(".pickerStyle(.segmented)"),
+            "The travel-mode segments keep a tap while the panel redraws for a route (SteadySegmentedPickerTests)")
         let content = spaced(try String(
             contentsOfFile: "ios-app/BikeComputer/BikeComputer/ContentView.swift", encoding: .utf8))
         check(spaced(expanded).contains("stopsList(height: stopsListHeight) ViewThatFits(in: .vertical) { routeDetails ScrollView { routeDetails }") &&

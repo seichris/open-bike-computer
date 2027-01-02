@@ -245,23 +245,24 @@ struct RouteCreatorPanel: View {
     }
 
     /// Five segments; a menu from larger text sizes, where five segments
-    /// would truncate their titles.
-    @ViewBuilder
+    /// would truncate their titles. The segments keep a quick tap while the
+    /// panel redraws because a route starts or finishes calculating.
     private var travelModePicker: some View {
-        let picker = Picker("Travel Mode", selection: $session.travelMode) {
-            ForEach(RouteCreatorTravelMode.allCases) { mode in
-                Text(mode.title).tag(mode)
-            }
-        }
         Group {
             if showsTravelModeMenu {
-                picker
-                    .pickerStyle(.menu)
-                    .frame(maxWidth: .infinity)
+                Picker("Travel Mode", selection: $session.travelMode) {
+                    ForEach(RouteCreatorTravelMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.menu)
+                .frame(maxWidth: .infinity)
             } else {
-                picker
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                SteadySegmentedPicker(
+                    selection: $session.travelMode,
+                    options: RouteCreatorTravelMode.allCases,
+                    title: \.title
+                )
             }
         }
         .accessibilityIdentifier("routeCreatorTravelMode")
