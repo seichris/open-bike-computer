@@ -320,7 +320,7 @@ int main() {
                     metadata) == 0);
   const uint8_t screens[SCREEN_CONFIGURATION_TLV_BYTES] = {2, 14, 1};
   // Display, position-source and device-language records.
-  static_assert(CAP2_MAX_BYTES == 59);
+  static_assert(CAP2_MAX_BYTES == 62);
   static_assert(generated::BOARD_DISPLAY_TLV_TYPE == 4);
   static_assert(displayFeature == (1UL << 4));
   static_assert(generated::EXTENDED_BOARD_DISPLAY_METADATA_MINIMUM_CLIENT_VERSION == 34);

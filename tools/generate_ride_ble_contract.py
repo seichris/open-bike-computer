@@ -116,6 +116,23 @@ def load_contract() -> dict:
         raise SystemExit("device language needs its own byte setting ID")
     if "device_language_v1" not in caps["extended_features"]:
         raise SystemExit("device language needs its extended capability bit")
+    theme = contract["map_theme"]
+    if theme["tlv_type"] in (
+        1,
+        contract["screen_configuration"]["capability_tlv_type"],
+        caps["extended_feature_tlv_type"],
+        board_display["tlv_type"],
+        position_source["tlv_type"],
+        battery_saving["tlv_type"],
+        language["tlv_type"],
+    ) or not 1 <= theme["tlv_type"] <= 255:
+        raise SystemExit("map theme must have a distinct CAP2 TLV type")
+    if (theme["payload_bytes"] != 1 or not 1 <= theme["setting_id"] <= 255
+            or theme["setting_id"] in (battery_saving["setting_id"], language["setting_id"])):
+        raise SystemExit("map theme requires a one-byte payload and its own byte setting ID")
+    # Theme numbers are stored in NVS and sent as a setting value.
+    if theme["themes"] != {"night": 0, "day": 1}:
+        raise SystemExit("map theme numbers must remain unchanged")
     languages = language["languages"]
     # Language IDs are stored in NVS and sent as a setting value: append-only.
     if list(languages.items())[:7] != [("en", 0), ("de", 1), ("es", 2), ("fr", 3),
@@ -309,6 +326,14 @@ def render_swift(contract: dict) -> str:
             f"    static let maximumInstructionPartBytes = {language['maximum_instruction_part_bytes']}",
         ]
     )
+    theme = contract["map_theme"]
+    lines.extend(
+        [
+            f"    static let mapThemeTLVType: UInt8 = {theme['tlv_type']}",
+            f"    static let mapThemePayloadBytes: UInt8 = {theme['payload_bytes']}",
+            f"    static let mapThemeSettingID: UInt8 = {theme['setting_id']}",
+        ]
+    )
     for name, entry in caps["features"].items():
         lines.append(
             f"    static let {camel(name)}Feature: UInt32 = 1 << {entry['bit']}"
@@ -397,6 +422,10 @@ def render_swift(contract: dict) -> str:
     for name, value in contract["route_reference_track"]["operations"].items():
         lines.append(f"    case {camel(name)} = {value}")
     lines.extend(["}", ""])
+    lines.append("nonisolated enum RideBLEMapThemeV1: UInt8, CaseIterable, Sendable {")
+    for name, value in contract["map_theme"]["themes"].items():
+        lines.append(f"    case {camel(name)} = {value}")
+    lines.extend(["}", ""])
     # Language IDs travel in CAP2 record 7 and map setting 42 (docs/ble-protocol.md).
     lines.append("nonisolated enum RideBLEDeviceLanguageV1: UInt8, CaseIterable, Codable, Sendable {")
     for code, value in contract["device_language"]["languages"].items():
@@ -483,6 +512,8 @@ def render_cpp(contract: dict) -> str:
         lines.append(f"inline constexpr uint8_t NAVIGATION_BATTERY_SAVING_{upper(name)} = {contract['navigation_battery_saving'][name]};")
     for name in ("tlv_type", "version", "payload_bytes", "setting_id"):
         lines.append(f"inline constexpr uint8_t DEVICE_LANGUAGE_{upper(name)} = {contract['device_language'][name]};")
+    for name in ("tlv_type", "payload_bytes", "setting_id"):
+        lines.append(f"inline constexpr uint8_t MAP_THEME_{upper(name)} = {contract['map_theme'][name]};")
     lines.append(f"inline constexpr uint8_t DEVICE_LANGUAGE_COUNT = {len(contract['device_language']['languages'])};")
     lines.append(f"inline constexpr char INSTRUCTION_PART_SEPARATOR = '\\x{contract['device_language']['instruction_part_separator']:02X}';")
     lines.append(f"inline constexpr std::size_t MAXIMUM_INSTRUCTION_PART_BYTES = {contract['device_language']['maximum_instruction_part_bytes']};")
@@ -578,6 +609,9 @@ def render_cpp(contract: dict) -> str:
         lines.append(f"  {pascal(name)} = {value},")
     lines.extend(["};", "", "enum class RouteReferenceTrackOperation : uint8_t {"])
     for name, value in contract["route_reference_track"]["operations"].items():
+        lines.append(f"  {pascal(name)} = {value},")
+    lines.extend(["};", "", "enum class MapTheme : uint8_t {"])
+    for name, value in contract["map_theme"]["themes"].items():
         lines.append(f"  {pascal(name)} = {value},")
     lines.extend(["};", "", "enum class DeviceLanguage : uint8_t {"])
     for code, value in contract["device_language"]["languages"].items():

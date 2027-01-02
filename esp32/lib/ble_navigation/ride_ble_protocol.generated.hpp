@@ -31,6 +31,9 @@ inline constexpr uint8_t DEVICE_LANGUAGE_TLV_TYPE = 7;
 inline constexpr uint8_t DEVICE_LANGUAGE_VERSION = 1;
 inline constexpr uint8_t DEVICE_LANGUAGE_PAYLOAD_BYTES = 5;
 inline constexpr uint8_t DEVICE_LANGUAGE_SETTING_ID = 42;
+inline constexpr uint8_t MAP_THEME_TLV_TYPE = 8;
+inline constexpr uint8_t MAP_THEME_PAYLOAD_BYTES = 1;
+inline constexpr uint8_t MAP_THEME_SETTING_ID = 43;
 inline constexpr uint8_t DEVICE_LANGUAGE_COUNT = 7;
 inline constexpr char INSTRUCTION_PART_SEPARATOR = '\x1F';
 inline constexpr std::size_t MAXIMUM_INSTRUCTION_PART_BYTES = 120;
@@ -232,6 +235,11 @@ enum class ScreenActivationResult : uint8_t {
 enum class RouteReferenceTrackOperation : uint8_t {
   Clear = 0,
   Set = 1,
+};
+
+enum class MapTheme : uint8_t {
+  Night = 0,
+  Day = 1,
 };
 
 enum class DeviceLanguage : uint8_t {

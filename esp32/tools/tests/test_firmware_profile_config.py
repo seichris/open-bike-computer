@@ -535,11 +535,8 @@ for board, macro in (("175", "175"), ("175_GNSS", "175"), ("206", "206")):
 map_style_flags = {
     "_MAP_CLASSIC": ["-DMAP_VISUAL_DETAIL=0"],
     "_MAP_ENHANCED": ["-DMAP_VISUAL_DETAIL=1"],
-    "_MAP_ENHANCED_DAY": ["-DMAP_VISUAL_DETAIL=1", "-DMAP_VISUAL_DAY=1"],
     "_MAP_BALANCED": ["-DMAP_VISUAL_DETAIL=3"],
-    "_MAP_BALANCED_DAY": ["-DMAP_VISUAL_DETAIL=3", "-DMAP_VISUAL_DAY=1"],
     "_MAP_FULL": ["-DMAP_VISUAL_DETAIL=2"],
-    "_MAP_FULL_DAY": ["-DMAP_VISUAL_DETAIL=2", "-DMAP_VISUAL_DAY=1"],
 }
 map_style_profiles = {
     f"env:WAVESHARE_AMOLED_{board}{suffix}": (board, style)

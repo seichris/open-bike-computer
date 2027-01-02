@@ -1409,6 +1409,7 @@ Current setting IDs:
 | `40` | Map + Navigation battery saving | See the CAP2 TLV type `6` description below: `0` keeps the rider arrow fixed over a moving map, `1` moves the arrow over a map held between redraws. |
 | `42` | Device language | The language the device draws its own text in, one `LanguageId`: `0` English, `1` German, `2` Spanish, `3` French, `4` Italian, `5` Simplified Chinese, `6` Traditional Chinese (`device_language.languages` in the contract; numbers never change, new languages are appended). An unknown value, or a language this image has no table for, is English. Firmware stores the language it applied as `language` in the `mapSettings` namespace (written only when it changes), applies it at boot before the first screen, and sets it back to English when the owner is removed. iOS sends it to firmware with extended bit `14` after capability negotiation and again when the app's language or the rider's Bicino language choice changes; the Bicino language picker stores an override per paired device. The default follows the app. Unsupported choices resolve to English. A change refreshes live labels and the stored destination status on the UI task. |
 | `41` | Local time | The phone's local wall-clock rule for the Clock screen, as one `Int32LE`: bits 0-15 are the signed UTC offset in minutes (`-720...840`, daylight saving included) and bit 16 selects a 12-hour face; any other bit set, or an offset outside the range, is rejected. Persisted as `localTime` so the face is right before the phone reconnects; the RTC and system clock stay UTC. iOS sends it after capability negotiation to firmware that advertises screen type `10`, and again when the phone's time zone, daylight-saving offset or 12/24-hour style changes. Firmware without the Clock screen ignores it and stores nothing. A device that stays disconnected across a daylight-saving change is one hour off until the next connection. |
+| `43` | Map colors | `0` Night (dark), `1` Day (light); any other value is ignored. One global value for every map screen, persisted as `mapTheme`; a missing or damaged value is Night. Firmware that accepts it reports the current value in CAP2 TLV type `8`, described below. Firmware without that record ignores the setting. |
 
 iOS resends a state setting whose acknowledged write fails at the ATT layer:
 at most three attempts in total, one second apart, with the same value and
@@ -2070,6 +2071,15 @@ Map Settings ID `40`. The device stores the preference for all Map + Navigation
 screens, and absent preferences default to `0`. Clients that do not handle
 this TLV can skip it, and other boards omit it.
 
+Optional CAP2 TLV type `8`, length `1`, reports the palette of the device's map
+screens: `0` Night, `1` Day (`map_theme` in the contract). The device holds the
+value and the owner app writes it through Map Settings ID `43`. Every firmware
+with both palettes sends the record to every CAP2 client, like TLV `6`, as the
+last record. Monochrome boards and images built with the Classic map style have
+one palette and omit it, and the app then shows no choice. The app also hides
+the choice for a value it does not know, without rejecting the response. A
+record of any other length invalidates it.
+
 Firmware sets extended bit `3` only when `MAP_POIS_RUNTIME_ENABLED=1` and the
 configurable-screen store and characteristic are ready. The opt-in
 `*_REMOTE_DEBUG` and `*_POI_LIFECYCLE_QUALIFICATION` profiles (including the
@@ -2106,10 +2116,10 @@ The 3.97 board sends kind `2`, buttons `1`, dimensions `480 × 800`, settings
 and settings `29`. Older clients receive their existing CAPS/CAP2 shape without
 this record. Firmware appends the record after every other TLV except the
 position-source record, so responses without it keep their previous bytes. The
-encoder's maximum response is 59 bytes including the optional PWR
+encoder's maximum response is 62 bytes including the optional PWR
 configuration, screen configuration, extended feature, display,
-position-source and device-language records (66 with the Battery Saving
-record). A record without its extended bit, a bit without
+position-source, device-language and map-colors records (65 with the Battery
+Saving record). A record without its extended bit, a bit without
 its record, unknown metadata version, invalid dimensions, duplicate or
 truncated records invalidate negotiation. Unknown unrelated TLV types remain
 skippable. Existing UUIDs and route/GPS/ride payloads are unchanged.

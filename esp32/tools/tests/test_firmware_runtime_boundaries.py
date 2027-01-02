@@ -194,6 +194,7 @@ struct {
 struct {
   uint16_t friendMarkerScalePercent = 100;
   uint8_t tapToSwitchScreens = 0;
+  uint8_t mapTheme = 0;
   uint32_t disconnectedSleepTimeoutSeconds = 120;
 } mapRenderSettings;
 bool navBatterySaving = false;

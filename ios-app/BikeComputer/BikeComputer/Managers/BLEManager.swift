@@ -1123,6 +1123,9 @@ class BLEManager: NSObject, ObservableObject {
     @Published private(set) var supportsMapPois: Bool = false
     @Published private(set) var supportsMapNavigationOrientation = false
     @Published private(set) var navigationBatterySaving: Bool?
+    /// The palette the Bicino reports for all its map screens; nil when its
+    /// firmware has only one.
+    @Published private(set) var mapTheme: RideBLEMapThemeV1?
     @Published private(set) var supportsGroupRiders = false
     @Published private(set) var supportsFriendMarkerScale = false
     /// The connected firmware draws the Clock screen, so it wants local time.
@@ -6644,6 +6647,14 @@ class BLEManager: NSObject, ObservableObject {
         }
     }
 
+    func setMapTheme(_ theme: RideBLEMapThemeV1) {
+        guard mapTheme != nil else { return }
+        if sendSetting(id: RideBLEGeneratedProtocolV1.mapThemeSettingID,
+                       value: Int32(theme.rawValue)) {
+            mapTheme = theme
+        }
+    }
+
     private static func isLegacyMapProfileSetting(_ id: UInt8) -> Bool {
         id == 1 || id == 2 || id == 3 || id == 7 || id == 8 || id == 9 || id == 10
     }
@@ -6806,6 +6817,7 @@ class BLEManager: NSObject, ObservableObject {
         supportsMapPois = false
         supportsMapNavigationOrientation = false
         navigationBatterySaving = nil
+        mapTheme = nil
         supportsTerrainExperiments = false
         supportsNavigation3DTerrain = false
         supportsFineHillshade = false
@@ -8727,6 +8739,7 @@ class BLEManager: NSObject, ObservableObject {
         supportsMapPois = false
         supportsMapNavigationOrientation = false
         navigationBatterySaving = nil
+        mapTheme = nil
         supportsTerrainExperiments = false
         supportsNavigation3DTerrain = false
         supportsFineHillshade = false
@@ -12885,6 +12898,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         supportsMapPois = false
         supportsMapNavigationOrientation = false
         navigationBatterySaving = nil
+        mapTheme = nil
         supportsTerrainExperiments = false
         supportsNavigation3DTerrain = false
         supportsFineHillshade = false
@@ -12956,6 +12970,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         var parsedDisplay: DeviceDisplayMetadata?
         var parsedPositionSource: DevicePositionSourceMetadata?
         var parsedNavigationBatterySaving: Bool?
+        var parsedMapTheme: RideBLEMapThemeV1?
         var parsedDeviceLanguage: DeviceLanguageRecordV1?
         var screenConfigurationCapabilities:
             DeviceScreenConfigurationCapabilities? = nil
@@ -13035,6 +13050,13 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
                         break
                     }
                     parsedNavigationBatterySaving = data[offset] == 1
+                } else if type == RideBLEGeneratedProtocolV1.mapThemeTLVType {
+                    guard length == Int(RideBLEGeneratedProtocolV1.mapThemePayloadBytes) else {
+                        valid = false
+                        break
+                    }
+                    // A theme this app cannot name hides the choice, not the Bicino.
+                    parsedMapTheme = RideBLEMapThemeV1(rawValue: data[offset])
                 } else if type == RideBLEGeneratedProtocolV1.deviceLanguageTLVType {
                     guard let record = DeviceLanguageRecordV1(payload:
                         data.subdata(in: offset..<(offset + length))) else {
@@ -13093,6 +13115,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
             deviceLanguageRecord = parsedDeviceLanguage
         }
         navigationBatterySaving = parsedNavigationBatterySaving
+        mapTheme = parsedMapTheme
         if parsedDisplay?.isEPaper == true { hardwareLabel = "Waveshare ePaper 3.97" }
         let legacyFlags = UInt8(truncatingIfNeeded: flags)
         let hasDeviceSounds = legacyFlags & DeviceBLEProtocol.deviceSoundsCapabilityMask != 0

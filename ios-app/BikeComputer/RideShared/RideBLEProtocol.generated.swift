@@ -32,6 +32,9 @@ nonisolated enum RideBLEGeneratedProtocolV1 {
     static let deviceLanguageSettingID: UInt8 = 42
     static let instructionPartSeparator: UInt8 = 31
     static let maximumInstructionPartBytes = 120
+    static let mapThemeTLVType: UInt8 = 8
+    static let mapThemePayloadBytes: UInt8 = 1
+    static let mapThemeSettingID: UInt8 = 43
     static let deviceSoundsFeature: UInt32 = 1 << 0
     static let deviceSoundsMinimumClientVersion: UInt8 = 1
     static let powerButtonHonkFeature: UInt32 = 1 << 1
@@ -223,6 +226,11 @@ nonisolated enum RideBLEScreenActivationResultV1: UInt8, Equatable, Sendable {
 nonisolated enum RideBLERouteReferenceTrackOperationV1: UInt8, Equatable, Sendable {
     case clear = 0
     case set = 1
+}
+
+nonisolated enum RideBLEMapThemeV1: UInt8, CaseIterable, Sendable {
+    case night = 0
+    case day = 1
 }
 
 nonisolated enum RideBLEDeviceLanguageV1: UInt8, CaseIterable, Codable, Sendable {

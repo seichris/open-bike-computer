@@ -240,6 +240,7 @@ private:
 
   struct RenderContext {
     ScreenMapRenderSettings style{};
+    map_visual_style::Theme theme = map_visual_style::Theme::Night;
     renderer_tuning::Definition tuning = renderer_tuning::kCurrent;
     uint32_t rendererDiagnosticsWindowId = 0;
     map_transform::WorldPoint measuredGpsWorld{};

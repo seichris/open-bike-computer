@@ -23,9 +23,6 @@ using renderer_tuning::Profile;
 #ifndef EXPECTED_DETAIL
 #define EXPECTED_DETAIL 0
 #endif
-#ifndef EXPECTED_DAY
-#define EXPECTED_DAY 0
-#endif
 
 constexpr uint16_t kRouteBlue = bicino_visual_style::NAVIGATION_BLUE_RGB565;
 constexpr Theme kThemes[] = {Theme::Night, Theme::Day};
@@ -60,27 +57,48 @@ void assertSelectionIsIndependentOfDebugging() {
   static_assert(map_visual_style::Style{}.detail == Detail::Classic);
   constexpr auto build = map_visual_style::kBuildStyle;
   static_assert(build.detail == static_cast<Detail>(EXPECTED_DETAIL));
-  static_assert(build.theme == (EXPECTED_DAY ? Theme::Day : Theme::Night));
+
+  // Map setting 43: only 0 and 1 are accepted, and a damaged stored byte is
+  // night. Boards whose style has one palette do not offer the choice.
+  using map_visual_style::isTheme;
+  using map_visual_style::themeFromValue;
+  static_assert(isTheme(0) && isTheme(1) && !isTheme(-1) && !isTheme(2));
+  static_assert(themeFromValue(0) == Theme::Night);
+  static_assert(themeFromValue(1) == Theme::Day);
+  static_assert(themeFromValue(255) == Theme::Night);
+  static_assert(map_visual_style::kDefaultStyle.theme == Theme::Night);
+  static_assert(map_visual_style::kSupportsThemes ==
+                (board::maps::colorDisplay &&
+                 (build.detail != Detail::Classic ||
+                  renderer_tuning::kDesignReplayEnabled)));
 
   for (const auto profile :
        {Profile::Flat, Profile::Current, Profile::Medium, Profile::High}) {
-    const auto style = map_visual_style::forProfile(profile);
-    assert(style.detail == build.detail && style.theme == build.theme);
-    const auto off = map_visual_style::forProfile(profile, false);
-    assert(!off.mappedTrees() && !off.occludedRoute());
-    assert(off.theme == style.theme && off.facadeWindows() == style.facadeWindows());
+    for (const auto theme : kThemes) {
+      const auto style = map_visual_style::forProfile(profile, theme);
+      assert(style.detail == build.detail && style.theme == theme);
+      const auto off = map_visual_style::forProfile(profile, theme, false);
+      assert(!off.mappedTrees() && !off.occludedRoute());
+      assert(off.theme == style.theme && off.facadeWindows() == style.facadeWindows());
+    }
   }
   for (const auto profile :
        {Profile::DesignNight, Profile::DesignDay, Profile::DesignNightReference,
         Profile::DesignNightPredictive, Profile::DesignNightTurns}) {
-    const auto style = map_visual_style::forProfile(profile);
-    if (renderer_tuning::kDesignReplayEnabled) {
-      // Remote Debug keeps its full look, whatever the build style is.
+    for (const auto theme : kThemes) {
+      const auto style = map_visual_style::forProfile(profile, theme);
+      if (!renderer_tuning::kDesignReplayEnabled) {
+        assert(style.detail == build.detail && style.theme == theme);
+        continue;
+      }
+      // Remote Debug keeps its full look, whatever the build style is. It
+      // starts in the rider's theme; a replay that names a palette keeps it.
       assert(style.detail == Detail::Full);
-      assert(style.theme ==
-             (profile == Profile::DesignDay ? Theme::Day : Theme::Night));
-    } else {
-      assert(style.detail == build.detail && style.theme == build.theme);
+      if (profile == renderer_tuning::kDefaultProfile)
+        assert(style.theme == theme);
+      else
+        assert(style.theme ==
+               (profile == Profile::DesignDay ? Theme::Day : Theme::Night));
     }
   }
 

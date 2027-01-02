@@ -150,6 +150,7 @@ struct Settings {
   bool autoDisplayOff = false;
   bool tapToSwitch = false;
   bool navigationBatterySaving = false;
+  uint8_t mapTheme = 0;
 
   bool differsFrom(const Settings &other) const {
     return screenChanges != other.screenChanges ||
@@ -158,7 +159,8 @@ struct Settings {
            brightness != other.brightness ||
            autoDisplayOff != other.autoDisplayOff ||
            tapToSwitch != other.tapToSwitch ||
-           navigationBatterySaving != other.navigationBatterySaving;
+           navigationBatterySaving != other.navigationBatterySaving ||
+           mapTheme != other.mapTheme;
   }
 };
 

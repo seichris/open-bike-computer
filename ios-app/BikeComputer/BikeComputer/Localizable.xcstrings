@@ -24932,6 +24932,87 @@
         }
       }
     },
+    "Day" : {
+      "comment" : "Map color choice: the light map for daylight.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tag"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Día"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jour"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giorno"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "日间"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "日間"
+          }
+        }
+      }
+    },
+    "Day is a light map, Night a dark one. Applies to all map screens on this Bicino." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Tag“ zeigt eine helle Karte, „Nacht“ eine dunkle. Gilt für alle Kartenbildschirme auf diesem Bicino."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Día muestra un mapa claro y Noche uno oscuro. Se aplica a todas las pantallas de mapa de este Bicino."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« Jour » affiche une carte claire, « Nuit » une carte sombre. S’applique à tous les écrans de carte de ce Bicino."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giorno mostra una mappa chiara, Notte una scura. Si applica a tutte le schermate mappa di questo Bicino."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "日间为浅色地图，夜间为深色地图。适用于此 Bicino 上所有地图屏幕。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "日間為淺色地圖，夜間為深色地圖。適用於此 Bicino 上所有地圖畫面。"
+          }
+        }
+      }
+    },
     "Debug" : {
       "localizations" : {
         "de" : {
@@ -43401,6 +43482,46 @@
         }
       }
     },
+    "Map Colors" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kartenfarben"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Colores del mapa"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couleurs de la carte"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Colori della mappa"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "地图配色"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "地圖配色"
+          }
+        }
+      }
+    },
     "Map data changed while your map was being built. Retry the same area." : {
       "localizations" : {
         "de" : {
@@ -46963,6 +47084,47 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "下一個畫面"
+          }
+        }
+      }
+    },
+    "Night" : {
+      "comment" : "Map color choice: the dark map for night.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nacht"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noche"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nuit"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notte"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "夜间"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "夜間"
           }
         }
       }

@@ -353,6 +353,9 @@ void testOnlyChangesToAppliedSettingsCount() {
   replay = saved;
   replay.navigationBatterySaving = true;
   assert(replay.differsFrom(saved));
+  replay = saved;
+  replay.mapTheme = 1;
+  assert(replay.differsFrom(saved));
 }
 
 void testTransferWorkHoldsMaintenanceAndStorageWork() {
